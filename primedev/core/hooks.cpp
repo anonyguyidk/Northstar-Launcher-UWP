@@ -253,6 +253,7 @@ static LPSTR WINAPI h_GetCommandLineA()
 
 				// if some other command line option includes "-northstar" in the future then you have to refactor this check to check with
 				// both either space after or ending with
+#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 				if (!isDedi && argBuffer.str().find("-northstar") != std::string::npos)
 					MessageBoxA(
 						NULL,
@@ -262,6 +263,7 @@ static LPSTR WINAPI h_GetCommandLineA()
 						"rather than NorthstarLauncher.exe to make use of it.",
 						"Northstar Warning",
 						MB_ICONWARNING);
+#endif
 
 				args.append(argBuffer.str());
 			}
@@ -363,6 +365,7 @@ void CallLoadLibraryWCallbacks(LPCWSTR lpLibFileName, HMODULE moduleAddress)
 
 void CallAllPendingDLLLoadCallbacks()
 {
+#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 	HMODULE hMods[1024];
 	HANDLE hProcess = GetCurrentProcess();
 	DWORD cbNeeded;
@@ -382,6 +385,7 @@ void CallAllPendingDLLLoadCallbacks()
 			}
 		}
 	}
+#endif
 }
 
 void HookSys_Init()
