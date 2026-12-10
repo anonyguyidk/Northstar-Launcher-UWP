@@ -15,6 +15,10 @@
 #include "core/memoryguard.h"
 
 SaveFileManager* g_pSaveFileManager;
+#ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
+using NS::MemoryGuard::EvaluateCurrentGuard;
+using NS::MemoryGuard::GuardDecision;
+#endif
 int MAX_FOLDER_SIZE = 52428800; // 50MB (50 * 1024 * 1024)
 fs::path savePath;
 
@@ -302,20 +306,7 @@ ADD_SQFUNC("void", NSSaveFile, "string file, string data", "", ScriptContext::SE
 	fs::create_directories(dir);
 	// Check memory guard before saving — fail closed if budget exceeded
 #ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
-	if (!g_GuardInitialized)
-	{
-		g_pSquirrel[context]->raiseerror(
-			sqvm, "Memory guard not initialized; cannot save file.");
-		return SQRESULT_ERROR;
-	}
-	GuardDecision guardDecision = EvaluateGuard(
-		true,
-		g_Usage,
-		g_AppLimit,
-		content.length(),
-		g_CurrentLevel,
-		g_OutstandingReservations,
-		g_Thresholds);
+	GuardDecision guardDecision = EvaluateCurrentGuard(content.length());
 	if (!guardDecision.bAllow)
 	{
 		g_pSquirrel[context]->raiseerror(
@@ -383,20 +374,7 @@ ADD_SQFUNC("void", NSSaveJSONFile, "string file, table data", "", ScriptContext:
 	fs::create_directories(dir);
 	// Check memory guard before saving — fail closed if budget exceeded
 #ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
-	if (!g_GuardInitialized)
-	{
-		g_pSquirrel[context]->raiseerror(
-			sqvm, "Memory guard not initialized; cannot save JSON file.");
-		return SQRESULT_ERROR;
-	}
-	GuardDecision guardDecision = EvaluateGuard(
-		true,
-		g_Usage,
-		g_AppLimit,
-		content.length(),
-		g_CurrentLevel,
-		g_OutstandingReservations,
-		g_Thresholds);
+	GuardDecision guardDecision = EvaluateCurrentGuard(content.length());
 	if (!guardDecision.bAllow)
 	{
 		g_pSquirrel[context]->raiseerror(
