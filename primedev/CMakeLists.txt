@@ -43,10 +43,10 @@ if(NORTHSTAR_UWP)
     # C++/WinRT support for ApplicationData::Current().LocalFolder().
     target_link_libraries(NorthstarDLL PRIVATE windowsapp.lib runtimeobject.lib)
 
-    # Enable C++/WinRT (/ZW) for WinRT projections
-    target_compile_options(NorthstarDLL PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/ZW>)
-    # Ensure Windows SDK version for UWP
+    # Enable C++/WinRT (/ZW) only for the file that needs it (uwp_depot_downloader.cpp)
+    # /ZW is incompatible with /std:c++20, so we apply it per-file
     target_compile_options(NorthstarDLL PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/DWINAPI_FAMILY=WINAPI_FAMILY_PC_APP>)
+    set_source_files_properties(core/uwp_depot_downloader.cpp PROPERTIES COMPILE_FLAGS "/ZW")
 else()
     # Desktop-only launch/injection layers.
     add_subdirectory(primelauncher)
