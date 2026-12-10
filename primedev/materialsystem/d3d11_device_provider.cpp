@@ -5,16 +5,16 @@
 
 namespace
 {
-// The provider is process local.
+//  The provider is process local.
 //
-// A single mutex guards the published state, so the device and the immediate
-// context are always published and observed together. The lock is only held
-// for the few instructions of a copy: never across a D3D call and never
-// across the reset callback.
+//  A single mutex guards the published state, so the device and the immediate
+//  context are always published and observed together. The lock is only held
+//  for the few instructions of a copy: never across a D3D call and never
+//  across the reset callback.
 //
-// The pending slots hold what the owner published. The pair that consumers
-// observe is only valid when both slots are filled, so a half published pair
-// is never handed out.
+//  The pending slots hold what the owner published. The pair that consumers
+//  observe is only valid when both slots are filled, so a half published pair
+//  is never handed out.
 struct ProviderState
 {
 	std::mutex mutex;
@@ -27,14 +27,14 @@ struct ProviderState
 
 ProviderState& GetProviderState()
 {
-	// The state is constant initialised, so it is safe to use it from any
-	// translation unit without relying on the static initialisation order.
+	//  The state is constant initialised, so it is safe to use it from any
+	//  translation unit without relying on the static initialisation order.
 	static ProviderState state;
 	return state;
 }
 
-// The result of a publish operation, to be reported to the reset callback
-// after the provider lock has been released.
+//  The result of a publish operation, to be reported to the reset callback
+//  after the provider lock has been released.
 struct Transition
 {
 	NS::D3D11::DevicePair previous;
@@ -42,10 +42,10 @@ struct Transition
 	NS::D3D11::DeviceResetCallback callback = nullptr;
 };
 
-// Builds the pair that consumers observe.
+//  Builds the pair that consumers observe.
 //
-// A pair is only published when the device and the immediate context are both
-// present: everything else is the fail-closed state.
+//  A pair is only published when the device and the immediate context are both
+//  present: everything else is the fail-closed state.
 NS::D3D11::DevicePair BuildPublishedPair(ID3D11Device* device, ID3D11DeviceContext* context)
 {
 	NS::D3D11::DevicePair pair;
@@ -57,33 +57,33 @@ NS::D3D11::DevicePair BuildPublishedPair(ID3D11Device* device, ID3D11DeviceConte
 	return pair;
 }
 
-// Applies a new set of pending slots and reports what changed.
+//  Applies a new set of pending slots and reports what changed.
 //
-// The caller has to hold state.mutex.
+//  The caller has to hold state.mutex.
 Transition ApplyPendingLocked(ProviderState& state, ID3D11Device* device, ID3D11DeviceContext* context)
 {
 	Transition transition;
 
-	// What consumers observed before this change.
+	//  What consumers observed before this change.
 	transition.previous = BuildPublishedPair(state.pendingDevice, state.pendingContext);
 
 	state.pendingDevice = device;
 	state.pendingContext = context;
 
-	// What consumers observe now.
+	//  What consumers observe now.
 	transition.current = BuildPublishedPair(state.pendingDevice, state.pendingContext);
 
-	// The observable pair only changed when the published pair changed.
-	// Publishing the other half of a half filled pair does not change what
-	// consumers observe, so it does not notify the reset callback.
+	//  The observable pair only changed when the published pair changed.
+	//  Publishing the other half of a half filled pair does not change what
+	//  consumers observe, so it does not notify the reset callback.
 	if (transition.previous.device != transition.current.device || transition.previous.context != transition.current.context)
 		transition.callback = state.resetCallback;
 
 	return transition;
 }
 
-// Invokes the reset callback outside of the provider lock, so that the
-// callback may call back into the provider.
+//  Invokes the reset callback outside of the provider lock, so that the
+//  callback may call back into the provider.
 void NotifyReset(const Transition& transition)
 {
 	if (transition.callback)
@@ -113,10 +113,10 @@ void SetDevice(ID3D11Device* device)
 	{
 		std::lock_guard<std::mutex> lock(state.mutex);
 
-		// The immediate context of the previous device is dropped: it
-		// belongs to that device and must never be paired with a different
-		// one. Until a matching context is published the provider stays in
-		// the fail-closed state.
+		//  The immediate context of the previous device is dropped: it
+		//  belongs to that device and must never be paired with a different
+		//  one. Until a matching context is published the provider stays in
+		//  the fail-closed state.
 		transition = ApplyPendingLocked(state, device, nullptr);
 	}
 
@@ -131,7 +131,7 @@ void SetDeviceContext(ID3D11DeviceContext* context)
 	{
 		std::lock_guard<std::mutex> lock(state.mutex);
 
-		// The context is paired with the currently published device.
+		//  The context is paired with the currently published device.
 		transition = ApplyPendingLocked(state, state.pendingDevice, context);
 	}
 
@@ -159,8 +159,8 @@ void ClearDevice()
 	{
 		std::lock_guard<std::mutex> lock(state.mutex);
 
-		// The immediate context belongs to the device that is cleared, so it
-		// is dropped with it.
+		//  The immediate context belongs to the device that is cleared, so it
+		//  is dropped with it.
 		transition = ApplyPendingLocked(state, nullptr, nullptr);
 	}
 
