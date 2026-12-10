@@ -74,6 +74,9 @@ namespace
         }
 
         void OnDisplayInformationChanged(DisplayInformation const&, IInspectable const&) {}
+
+        // Required by IFrameworkView
+        void SetWindow(CoreWindow const&) {}
     };
 }
 
