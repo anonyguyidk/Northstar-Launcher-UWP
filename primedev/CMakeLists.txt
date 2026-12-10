@@ -30,17 +30,13 @@ endif()
 include(Northstar.cmake)
 
 if(NORTHSTAR_UWP)
-    # UWP build: /ZW (C++/WinRT) is incompatible with /std:c++20.
-    # Use C++17 consistently across the target and PCH so standard headers compile cleanly.
-    set_target_properties(NorthstarDLL PROPERTIES
+    # uwp_depot_downloader.cpp needs /ZW (C++/WinRT) which is incompatible with /std:c++20.
+    # Compile it with C++17 + /ZW and WITHOUT the PCH (which is built with C++20).
+    set_source_files_properties(core/uwp_depot_downloader.cpp PROPERTIES
         CXX_STANDARD 17
         CXX_STANDARD_REQUIRED ON
-    )
-
-    # uwp_depot_downloader.cpp needs /ZW (C++/WinRT) for Windows.Storage APIs.
-    # Apply per-file /ZW flag AFTER target creation.
-    set_source_files_properties(core/uwp_depot_downloader.cpp PROPERTIES
         COMPILE_OPTIONS "/ZW"
+        SKIP_PRECOMPILE_HEADERS ON
     )
 
     # Selects the ApplicationData-backed profile/storage code paths
