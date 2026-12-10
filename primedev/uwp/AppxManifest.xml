@@ -43,12 +43,12 @@
         <uap:SplashScreen Image="Assets\SplashScreen.png" />
       </uap:VisualElements>
       <Extensions>
-        <uap3:Extension Category="windows.activatableClass.inProcessServer">
-          <uap3:InProcessServer>
-            <uap3:Path>NorthstarDLL.dll</uap3:Path>
-            <uap3:ActivatableClass ActivatableClassId="NorthstarDLL" ThreadingModel="both" />
-          </uap3:InProcessServer>
-        </uap3:Extension>
+        <desktop4:Extension Category="windows.activatableClass.inProcessServer">
+          <desktop4:InProcessServer>
+            <desktop4:Path>NorthstarDLL.dll</desktop4:Path>
+            <desktop4:ActivatableClass ActivatableClassId="NorthstarDLL" ThreadingModel="both" />
+          </desktop4:InProcessServer>
+        </desktop4:Extension>
       </Extensions>
     </Application>
   </Applications>
