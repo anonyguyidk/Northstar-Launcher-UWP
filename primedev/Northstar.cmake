@@ -1,7 +1,11 @@
 # NorthstarDLL
 
 # Graphics backend selection: D3D11 (default) or D3D12 (via D3D11On12)
-option(NORTHSTAR_GRAPHICS_BACKEND_D3D12 "Use D3D12 backend via D3D11On12" OFF)
+option(
+    NORTHSTAR_GRAPHICS_BACKEND_D3D12
+    "Use D3D12 backend via D3D11On12"
+    OFF
+    )
 
 if(NORTHSTAR_GRAPHICS_BACKEND_D3D12)
     target_compile_definitions(NorthstarDLL PRIVATE NORTHSTAR_GRAPHICS_BACKEND_D3D12=1)
