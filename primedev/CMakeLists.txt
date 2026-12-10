@@ -32,10 +32,14 @@ include(Northstar.cmake)
 if(NORTHSTAR_UWP)
     # uwp_depot_downloader.cpp needs /ZW (C++/WinRT) which is incompatible with /std:c++20.
     # Create a separate object library with C++17 + /ZW to avoid flag conflicts.
+    # Global CMAKE_CXX_STANDARD 20 applies to all targets, so explicitly override.
     add_library(NS_UWP_DepotDownloader OBJECT core/uwp_depot_downloader.cpp)
+    set_target_properties(NS_UWP_DepotDownloader PROPERTIES
+        CXX_STANDARD 17
+        CXX_STANDARD_REQUIRED ON
+    )
     target_compile_options(NS_UWP_DepotDownloader PRIVATE
         $<$<CXX_COMPILER_ID:MSVC>:/ZW>
-        $<$<CXX_COMPILER_ID:MSVC>:/std:c++17>
     )
     target_compile_definitions(NS_UWP_DepotDownloader PRIVATE NORTHSTAR_UWP_APPCONTAINER=1)
     target_link_libraries(NS_UWP_DepotDownloader PRIVATE windowsapp.lib runtimeobject.lib)
