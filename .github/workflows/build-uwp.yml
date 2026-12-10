@@ -115,7 +115,7 @@ jobs:
           New-Item -ItemType Directory -Path "$layoutDir/Assets" | Out-Null
 
           # Copy binaries
-          Copy-Item "primedev/build-uwp/game/NorthstarDLL.dll" "$layoutDir/" -Force
+          Copy-Item "primedev/build-uwp/game/Northstar.dll" "$layoutDir/NorthstarDLL.dll" -Force
           Copy-Item "primedev/build-uwp/game/NorthstarUwpHost.exe" "$layoutDir/" -Force
 
           # Process manifest: substitute version
