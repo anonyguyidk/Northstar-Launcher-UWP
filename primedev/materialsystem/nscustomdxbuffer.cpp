@@ -1,4 +1,3 @@
-#define NORTHSTAR_D3D11_PROVIDER_IMPL
 #include <atomic>
 // windows.h has to come first: config/profile.h derives the UWP/AppContainer
 // detection from the Windows SDK API family macros that windows.h establishes.

@@ -58,8 +58,7 @@ using DeviceResetCallback = void (*)(const DevicePair& previous, const DevicePai
 // context of another generation.
 
 #if !defined(NORTHSTAR_D3D11_PROVIDER_IMPL)
-// Sets the device and context from the graphics backend.
-// This is the main entry point for desktop and UWP host to publish devices.
+// Inline implementations for translation units that want them.
 inline void SetDeviceAndContext(ID3D11Device* device, ID3D11DeviceContext* context)
 {
 	NS::Graphics::DeviceHandle devHandle;
@@ -74,14 +73,8 @@ inline void SetDeviceAndContext(ID3D11Device* device, ID3D11DeviceContext* conte
 #endif
 }
 
-// Publishes the device on its own.
-//
-// The immediate context of a previously published device is dropped, because
-// it belongs to that device: until a matching context is published the
-// provider stays in the fail-closed state.
 inline void SetDevice(ID3D11Device* device)
 {
-	// Get current context
 	auto pair = NS::Graphics::GetDeviceContextPair();
 #if defined(NORTHSTAR_GRAPHICS_BACKEND_D3D12)
 	NS::Graphics::CreateBackendDevice(device, pair.context.IsValid() ? pair.context.pNativeContext : nullptr);
@@ -90,10 +83,6 @@ inline void SetDevice(ID3D11Device* device)
 #endif
 }
 
-// Publishes the immediate context on its own.
-//
-// The context is paired with the currently published device. The pair only
-// becomes valid once a device is published as well.
 inline void SetDeviceContext(ID3D11DeviceContext* context)
 {
 	auto pair = NS::Graphics::GetDeviceContextPair();
@@ -104,11 +93,6 @@ inline void SetDeviceContext(ID3D11DeviceContext* context)
 #endif
 }
 
-// Drops the published pair: both objects are forgotten, the provider stays
-// in the fail-closed state.
-//
-// ClearDevice() also drops the immediate context, because it belongs to the
-// device that is being cleared. ClearDeviceContext() only drops the context.
 inline void Clear()
 {
 	NS::Graphics::ShutdownBackend();
@@ -121,7 +105,6 @@ inline void ClearDevice()
 
 inline void ClearDeviceContext()
 {
-	// For D3D11 backend, clear just the context
 #if !defined(NORTHSTAR_GRAPHICS_BACKEND_D3D12)
 	auto pair = NS::Graphics::GetDeviceContextPair();
 	if (pair.device.IsValid())
@@ -129,14 +112,10 @@ inline void ClearDeviceContext()
 		NS::Graphics::CreateBackendDevice(pair.device.GetD3D11Device(), nullptr);
 	}
 #else
-	// For D3D12, clearing context means full clear since they're paired
 	NS::Graphics::ShutdownBackend();
 #endif
 }
 
-// Returns a coherent snapshot of the published pair.
-//
-// The returned pair is either completely valid or completely null.
 inline DevicePair Get()
 {
 	auto pair = NS::Graphics::GetDeviceContextPair();
@@ -146,10 +125,6 @@ inline DevicePair Get()
 	return result;
 }
 
-// Convenience accessors.
-//
-// These are two independent reads: a consumer that needs a consistent device
-// and immediate context has to use Get() instead.
 inline ID3D11Device* GetDevice()
 {
 	return NS::Graphics::GetDeviceContextPair().GetD3D11Device();
@@ -160,26 +135,28 @@ inline ID3D11DeviceContext* GetDeviceContext()
 	return NS::Graphics::GetDeviceContextPair().GetD3D11DeviceContext();
 }
 
-// True when the published pair is completely valid.
 inline bool IsConfigured()
 {
 	return NS::Graphics::IsBackendConfigured();
 }
 
-// Registers the callback that is invoked whenever the published pair
-// actually changes.
-//
-// The callback is not invoked when the provider is set to the pair it already
-// holds, so a consumer that refreshes the provider on every frame does not
-// pay for it.
 inline void SetDeviceResetCallback(DeviceResetCallback callback)
 {
-	// The graphics backend doesn't have a direct callback mechanism,
-	// but consumers can poll or register their own change detection.
-	// This is a no-op in the new abstraction - consumers should use
-	// the graphics backend's device change notifications if needed.
 	(void)callback;
 }
+#else
+// Declarations only - definitions are in d3d11_device_provider.cpp
+void SetDeviceAndContext(ID3D11Device* device, ID3D11DeviceContext* context);
+void SetDevice(ID3D11Device* device);
+void SetDeviceContext(ID3D11DeviceContext* context);
+void Clear();
+void ClearDevice();
+void ClearDeviceContext();
+DevicePair Get();
+ID3D11Device* GetDevice();
+ID3D11DeviceContext* GetDeviceContext();
+bool IsConfigured();
+void SetDeviceResetCallback(DeviceResetCallback callback);
 #endif // !NORTHSTAR_D3D11_PROVIDER_IMPL
 
 // Query the active graphics backend
