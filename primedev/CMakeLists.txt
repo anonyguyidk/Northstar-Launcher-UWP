@@ -31,13 +31,18 @@ include(Northstar.cmake)
 
 if(NORTHSTAR_UWP)
     # uwp_depot_downloader.cpp needs /ZW (C++/WinRT) which is incompatible with /std:c++20.
-    # Compile it with C++17 + /ZW and WITHOUT the PCH (which is built with C++20).
-    set_source_files_properties(core/uwp_depot_downloader.cpp PROPERTIES
-        CXX_STANDARD 17
-        CXX_STANDARD_REQUIRED ON
-        COMPILE_OPTIONS "/ZW"
-        SKIP_PRECOMPILE_HEADERS ON
+    # Create a separate object library with C++17 + /ZW to avoid flag conflicts.
+    add_library(NS_UWP_DepotDownloader OBJECT core/uwp_depot_downloader.cpp)
+    target_compile_options(NS_UWP_DepotDownloader PRIVATE
+        $<$<CXX_COMPILER_ID:MSVC>:/ZW>
+        $<$<CXX_COMPILER_ID:MSVC>:/std:c++17>
     )
+    target_compile_definitions(NS_UWP_DepotDownloader PRIVATE NORTHSTAR_UWP_APPCONTAINER=1)
+    target_link_libraries(NS_UWP_DepotDownloader PRIVATE windowsapp.lib runtimeobject.lib)
+    target_compile_options(NS_UWP_DepotDownloader PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/DWINAPI_FAMILY=WINAPI_FAMILY_PC_APP>)
+
+    # Link the object library into NorthstarDLL
+    target_link_libraries(NorthstarDLL PRIVATE NS_UWP_DepotDownloader)
 
     # Selects the ApplicationData-backed profile/storage code paths
     # (primedev/config/profile.h) and the UWP host entry points.
@@ -51,8 +56,6 @@ if(NORTHSTAR_UWP)
 
     # C++/WinRT support for ApplicationData::Current().LocalFolder().
     target_link_libraries(NorthstarDLL PRIVATE windowsapp.lib runtimeobject.lib)
-
-    target_compile_options(NorthstarDLL PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/DWINAPI_FAMILY=WINAPI_FAMILY_PC_APP>)
 
 else()
     # Desktop-only launch/injection layers.
