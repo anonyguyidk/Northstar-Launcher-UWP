@@ -1,50 +1,51 @@
 # Northstar UWP / AppContainer build gating.
 #
-# The packaged Xbox Dev Mode build uses a single in-process host (see
-# primedev/host/uwp/UwpHost.cpp). The desktop launch/injection chain is not
-# part of the UWP package:
+# The packaged Xbox Dev Mode build uses a single in-process host (see primedev/host/uwp/UwpHost.cpp). The desktop
+# launch/injection chain is not part of the UWP package:
 #
-#   * wsockproxy is a wsock32.dll proxy that injects an external
-#     Northstar.dll into the desktop game process. An AppContainer may not
-#     create processes or inject/load arbitrary DLLs.
-#   * primelauncher is the desktop launcher that starts the game and loads
-#     Northstar.dll from disk.
+# * wsockproxy is a wsock32.dll proxy that injects an external Northstar.dll into the desktop game process. An
+#   AppContainer may not create processes or inject/load arbitrary DLLs.
+# * primelauncher is the desktop launcher that starts the game and loads Northstar.dll from disk.
 #
-# Both subdirectories are therefore excluded from the UWP build; the in-process
-# host loads the modules from the package install location instead.
-option(NORTHSTAR_UWP "Build the UWP/AppContainer in-process host instead of the desktop launcher" OFF)
+# Both subdirectories are therefore excluded from the UWP build; the in-process host loads the modules from the package
+# install location instead.
+option(
+    NORTHSTAR_UWP
+    "Build the UWP/AppContainer in-process host instead of the desktop launcher"
+    OFF
+    )
 
-# A WindowsStore (UWP) toolchain build must never produce the desktop
-# launcher/proxy targets, so select the UWP host model for it automatically.
-if(CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
-    set(NORTHSTAR_UWP ON CACHE BOOL "Build the UWP/AppContainer in-process host instead of the desktop launcher" FORCE)
+# A WindowsStore (UWP) toolchain build must never produce the desktop launcher/proxy targets, so select the UWP host
+# model for it automatically.
+if(CMAKE_SYSTEM_NAME
+   STREQUAL
+   "WindowsStore"
+   )
+    set(NORTHSTAR_UWP
+        ON
+        CACHE BOOL
+              "Build the UWP/AppContainer in-process host instead of the desktop launcher"
+              FORCE
+        )
 endif()
 
 if(NORTHSTAR_UWP)
-    # UWP applications ship the dynamic CRT (VCLibs framework package); the
-    # static CRT is not supported for AppContainer applications. This has to be
-    # set before the Northstar target is created below.
+    # UWP applications ship the dynamic CRT (VCLibs framework package); the static CRT is not supported for AppContainer
+    # applications. This has to be set before the Northstar target is created below.
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 endif()
 
 include(Northstar.cmake)
 
 if(NORTHSTAR_UWP)
-    # Selects the ApplicationData-backed profile/storage code paths
-    # (primedev/config/profile.h) and the UWP host entry points.
-    # NORTHSTAR_UWP_APPCONTAINER is translated by config/profile.h into
-    # NORTHSTAR_UWP_STORAGE_APPCONTAINER, the guard used by the UWP code paths.
-    # uwp_depot_downloader.cpp uses the standard C++/WinRT <winrt/...>
-    # projection headers, so it stays on the project's C++20 settings without
-    # the incompatible /ZW (C++/CX) compiler option.
-    target_compile_definitions(
-        NorthstarDLL
-        PRIVATE NORTHSTAR_UWP_APPCONTAINER=1
-                WINAPI_FAMILY=WINAPI_FAMILY_PC_APP
-    )
+    # Selects the ApplicationData-backed profile/storage code paths (primedev/config/profile.h) and the UWP host entry
+    # points. NORTHSTAR_UWP_APPCONTAINER is translated by config/profile.h into NORTHSTAR_UWP_STORAGE_APPCONTAINER, the
+    # guard used by the UWP code paths. uwp_depot_downloader.cpp uses the standard C++/WinRT <winrt/...> projection
+    # headers, so it stays on the project's C++20 settings without the incompatible /ZW (C++/CX) compiler option.
+    target_compile_definitions(NorthstarDLL PRIVATE NORTHSTAR_UWP_APPCONTAINER=1 WINAPI_FAMILY=WINAPI_FAMILY_PC_APP)
 
-    # The UWP host is compiled into the Northstar module: the packaged shell
-    # calls it directly, in-process, instead of injecting a DLL into the game.
+    # The UWP host is compiled into the Northstar module: the packaged shell calls it directly, in-process, instead of
+    # injecting a DLL into the game.
     target_sources(NorthstarDLL PRIVATE "host/uwp/UwpHost.cpp")
 
     # C++/WinRT support for ApplicationData::Current().LocalFolder().

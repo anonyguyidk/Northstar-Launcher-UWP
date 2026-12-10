@@ -24,7 +24,10 @@ struct DevicePair
 	ID3D11Device* device = nullptr;
 	ID3D11DeviceContext* context = nullptr;
 
-	bool IsValid() const { return device != nullptr && context != nullptr; }
+	bool IsValid() const
+	{
+		return device != nullptr && context != nullptr;
+	}
 };
 
 // Invoked after the published device/context pair changed, so that the owner
