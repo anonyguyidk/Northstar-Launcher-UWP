@@ -3,10 +3,12 @@
 // Minimal UWP app that hosts the Northstar module in-process.
 // This is the EntryPoint declared in AppxManifest.xml.
 
+#include <windows.h>
 #include <winrt/Windows.ApplicationModel.Core.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Graphics.Display.h>
+#include <winrt/Windows.System.h>
 
 #include "config/profile.h"
 
@@ -23,6 +25,7 @@ using namespace Windows::ApplicationModel::Core;
 using namespace Windows::UI::Core;
 using namespace Windows::Foundation;
 using namespace Windows::Graphics::Display;
+using namespace Windows::System;
 
 namespace
 {
