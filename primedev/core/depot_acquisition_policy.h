@@ -147,7 +147,7 @@ namespace NS::Depot
 		uint64_t currentInFlightBytes,
 		uint32_t currentWorkers,
 		AcquisitionState currentState,
-		const DepotManifest* manifest __attribute__((unused)) = nullptr)
+		[[maybe_unused]] const DepotManifest* manifest = nullptr)
 	{
 		GuardDecision decision{};
 		decision.CurrentState = currentState;

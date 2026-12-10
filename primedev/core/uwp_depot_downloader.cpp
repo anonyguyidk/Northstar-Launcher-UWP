@@ -41,7 +41,7 @@ namespace
 	}
 
 	// Platform-abstracted manifest storage path
-	__attribute__((unused)) std::filesystem::path GetManifestPath(const std::filesystem::path& storageRoot)
+	[[maybe_unused]] std::filesystem::path GetManifestPath(const std::filesystem::path& storageRoot)
 	{
 		return storageRoot / kManifestFilename;
 	}
@@ -654,20 +654,20 @@ private:
 		try
 		{
 #if defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
-			// Use Windows.Storage APIs for UWP
+			// Use Windows.Storage APIs for UWP (synchronous via .get())
 			using namespace winrt::Windows::Storage;
 			using namespace winrt::Windows::Storage::Streams;
 			using namespace winrt::Windows::Foundation;
 
 			auto localFolder = ApplicationData::Current().LocalFolder();
-			auto file = co_await localFolder.CreateFileAsync(
+			auto file = localFolder.CreateFileAsync(
 				winrt::to_hstring(manifestPath.filename().string()),
-				CreationCollisionOption::ReplaceExisting);
-			auto stream = co_await file.OpenAsync(FileAccessMode::ReadWrite);
+				CreationCollisionOption::ReplaceExisting).get();
+			auto stream = file.OpenAsync(FileAccessMode::ReadWrite).get();
 			auto writer = DataWriter(stream);
 			writer.WriteString(winrt::to_hstring(json));
-			co_await writer.StoreAsync();
-			co_await writer.FlushAsync();
+			writer.StoreAsync().get();
+			writer.FlushAsync().get();
 			writer.DetachStream();
 #else
 			// Desktop fallback for testing
@@ -703,12 +703,12 @@ private:
 			using namespace winrt::Windows::Storage::Streams;
 
 			auto localFolder = ApplicationData::Current().LocalFolder();
-			auto file = co_await localFolder.GetFileAsync(
-				winrt::to_hstring(manifestPath.filename().string()));
-			auto stream = co_await file.OpenAsync(FileAccessMode::Read);
+			auto file = localFolder.GetFileAsync(
+				winrt::to_hstring(manifestPath.filename().string())).get();
+			auto stream = file.OpenAsync(FileAccessMode::Read).get();
 			auto reader = DataReader(stream);
 			auto size = stream.Size();
-			co_await reader.LoadAsync(size);
+			reader.LoadAsync(size).get();
 			json = winrt::to_string(reader.ReadString(size));
 #else
 			std::ifstream ifs(manifestPath, std::ios::binary);
@@ -748,11 +748,11 @@ private:
 			using namespace winrt::Windows::Storage;
 
 			auto localFolder = ApplicationData::Current().LocalFolder();
-			auto file = co_await localFolder.TryGetItemAsync(
-				winrt::to_hstring(manifestPath.filename().string()));
+			auto file = localFolder.TryGetItemAsync(
+				winrt::to_hstring(manifestPath.filename().string())).get();
 			if (file)
 			{
-				co_await file.DeleteAsync();
+				file.DeleteAsync().get();
 			}
 #else
 			std::error_code ec;
