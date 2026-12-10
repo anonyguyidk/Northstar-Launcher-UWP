@@ -68,30 +68,26 @@ jobs:
         with:
           cmake-version: '3.30'
 
-      - name: Setup Ninja
-        run: choco install ninja -y --no-progress
+      - name: Setup MSVC Developer Command Prompt (x64)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
 
       - name: Configure UWP Build (CMake)
-        working-directory: ./primedev
         shell: cmd
         run: |
-          cmake . -G "Ninja" ^
-            -B build-uwp ^
+          cmake . -G "Visual Studio 17 2022" -A x64 ^
+            -B primedev/build-uwp ^
             -DCMAKE_SYSTEM_NAME=WindowsStore ^
             -DCMAKE_SYSTEM_VERSION=10.0 ^
             -DCMAKE_BUILD_TYPE=Release ^
             -DNORTHSTAR_UWP=ON ^
-            -DNORTHSTAR_GRAPHICS_BACKEND_D3D12=OFF ^
-            -DCMAKE_C_COMPILER=cl ^
-            -DCMAKE_CXX_COMPILER=cl ^
-            -DCMAKE_C_FLAGS="/D_UNICODE /DUNICODE" ^
-            -DCMAKE_CXX_FLAGS="/D_UNICODE /DUNICODE"
+            -DNORTHSTAR_GRAPHICS_BACKEND_D3D12=OFF
 
       - name: Build UWP Target
-        working-directory: ./primedev
         shell: cmd
         run: |
-          cmake --build build-uwp --config Release --verbose
+          cmake --build primedev/build-uwp --config Release --verbose
 
       - name: List Build Output
         working-directory: ./primedev/build-uwp
@@ -123,4 +119,3 @@ jobs:
             primedev/build-uwp/*.log
           retention-days: 7
           if-no-files-found: ignore
-
