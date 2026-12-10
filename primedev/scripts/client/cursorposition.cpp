@@ -1,5 +1,6 @@
 #include "squirrel/squirrel.h"
 #include "util/wininfo.h"
+#include "config/profile.h"
 
 #ifndef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 ADD_SQFUNC("vector ornull", NSGetCursorPosition, "", "", ScriptContext::UI)
