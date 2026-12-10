@@ -33,7 +33,11 @@
 #ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 
 #include "util/wininfo.h"
+
+// Get declarations only from d3d11_device_provider.h (definitions are in d3d11_device_provider.cpp)
+#define NORTHSTAR_D3D11_PROVIDER_IMPL
 #include "materialsystem/d3d11_device_provider.h"
+
 #include "materialsystem/graphics_backend.h"
 #include "core/memoryguard.h"
 
