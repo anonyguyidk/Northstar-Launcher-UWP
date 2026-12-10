@@ -1,5 +1,6 @@
 #include "dedicated/dedicated.h"
 #include "plugins/pluginmanager.h"
+#include "config/profile.h"
 
 #include <iostream>
 #include <wchar.h>
