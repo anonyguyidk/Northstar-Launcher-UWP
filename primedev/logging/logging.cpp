@@ -68,8 +68,10 @@ void CreateLogFiles()
 		catch (...)
 		{
 			spdlog::error("Failed creating log file!");
+#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 			MessageBoxA(
 				0, "Failed creating log file! Make sure the profile directory is writable.", "Northstar Warning", MB_ICONWARNING | MB_OK);
+#endif
 		}
 	}
 }
@@ -249,6 +251,7 @@ void StartupLog()
 	spdlog::info("Command line: {}", GetCommandLineA());
 	spdlog::info("Using profile: {}", GetNorthstarStorageRoot().string());
 
+#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 	HMODULE ntdll = GetModuleHandleA("ntdll.dll");
 	if (!ntdll)
 	{
@@ -307,4 +310,8 @@ void StartupLog()
 			spdlog::info("Operating System: Windows");
 		}
 	}
+#else
+	// UWP: OS version detection not available
+	spdlog::info("Operating System: UWP");
+#endif
 }
