@@ -235,11 +235,13 @@ void NS::log::FlushLoggers()
 }
 
 // Wine specific functions
+#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 typedef const char*(CDECL* wine_get_host_version_type)(const char**, const char**);
 wine_get_host_version_type wine_get_host_version;
 
 typedef const char*(CDECL* wine_get_build_id_type)(void);
 wine_get_build_id_type wine_get_build_id;
+#endif
 
 #if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 // Not exported Winapi methods
