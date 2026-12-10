@@ -88,6 +88,7 @@ void NotifyReset(const Transition& transition)
 {
     if (transition.callback)
         transition.callback(transition.previous, transition.current);
+}
 } // namespace
 
 namespace NS::D3D11
