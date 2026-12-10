@@ -128,8 +128,16 @@ CCrashHandler::~CCrashHandler()
 //-----------------------------------------------------------------------------
 void CCrashHandler::Init()
 {
+	#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 	m_hExceptionFilter = AddVectoredExceptionHandler(TRUE, ExceptionFilter);
+	#else
+		m_hExceptionFilter = nullptr;
+	#endif
+	#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 	m_bHasSetConsolehandler = SetConsoleCtrlHandler(ConsoleCtrlRoutine, TRUE);
+	#else
+		m_bHasSetConsolehandler = false;
+	#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -139,13 +147,17 @@ void CCrashHandler::Shutdown()
 {
 	if (m_hExceptionFilter)
 	{
+		#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 		RemoveVectoredExceptionHandler(m_hExceptionFilter);
+		#endif
 		m_hExceptionFilter = nullptr;
 	}
 
 	if (m_bHasSetConsolehandler)
 	{
+		#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 		SetConsoleCtrlHandler(ConsoleCtrlRoutine, FALSE);
+		#endif
 	}
 }
 
@@ -325,7 +337,9 @@ void CCrashHandler::ShowPopUpMessage()
 					  m_svCrashedModule,
 					  m_svCrashedOffset);
 
+		#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 		MessageBoxA(GetForegroundWindow(), svMessage.c_str(), "Northstar has crashed!", MB_ICONERROR | MB_OK);
+		#endif
 	}
 }
 
@@ -560,7 +574,11 @@ void CCrashHandler::FormatModules()
 	HMODULE hModules[1024];
 	DWORD cbNeeded;
 
+	#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 	if (EnumProcessModules(GetCurrentProcess(), hModules, sizeof(hModules), &cbNeeded))
+	#else
+		spdlog::error("Loaded modules: (UWP - module enumeration not available)");
+	#endif
 	{
 		for (DWORD i = 0; i < (cbNeeded / sizeof(HMODULE)); i++)
 		{
@@ -600,6 +618,7 @@ void CCrashHandler::WriteMinidump()
 	HANDLE hMinidumpFile = fileDescriptor >= 0 ? reinterpret_cast<HANDLE>(_get_osfhandle(fileDescriptor)) : INVALID_HANDLE_VALUE;
 	if (hMinidumpFile != INVALID_HANDLE_VALUE)
 	{
+		#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 		MINIDUMP_EXCEPTION_INFORMATION dumpExceptionInfo;
 		dumpExceptionInfo.ThreadId = GetCurrentThreadId();
 		dumpExceptionInfo.ExceptionPointers = m_pExceptionInfos;
@@ -621,3 +640,7 @@ void CCrashHandler::WriteMinidump()
 
 //-----------------------------------------------------------------------------
 CCrashHandler* g_pCrashHandler = nullptr;
+		#else
+			// UWP: minidump writing not supported; crash info logged via FormatException
+			spdlog::warn("Minidump writing not supported on UWP");
+		#endif
