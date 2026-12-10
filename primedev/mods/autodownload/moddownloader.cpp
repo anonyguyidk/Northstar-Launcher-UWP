@@ -9,7 +9,7 @@
 #include <mz_compat.h>
 #include <thread>
 #include <future>
-#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER) && !defined(WINAPI_FAMILY_PC_APP)
 #include <ntstatus.h>
 #else
 #ifndef NT_SUCCESS
