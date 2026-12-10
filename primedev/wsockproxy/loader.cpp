@@ -49,6 +49,8 @@ bool ShouldLoadNorthstar()
 	if (loadNorthstar)
 		return loadNorthstar;
 
+	// UWP note: the packaged in-process host owns startup policy. This
+	// current-directory opt-in file is desktop-only and becomes moot under UWP.
 	auto runNorthstarFile = std::ifstream("run_northstar.txt");
 	if (runNorthstarFile)
 	{
@@ -105,6 +107,10 @@ bool LoadNorthstar()
 
 		// Check if "Northstar.dll" exists in profile directory, if it doesnt fall back to root
 		// Absolute profiles replace exePath when joined.
+		//
+		// UWP note: the wsock32 proxy is not part of the packaged build. The UWP
+		// host loads Northstar.dll from its package installed location, so this
+		// desktop profile lookup becomes moot under UWP packaging.
 		fs::path profilePath = fs::path(exePath) / std::wstring(strProfile.begin(), strProfile.end());
 		swprintf_s(northstarPath, L"%s\\Northstar.dll", profilePath.c_str());
 

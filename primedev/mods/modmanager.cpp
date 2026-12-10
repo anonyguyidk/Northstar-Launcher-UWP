@@ -18,11 +18,18 @@
 #include <vector>
 #include <regex>
 
+#include "core/memoryguard.h"
+
 ModManager* g_pModManager;
+#ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
+using NS::MemoryGuard::EvaluateCurrentGuard;
+using NS::MemoryGuard::ToString;
+using NS::MemoryGuard::PressureLevel;
+#endif
 
 ModManager::ModManager()
 {
-	cfgPath = GetNorthstarPrefix() + "/enabledmods.json";
+	cfgPath = ResolveNorthstarPath("enabledmods.json").string();
 
 	// precaculated string hashes
 	// note: use backslashes for these, since we use lexically_normal for file paths which uses them
@@ -688,7 +695,7 @@ void ModManager::DiscoverMods()
 				"==> {} manifesto format detected, renaming it to enabledmods.old.json.", isUsingUnknownFormat ? "Unknown" : "Old");
 
 			// Removing old manifesto if needed
-			std::filesystem::path oldManifestoPath = GetNorthstarPrefix() + "/enabledmods.old.json";
+			std::filesystem::path oldManifestoPath = ResolveNorthstarPath("enabledmods.old.json");
 			if (std::filesystem::exists(oldManifestoPath))
 			{
 				spdlog::info("enabledmods.old.json already exists, removing.");
@@ -828,6 +835,18 @@ std::string ModManager::NormaliseModFilePath(const fs::path path)
 
 void ModManager::CompileAssetsForFile(const char* filename)
 {
+#ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
+	// Centralized guard evaluates current budget; fail closed if uninitialized or query failed
+	GuardDecision guardDecision = EvaluateCurrentGuard(0); // 0 requested = check budget for any optional work
+	if (!guardDecision.bAllow)
+	{
+		spdlog::error(fmt::format("Mod compilation rejected: memory budget exceeded. Headroom: {} bytes.", guardDecision.FreeHeadroom));
+		return;
+	}
+#else
+	// Desktop: no guard, proceed as before
+#endif
+
 	size_t fileHash = STR_HASH(NormaliseModFilePath(fs::path(filename)));
 
 	if (fileHash == m_hScriptsRsonHash)
@@ -863,19 +882,19 @@ void ConCommand_reload_mods(const CCommand& args)
 
 fs::path GetModFolderPath()
 {
-	return fs::path(GetNorthstarPrefix()) / MOD_FOLDER_SUFFIX;
+	return ResolveNorthstarPath(MOD_FOLDER_SUFFIX);
 }
 fs::path GetThunderstoreModFolderPath()
 {
-	return fs::path(GetNorthstarPrefix()) / THUNDERSTORE_MOD_FOLDER_SUFFIX;
+	return ResolveNorthstarPath(THUNDERSTORE_MOD_FOLDER_SUFFIX);
 }
 fs::path GetRemoteModFolderPath()
 {
-	return fs::path(GetNorthstarPrefix()) / REMOTE_MOD_FOLDER_SUFFIX;
+	return ResolveNorthstarPath(REMOTE_MOD_FOLDER_SUFFIX);
 }
 fs::path GetCompiledAssetsPath()
 {
-	return fs::path(GetNorthstarPrefix()) / COMPILED_ASSETS_SUFFIX;
+	return ResolveNorthstarPath(COMPILED_ASSETS_SUFFIX);
 }
 
 ON_DLL_LOAD_RELIESON("engine.dll", ModManager, (ConCommand, MasterServer), (CModule module))

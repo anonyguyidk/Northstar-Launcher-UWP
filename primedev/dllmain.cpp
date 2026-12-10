@@ -48,8 +48,16 @@ bool InitialiseNorthstar()
 
 	InitialiseNorthstarPrefix();
 
+#ifndef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 	// initialise the console if needed (-northstar needs this)
+	// UWP/AppContainer builds have no console (AllocConsole/FreeConsole and the
+	// console mode APIs are not available), so this desktop-only path is
+	// skipped there.
 	InitialiseConsole();
+#else
+	// No console in the packaged build: do not emit ANSI escape sequences.
+	g_bSpdLog_UseAnsiColor = false;
+#endif
 	// initialise logging before most other things so that they can use spdlog and it have the proper formatting
 	InitialiseLogging();
 	InitialiseVersion();
@@ -69,8 +77,15 @@ bool InitialiseNorthstar()
 	// Init minhook
 	HookSys_Init();
 
+#ifndef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 	// Init loadlibrary callbacks
+	//
+	// UWP/AppContainer builds skip this: the loader hooks detour
+	// LoadLibraryA/ExA/W/ExW, which are not part of the UWP API set, and the
+	// packaged host loads its modules from the package install location
+	// instead of loading external DLLs at runtime.
 	LibSys_Init();
+#endif
 
 	g_pServerPresence = new ServerPresenceManager();
 
@@ -79,8 +94,12 @@ bool InitialiseNorthstar()
 
 	g_pSquirrel.InitialiseSquirrelManagers();
 
+#ifndef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 	// Fix some users' failure to connect to respawn datacenters
+	// Process environment mutation is restricted in an AppContainer, so this
+	// desktop-only tweak is skipped in the packaged UWP build.
 	SetEnvironmentVariableA("OPENSSL_ia32cap", "~0x200000200000000");
+#endif
 
 	curl_global_init_mem(CURL_GLOBAL_DEFAULT, _malloc_base, _free_base, _realloc_base, _strdup_base, _calloc_base);
 

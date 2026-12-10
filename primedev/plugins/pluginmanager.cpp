@@ -57,6 +57,14 @@ inline void FindPlugins(fs::path pluginPath, std::vector<fs::path>& paths)
 
 bool PluginManager::LoadPlugins(bool reloaded)
 {
+#ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
+	// [Needs Verification] Packaged in-process plugin support is not implemented yet:
+	// an AppContainer build cannot add DLL search directories or load arbitrary
+	// external plugin DLLs, so plugin loading is skipped entirely here.
+	(void)reloaded;
+	NS::log::PLUGINSYS->warn("Plugin loading is disabled in the packaged UWP build");
+	return false;
+#else
 	if (strstr(GetCommandLineA(), "-noplugins") != NULL)
 	{
 		NS::log::PLUGINSYS->warn("-noplugins detected; skipping loading plugins");
@@ -67,7 +75,7 @@ bool PluginManager::LoadPlugins(bool reloaded)
 
 	std::vector<fs::path> paths;
 
-	pluginPath = GetNorthstarPrefix() + "\\plugins";
+	pluginPath = ResolveNorthstarPath("plugins").string();
 
 	fs::path libPath = fs::absolute(pluginPath + "\\lib");
 	if (fs::exists(libPath) && fs::is_directory(libPath))
@@ -110,6 +118,7 @@ bool PluginManager::LoadPlugins(bool reloaded)
 	InformAllPluginsInitialized();
 
 	return true;
+#endif
 }
 
 void PluginManager::ReloadPlugins()

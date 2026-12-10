@@ -8,6 +8,12 @@
 
 #include <minidumpapiset.h>
 
+#include <fcntl.h>
+#include <io.h>
+#include <sys/stat.h>
+
+#include <filesystem>
+
 #define CRASHHANDLER_MAX_FRAMES 32
 #define CRASHHANDLER_GETMODULEHANDLE_FAIL "GetModuleHandleExA failed!"
 
@@ -299,12 +305,25 @@ void CCrashHandler::ShowPopUpMessage()
 
 	if (!IsDedicatedServer())
 	{
-		std::string svMessage = fmt::format(
-			"Northstar has crashed! Crash info can be found at {}/logs!\n\n{}\n{} + {}",
-			GetNorthstarPrefix(),
-			GetExceptionString(),
-			m_svCrashedModule,
-			m_svCrashedOffset);
+		const std::filesystem::path logDirectory = ResolveNorthstarPath("logs");
+		const std::filesystem::path dumpDirectory = ResolveNorthstarPath("logs", NorthstarStorageArea::Temporary);
+
+		std::string svMessage =
+			logDirectory == dumpDirectory
+				? fmt::format(
+					  "Northstar has crashed! Crash info can be found at {}.\n\n{}\n{} + {}",
+					  logDirectory.string(),
+					  GetExceptionString(),
+					  m_svCrashedModule,
+					  m_svCrashedOffset)
+				: fmt::format(
+					  "Northstar has crashed! Crash info can be found at {}.\n"
+					  "Minidumps are written to {}.\n\n{}\n{} + {}",
+					  logDirectory.string(),
+					  dumpDirectory.string(),
+					  GetExceptionString(),
+					  m_svCrashedModule,
+					  m_svCrashedOffset);
 
 		MessageBoxA(GetForegroundWindow(), svMessage.c_str(), "Northstar has crashed!", MB_ICONERROR | MB_OK);
 	}
@@ -562,11 +581,24 @@ void CCrashHandler::WriteMinidump()
 {
 	time_t time = std::time(nullptr);
 	tm currentTime = *std::localtime(&time);
-	std::stringstream stream;
-	stream << std::put_time(&currentTime, (GetNorthstarPrefix() + "/logs/nsdump%Y-%m-%d %H-%M-%S.dmp").c_str());
+	std::stringstream fileName;
+	fileName << "nsdump" << std::put_time(&currentTime, "%Y-%m-%d %H-%M-%S.dmp");
 
-	HANDLE hMinidumpFile = CreateFileA(stream.str().c_str(), GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
-	if (hMinidumpFile)
+	std::filesystem::path dumpDirectory = ResolveNorthstarPath("logs", NorthstarStorageArea::Temporary);
+	std::error_code directoryError;
+	std::filesystem::create_directories(dumpDirectory, directoryError);
+	if (directoryError)
+		spdlog::warn("Failed to create minidump directory {}: {}", dumpDirectory.string(), directoryError.message());
+	std::filesystem::path dumpPath = dumpDirectory / fileName.str();
+
+	// Open through the UCRT instead of CreateFileW: the UCRT maps file opens to
+	// the "FromApp" APIs when the target is an AppContainer (WINAPI_PARTITION_APP)
+	// and keeps working for the GDK games partition. The AppContainer can only
+	// reach ApplicationData Local/Temporary folders this way.
+	int fileDescriptor =
+		_wopen(dumpPath.c_str(), _O_CREAT | _O_WRONLY | _O_TRUNC | _O_BINARY, _S_IREAD | _S_IWRITE);
+	HANDLE hMinidumpFile = fileDescriptor >= 0 ? reinterpret_cast<HANDLE>(_get_osfhandle(fileDescriptor)) : INVALID_HANDLE_VALUE;
+	if (hMinidumpFile != INVALID_HANDLE_VALUE)
 	{
 		MINIDUMP_EXCEPTION_INFORMATION dumpExceptionInfo;
 		dumpExceptionInfo.ThreadId = GetCurrentThreadId();
@@ -581,10 +613,10 @@ void CCrashHandler::WriteMinidump()
 			&dumpExceptionInfo,
 			nullptr,
 			nullptr);
-		CloseHandle(hMinidumpFile);
+		_close(fileDescriptor);
 	}
 	else
-		spdlog::error("Failed to write minidump file {}!", stream.str());
+		spdlog::error("Failed to write minidump file {}!", dumpPath.string());
 }
 
 //-----------------------------------------------------------------------------

@@ -1,0 +1,126 @@
+name: Build UWP
+
+on:
+  push:
+    branches: [ main, master, 'feat/**' ]
+  workflow_dispatch:
+
+env:
+  NORTHSTAR_UWP: 1
+  NORTHSTAR_GRAPHICS_BACKEND_D3D12: 0
+
+jobs:
+  # ------------------------------------------------------------------
+  # UWP Unit Tests (isolated, runs on ubuntu-latest)
+  # ------------------------------------------------------------------
+  uwp-unit-tests:
+    name: UWP Unit Tests (Ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies (Ubuntu)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq g++ make cmake libcurl4-openssl-dev libminizip-dev
+
+      - name: Run Slice 4 tests (Memory Guard + Telemetry)
+        run: |
+          cd primedev/tests/uwp
+          chmod +x run_slice4_tests.sh
+          ./run_slice4_tests.sh
+
+      - name: Run Slice 5A tests (Authentication)
+        run: |
+          cd primedev/tests/uwp
+          chmod +x run_slice5_auth_tests.sh
+          ./run_slice5_auth_tests.sh
+
+      - name: Run Slice 5B tests (Depot Acquisition)
+        run: |
+          cd primedev/tests/uwp
+          chmod +x run_slice5b_depot_tests.sh
+          ./run_slice5b_depot_tests.sh
+
+  # ------------------------------------------------------------------
+  # UWP Build (Windows with MSVC + Windows SDK)
+  # ------------------------------------------------------------------
+  uwp-build:
+    name: UWP Build (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    needs: uwp-unit-tests
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup MSVC (Visual Studio 2022)
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Setup CMake
+        uses: jwlawson/actions-setup-cmake@v2
+        with:
+          cmake-version: '3.30'
+
+      - name: Setup Ninja
+        run: choco install ninja -y --no-progress
+
+      - name: Configure UWP Build (CMake)
+        working-directory: ./primedev
+        shell: cmd
+        run: |
+          cmake . -G "Ninja" ^
+            -B build-uwp ^
+            -DCMAKE_SYSTEM_NAME=WindowsStore ^
+            -DCMAKE_SYSTEM_VERSION=10.0 ^
+            -DCMAKE_BUILD_TYPE=Release ^
+            -DNORTHSTAR_UWP=ON ^
+            -DNORTHSTAR_GRAPHICS_BACKEND_D3D12=OFF ^
+            -DCMAKE_C_COMPILER=cl ^
+            -DCMAKE_CXX_COMPILER=cl ^
+            -DCMAKE_C_FLAGS="/D_UNICODE /DUNICODE" ^
+            -DCMAKE_CXX_FLAGS="/D_UNICODE /DUNICODE"
+
+      - name: Build UWP Target
+        working-directory: ./primedev
+        shell: cmd
+        run: |
+          cmake --build build-uwp --config Release --verbose
+
+      - name: List Build Output
+        working-directory: ./primedev/build-uwp
+        shell: cmd
+        run: |
+          dir /s /b *.dll *.exe *.lib *.pdb 2>nul || echo "No binaries found in build-uwp"
+          echo "--- Build tree ---"
+          tree /f /a
+
+      - name: Upload UWP Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: northstar-uwp-build-${{ github.sha }}
+          path: |
+            primedev/build-uwp/**/*.dll
+            primedev/build-uwp/**/*.exe
+            primedev/build-uwp/**/*.lib
+            primedev/build-uwp/**/*.pdb
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Upload Build Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: northstar-uwp-logs-${{ github.sha }}
+          path: |
+            primedev/build-uwp/CMakeFiles/*.log
+            primedev/build-uwp/*.log
+          retention-days: 7
+          if-no-files-found: ignore
+

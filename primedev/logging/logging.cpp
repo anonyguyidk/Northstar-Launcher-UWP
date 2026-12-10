@@ -8,6 +8,7 @@
 
 #include <winternl.h>
 #include <cstdlib>
+#include <filesystem>
 #include <iomanip>
 #include <sstream>
 
@@ -46,10 +47,17 @@ void CreateLogFiles()
 			// todo: might be good to delete logs that are too old
 			time_t time = std::time(nullptr);
 			tm currentTime = *std::localtime(&time);
-			std::stringstream stream;
+			std::filesystem::path logDirectory = ResolveNorthstarPath("logs");
+			std::filesystem::create_directories(logDirectory);
 
-			stream << std::put_time(&currentTime, (GetNorthstarPrefix() + "/logs/nslog%Y-%m-%d %H-%M-%S.txt").c_str());
-			auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(stream.str(), false);
+			std::stringstream fileName;
+			fileName << "nslog" << std::put_time(&currentTime, "%Y-%m-%d %H-%M-%S.txt");
+
+			// [Needs Verification] spdlog opens narrow paths through the ANSI code
+			// page. Enabling SPDLOG_WCHAR_FILENAMES for the UWP target would make
+			// the sink use wide paths instead.
+			auto sink =
+				std::make_shared<spdlog::sinks::basic_file_sink_mt>((logDirectory / fileName.str()).string(), false);
 			sink->set_pattern("[%Y-%m-%d] [%H:%M:%S] [%n] [%l] %v");
 			for (auto& logger : loggers)
 			{
@@ -239,7 +247,7 @@ void StartupLog()
 {
 	spdlog::info("NorthstarLauncher version: {}", version);
 	spdlog::info("Command line: {}", GetCommandLineA());
-	spdlog::info("Using profile: {}", GetNorthstarPrefix());
+	spdlog::info("Using profile: {}", GetNorthstarStorageRoot().string());
 
 	HMODULE ntdll = GetModuleHandleA("ntdll.dll");
 	if (!ntdll)

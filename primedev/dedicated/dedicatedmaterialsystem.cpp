@@ -1,6 +1,13 @@
 #include "dedicated.h"
 #include "core/tier0.h"
 
+// windows.h has to come first: config/profile.h derives the UWP/AppContainer
+// detection from the Windows SDK API family macros that windows.h establishes.
+#include <windows.h>
+#include "config/profile.h"
+
+#ifndef NORTHSTAR_UWP_STORAGE_APPCONTAINER
+
 static HRESULT(__stdcall* o_pD3D11CreateDevice)(
 	void* pAdapter,
 	int DriverType,
@@ -124,3 +131,5 @@ ON_DLL_LOAD_DEDI("materialsystem_dx11.dll", DedicatedServerMaterialSystem, (CMod
 	// make the game always use the error material
 	module.Offset(0x5F0F1).Patch("E9 34 03 00");
 }
+
+#endif // NORTHSTAR_UWP_STORAGE_APPCONTAINER

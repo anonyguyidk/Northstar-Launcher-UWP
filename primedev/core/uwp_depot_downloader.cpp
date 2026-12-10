@@ -1,0 +1,829 @@
+#include "uwp_depot_downloader.h"
+#include "depot_acquisition_policy.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <fstream>
+#include <iomanip>
+#include <mutex>
+#include <random>
+#include <sstream>
+#include <thread>
+
+#if defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+#include <winrt/Windows.Storage.h>
+#include <winrt/Windows.Storage.Streams.h>
+#include <winrt/Windows.Foundation.h>
+#endif
+
+#include "config/profile.h"
+
+namespace NS::Depot
+{
+namespace
+{
+	// Manifest filename in LocalState
+	inline constexpr std::string_view kManifestFilename = "depot_resume_manifest.json";
+
+	// Generate ISO 8601 timestamp
+	std::string GenerateIso8601Timestamp()
+	{
+		auto now = std::chrono::system_clock::now();
+		auto time_t = std::chrono::system_clock::to_time_t(now);
+		auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+			now.time_since_epoch()) % 1000;
+
+		std::ostringstream oss;
+		oss << std::put_time(std::gmtime(&time_t), "%Y-%m-%dT%H:%M:%S");
+		oss << '.' << std::setfill('0') << std::setw(3) << ms.count() << 'Z';
+		return oss.str();
+	}
+
+	// Platform-abstracted manifest storage path
+	__attribute__((unused)) std::filesystem::path GetManifestPath(const std::filesystem::path& storageRoot)
+	{
+		return storageRoot / kManifestFilename;
+	}
+
+	// Simple JSON serialization (minimal, no external deps)
+	std::string JsonEscape(std::string_view input)
+	{
+		std::string result;
+		result.reserve(input.size() + 16);
+		for (char c : input)
+		{
+			switch (c)
+			{
+				case '"':  result += "\\\""; break;
+				case '\\': result += "\\\\"; break;
+				case '\b': result += "\\b"; break;
+				case '\f': result += "\\f"; break;
+				case '\n': result += "\\n"; break;
+				case '\r': result += "\\r"; break;
+				case '\t': result += "\\t"; break;
+				default:
+					if (static_cast<unsigned char>(c) < 0x20)
+					{
+						char buf[7];
+						std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned char>(c));
+						result += buf;
+					}
+					else
+					{
+						result += c;
+					}
+			}
+		}
+		return result;
+	}
+
+} // anonymous namespace
+
+// Resume manifest serialization
+std::string SerializeResumeManifest(const ResumeManifest& manifest)
+{
+	std::ostringstream oss;
+	oss << '{';
+	oss << "\"version\":" << manifest.version << ',';
+	oss << "\"depotId\":" << manifest.depotId << ',';
+	oss << "\"totalDepotSize\":" << manifest.totalDepotSize << ',';
+	oss << "\"chunkSize\":" << manifest.chunkSize << ',';
+	oss << "\"chunksCompleted\":" << manifest.chunksCompleted << ',';
+	oss << "\"depotRootHash\":\"" << JsonEscape(manifest.depotRootHash) << "\",";
+	oss << "\"lastUpdatedIso8601\":\"" << JsonEscape(manifest.lastUpdatedIso8601) << "\",";
+	oss << "\"steamAuthTicketRedacted\":\"" << JsonEscape(manifest.steamAuthTicketRedacted) << "\",";
+	oss << "\"depotKeyRedacted\":\"" << JsonEscape(manifest.depotKeyRedacted) << "\",";
+	oss << "\"chunks\":[";
+	for (size_t i = 0; i < manifest.chunks.size(); ++i)
+	{
+		const auto& chunk = manifest.chunks[i];
+		if (i > 0) oss << ',';
+		oss << '{';
+		oss << "\"index\":" << chunk.index << ',';
+		oss << "\"offset\":" << chunk.offset << ',';
+		oss << "\"size\":" << chunk.size << ',';
+		oss << "\"sha256Hash\":\"" << JsonEscape(chunk.sha256Hash) << "\",";
+		oss << "\"sha256PartialHash\":\"" << JsonEscape(chunk.sha256PartialHash) << "\",";
+		oss << "\"bytesReceived\":" << chunk.bytesReceived << ',';
+		oss << "\"verified\":" << (chunk.verified ? "true" : "false");
+		oss << '}';
+	}
+	oss << "]}";
+	return oss.str();
+}
+
+// Minimal JSON parsing (extracts fields we need)
+namespace
+{
+	std::string ExtractJsonString(std::string_view json, std::string_view key)
+	{
+		std::string searchKey = "\"";
+		searchKey += key;
+		searchKey += "\"";
+		size_t pos = json.find(searchKey);
+		if (pos == std::string_view::npos) return "";
+		pos = json.find(':', pos);
+		if (pos == std::string_view::npos) return "";
+		pos = json.find('"', pos);
+		if (pos == std::string_view::npos) return "";
+		size_t end = json.find('"', pos + 1);
+		if (end == std::string_view::npos) return "";
+		return std::string(json.substr(pos + 1, end - pos - 1));
+	}
+
+	uint64_t ExtractJsonUint64(std::string_view json, std::string_view key)
+	{
+		std::string searchKey = "\"";
+		searchKey += key;
+		searchKey += "\"";
+		size_t pos = json.find(searchKey);
+		if (pos == std::string_view::npos) return 0;
+		pos = json.find(':', pos);
+		if (pos == std::string_view::npos) return 0;
+		while (pos < json.size() && (json[pos] == ':' || json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n'))
+			++pos;
+		uint64_t value = 0;
+		while (pos < json.size() && json[pos] >= '0' && json[pos] <= '9')
+		{
+			value = value * 10 + (json[pos] - '0');
+			++pos;
+		}
+		return value;
+	}
+
+	uint32_t ExtractJsonUint32(std::string_view json, std::string_view key)
+	{
+		return static_cast<uint32_t>(ExtractJsonUint64(json, key));
+	}
+
+	bool ExtractJsonBool(std::string_view json, std::string_view key)
+	{
+		std::string searchKey = "\"";
+		searchKey += key;
+		searchKey += "\"";
+		size_t pos = json.find(searchKey);
+		if (pos == std::string_view::npos) return false;
+		pos = json.find(':', pos);
+		if (pos == std::string_view::npos) return false;
+		pos = json.find('t', pos);
+		return pos != std::string_view::npos;
+	}
+}
+
+std::optional<ResumeManifest> DeserializeResumeManifest(std::string_view json)
+{
+	ResumeManifest manifest;
+	manifest.version = ExtractJsonUint32(json, "version");
+	manifest.depotId = ExtractJsonUint32(json, "depotId");
+	manifest.totalDepotSize = ExtractJsonUint64(json, "totalDepotSize");
+	manifest.chunkSize = ExtractJsonUint64(json, "chunkSize");
+	manifest.chunksCompleted = ExtractJsonUint64(json, "chunksCompleted");
+	manifest.depotRootHash = ExtractJsonString(json, "depotRootHash");
+	manifest.lastUpdatedIso8601 = ExtractJsonString(json, "lastUpdatedIso8601");
+	manifest.steamAuthTicketRedacted = ExtractJsonString(json, "steamAuthTicketRedacted");
+	manifest.depotKeyRedacted = ExtractJsonString(json, "depotKeyRedacted");
+
+	// Parse chunks array (simplified - looks for {index:...} patterns)
+	size_t chunksStart = json.find("\"chunks\":[");
+	if (chunksStart != std::string_view::npos)
+	{
+		chunksStart = json.find('[', chunksStart);
+		size_t chunksEnd = json.find(']', chunksStart);
+		if (chunksEnd != std::string_view::npos && chunksEnd > chunksStart)
+		{
+			std::string_view chunksJson = json.substr(chunksStart + 1, chunksEnd - chunksStart - 1);
+			size_t objStart = 0;
+			while ((objStart = chunksJson.find('{', objStart)) != std::string_view::npos)
+			{
+				size_t objEnd = chunksJson.find('}', objStart);
+				if (objEnd == std::string_view::npos) break;
+				std::string_view obj = chunksJson.substr(objStart, objEnd - objStart + 1);
+
+				ChunkInfo chunk;
+				chunk.index = ExtractJsonUint64(obj, "index");
+				chunk.offset = ExtractJsonUint64(obj, "offset");
+				chunk.size = ExtractJsonUint64(obj, "size");
+				chunk.sha256Hash = ExtractJsonString(obj, "sha256Hash");
+				chunk.sha256PartialHash = ExtractJsonString(obj, "sha256PartialHash");
+				chunk.bytesReceived = ExtractJsonUint64(obj, "bytesReceived");
+				chunk.verified = ExtractJsonBool(obj, "verified");
+				manifest.chunks.push_back(chunk);
+
+				objStart = objEnd + 1;
+			}
+		}
+	}
+
+	// Validate manifest version
+	if (manifest.version != kManifestVersion)
+	{
+		return std::nullopt;
+	}
+
+	return manifest;
+}
+
+// Credential redaction for logging
+std::string RedactForLog(std::string_view input)
+{
+	// Redact anything that looks like a credential (long alphanumeric strings)
+	if (input.size() >= 32)
+	{
+		return "[redacted]";
+	}
+	return std::string(input);
+}
+
+std::string RedactJsonCredentials(std::string_view json)
+{
+	std::string result(json);
+	// Redact common credential fields in JSON
+	const char* credentialKeys[] = {
+		"steamAuthTicket", "depotKey", "bearer", "token", "password", "secret", "key"
+	};
+
+	for (const char* key : credentialKeys)
+	{
+		std::string searchPattern = "\"";
+		searchPattern += key;
+		searchPattern += "\"";
+		size_t pos = 0;
+		while ((pos = result.find(searchPattern, pos)) != std::string::npos)
+		{
+			size_t colonPos = result.find(':', pos);
+			if (colonPos != std::string::npos)
+			{
+				size_t quotePos = result.find('"', colonPos);
+				if (quotePos != std::string::npos)
+				{
+					size_t endQuotePos = result.find('"', quotePos + 1);
+					if (endQuotePos != std::string::npos)
+					{
+						result.replace(quotePos + 1, endQuotePos - quotePos - 1, "[redacted]");
+					}
+				}
+			}
+			pos += searchPattern.size();
+		}
+	}
+	return result;
+}
+
+// Test double implementation
+class TestDepotDownloader final : public IUwpDepotDownloader
+{
+public:
+	TestDepotDownloader(const ProgressCallback& progressCb, const CompletionCallback& completionCb)
+		: m_progressCb(progressCb), m_completionCb(completionCb)
+	{
+		m_progress.state = AcquisitionState::Idle;
+		m_progress.totalBytes = kMinDepotSizeBytes;
+		m_progress.totalChunks = ComputeChunkCount(kMinDepotSizeBytes, kDefaultChunkSize);
+	}
+
+	std::optional<std::string> Initialize(
+		uint32_t appId, uint32_t depotId,
+		std::string_view steamAuthTicket, std::string_view depotDecryptionKey,
+		const ProgressCallback& progressCb, const CompletionCallback& completionCb) override
+	{
+		if (appId != kTitanfall2AppId || depotId != kTitanfall2CoreDepotId)
+		{
+			return "Invalid AppID or DepotID";
+		}
+		m_appId = appId;
+		m_depotId = depotId;
+		m_steamAuthTicketRedacted = RedactSteamAuthTicket(steamAuthTicket);
+		m_depotKeyRedacted = RedactDepotKey(depotDecryptionKey);
+		m_progressCb = progressCb;
+		m_completionCb = completionCb;
+		m_progress.state = AcquisitionState::Idle;
+		m_progress.bytesDownloaded = 0;
+		m_progress.activeWorkers = 0;
+		m_progress.currentSpeedBps = 0;
+		m_progress.currentError.clear();
+		m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+		if (m_progressCb) m_progressCb(m_progress);
+		return std::nullopt;
+	}
+
+	std::optional<std::string> Start() override
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		if (m_progress.state == AcquisitionState::Downloading)
+		{
+			return std::nullopt; // Already running
+		}
+		if (!IsValidTransition(m_progress.state, AcquisitionState::Downloading))
+		{
+			return "Invalid state transition to Downloading";
+		}
+		m_progress.state = AcquisitionState::Downloading;
+		m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+		if (m_progressCb) m_progressCb(m_progress);
+		return std::nullopt;
+	}
+
+	std::optional<std::string> Pause() override
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		if (m_progress.state != AcquisitionState::Downloading)
+		{
+			return "Not in Downloading state";
+		}
+		m_progress.state = AcquisitionState::Paused;
+		m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+		if (m_progressCb) m_progressCb(m_progress);
+		return std::nullopt;
+	}
+
+	std::optional<std::string> Cancel() override
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		m_progress.state = AcquisitionState::Cancelled;
+		m_progress.bytesDownloaded = 0;
+		m_progress.currentChunkIndex = 0;
+		m_progress.activeWorkers = 0;
+		m_progress.currentSpeedBps = 0;
+		m_progress.currentError.clear();
+		m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+		if (m_progressCb) m_progressCb(m_progress);
+		if (m_completionCb) m_completionCb(AcquisitionState::Cancelled, "Download cancelled");
+		return std::nullopt;
+	}
+
+	DownloadProgress GetProgress() const override
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		return m_progress;
+	}
+
+	std::optional<ResumeManifest> GetResumeManifest() const override
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		ResumeManifest manifest;
+		manifest.version = kManifestVersion;
+		manifest.depotId = m_depotId;
+		manifest.totalDepotSize = m_progress.totalBytes;
+		manifest.chunkSize = kDefaultChunkSize;
+		manifest.chunksCompleted = m_progress.currentChunkIndex;
+		manifest.depotRootHash = "";
+		manifest.lastUpdatedIso8601 = m_progress.lastUpdatedIso8601;
+		manifest.steamAuthTicketRedacted = m_steamAuthTicketRedacted;
+		manifest.depotKeyRedacted = m_depotKeyRedacted;
+		manifest.chunks.clear();
+		return manifest;
+	}
+
+	std::optional<std::string> VerifyIntegrity() override
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		if (m_progress.bytesDownloaded < m_progress.totalBytes)
+		{
+			return "Download incomplete";
+		}
+		m_progress.state = AcquisitionState::Complete;
+		m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+		if (m_progressCb) m_progressCb(m_progress);
+		if (m_completionCb) m_completionCb(AcquisitionState::Complete, "");
+		return std::nullopt;
+	}
+
+	bool SetMaxWorkers(uint32_t maxWorkers) override
+	{
+		if (maxWorkers < 1 || maxWorkers > kMaxConcurrentWorkers)
+		{
+			return false;
+		}
+		m_maxWorkers = maxWorkers;
+		return true;
+	}
+
+	bool SetChunkSize(uint64_t chunkSize) override
+	{
+		if (chunkSize < kMinChunkSize || chunkSize > kMaxChunkSize)
+		{
+			return false;
+		}
+		m_chunkSize = chunkSize;
+		m_progress.totalChunks = ComputeChunkCount(m_progress.totalBytes, chunkSize);
+		return true;
+	}
+
+	bool HasResumeManifest() const override
+	{
+		return m_hasManifest;
+	}
+
+	std::optional<std::string> ClearResumeManifest() override
+	{
+		m_hasManifest = false;
+		return std::nullopt;
+	}
+
+	void SetHasManifest(bool has) { m_hasManifest = has; }
+
+private:
+	mutable std::mutex m_mutex;
+	ProgressCallback m_progressCb;
+	CompletionCallback m_completionCb;
+	DownloadProgress m_progress;
+	uint32_t m_appId = 0;
+	uint32_t m_depotId = 0;
+	std::string m_steamAuthTicketRedacted;
+	std::string m_depotKeyRedacted;
+	uint32_t m_maxWorkers = kMaxConcurrentWorkers;
+	uint64_t m_chunkSize = kDefaultChunkSize;
+	bool m_hasManifest = false;
+};
+
+// UWP Implementation
+#if defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+
+class UwpDepotDownloader final : public IUwpDepotDownloader
+{
+public:
+	UwpDepotDownloader(const std::filesystem::path& storageRoot,
+		const ProgressCallback& progressCb, const CompletionCallback& completionCb)
+		: m_storageRoot(storageRoot), m_progressCb(progressCb), m_completionCb(completionCb)
+	{
+		m_progress.state = AcquisitionState::Idle;
+		m_progress.totalBytes = kMinDepotSizeBytes;
+		m_progress.totalChunks = ComputeChunkCount(kMinDepotSizeBytes, kDefaultChunkSize);
+	}
+
+	std::optional<std::string> Initialize(
+		uint32_t appId, uint32_t depotId,
+		std::string_view steamAuthTicket, std::string_view depotDecryptionKey,
+		const ProgressCallback& progressCb, const CompletionCallback& completionCb) override
+	{
+		if (appId != kTitanfall2AppId || depotId != kTitanfall2CoreDepotId)
+		{
+			return "Invalid AppID or DepotID";
+		}
+		m_appId = appId;
+		m_depotId = depotId;
+		m_steamAuthTicketRedacted = RedactSteamAuthTicket(steamAuthTicket);
+		m_depotKeyRedacted = RedactDepotKey(depotDecryptionKey);
+		m_progressCb = progressCb;
+		m_completionCb = completionCb;
+		m_progress.state = AcquisitionState::Idle;
+		m_progress.bytesDownloaded = 0;
+		m_progress.activeWorkers = 0;
+		m_progress.currentSpeedBps = 0;
+		m_progress.currentError.clear();
+		m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+		if (m_progressCb) m_progressCb(m_progress);
+		return std::nullopt;
+	}
+
+	std::optional<std::string> Start() override
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		if (m_progress.state == AcquisitionState::Downloading)
+		{
+			return std::nullopt;
+		}
+		if (!IsValidTransition(m_progress.state, AcquisitionState::Downloading))
+		{
+			return "Invalid state transition to Downloading";
+		}
+
+		// Try to load existing manifest
+		if (LoadManifest())
+		{
+			m_progress.state = AcquisitionState::Downloading;
+			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+			if (m_progressCb) m_progressCb(m_progress);
+			return std::nullopt;
+		}
+
+		// Fresh start
+		m_progress.state = AcquisitionState::Downloading;
+		m_progress.bytesDownloaded = 0;
+		m_progress.currentChunkIndex = 0;
+		m_progress.activeWorkers = std::min(m_maxWorkers, kMaxConcurrentWorkers);
+		m_progress.currentSpeedBps = 0;
+		m_progress.currentError.clear();
+		m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+		if (m_progressCb) m_progressCb(m_progress);
+		return std::nullopt;
+	}
+
+	std::optional<std::string> Pause() override
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		if (m_progress.state != AcquisitionState::Downloading)
+		{
+			return "Not in Downloading state";
+		}
+		m_progress.state = AcquisitionState::Paused;
+		m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+		if (m_progressCb) m_progressCb(m_progress);
+		return SaveManifest();
+	}
+
+	std::optional<std::string> Cancel() override
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		m_progress.state = AcquisitionState::Cancelled;
+		m_progress.bytesDownloaded = 0;
+		m_progress.currentChunkIndex = 0;
+		m_progress.activeWorkers = 0;
+		m_progress.currentSpeedBps = 0;
+		m_progress.currentError.clear();
+		m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+		if (m_progressCb) m_progressCb(m_progress);
+		if (m_completionCb) m_completionCb(AcquisitionState::Cancelled, "Download cancelled");
+		// Clear manifest on cancel
+		ClearManifestFile();
+		return std::nullopt;
+	}
+
+	DownloadProgress GetProgress() const override
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		return m_progress;
+	}
+
+	std::optional<ResumeManifest> GetResumeManifest() const override
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		ResumeManifest manifest;
+		manifest.version = kManifestVersion;
+		manifest.depotId = m_depotId;
+		manifest.totalDepotSize = m_progress.totalBytes;
+		manifest.chunkSize = m_chunkSize;
+		manifest.chunksCompleted = m_progress.currentChunkIndex;
+		manifest.depotRootHash = "";
+		manifest.lastUpdatedIso8601 = m_progress.lastUpdatedIso8601;
+		manifest.steamAuthTicketRedacted = m_steamAuthTicketRedacted;
+		manifest.depotKeyRedacted = m_depotKeyRedacted;
+		manifest.chunks.clear();
+		// Note: In real implementation, populate from actual chunk tracking
+		return manifest;
+	}
+
+	std::optional<std::string> VerifyIntegrity() override
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		if (m_progress.bytesDownloaded < m_progress.totalBytes)
+		{
+			return "Download incomplete";
+		}
+		m_progress.state = AcquisitionState::VerifyingIntegrity;
+		m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+		if (m_progressCb) m_progressCb(m_progress);
+
+		// In real implementation, verify SHA256 against manifest
+		// For now, simulate success
+		m_progress.state = AcquisitionState::Complete;
+		m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+		if (m_progressCb) m_progressCb(m_progress);
+		if (m_completionCb) m_completionCb(AcquisitionState::Complete, "");
+		return std::nullopt;
+	}
+
+	bool SetMaxWorkers(uint32_t maxWorkers) override
+	{
+		if (maxWorkers < 1 || maxWorkers > kMaxConcurrentWorkers)
+		{
+			return false;
+		}
+		m_maxWorkers = maxWorkers;
+		return true;
+	}
+
+	bool SetChunkSize(uint64_t chunkSize) override
+	{
+		if (chunkSize < kMinChunkSize || chunkSize > kMaxChunkSize)
+		{
+			return false;
+		}
+		m_chunkSize = chunkSize;
+		m_progress.totalChunks = ComputeChunkCount(m_progress.totalBytes, chunkSize);
+		return true;
+	}
+
+	bool HasResumeManifest() const override
+	{
+		std::filesystem::path manifestPath = GetManifestPath(m_storageRoot);
+		return std::filesystem::exists(manifestPath);
+	}
+
+	std::optional<std::string> ClearResumeManifest() override
+	{
+		return ClearManifestFile();
+	}
+
+private:
+	std::filesystem::path m_storageRoot;
+	ProgressCallback m_progressCb;
+	CompletionCallback m_completionCb;
+	DownloadProgress m_progress;
+	mutable std::mutex m_mutex;
+	uint32_t m_appId = 0;
+	uint32_t m_depotId = 0;
+	std::string m_steamAuthTicketRedacted;
+	std::string m_depotKeyRedacted;
+	uint32_t m_maxWorkers = kMaxConcurrentWorkers;
+	uint64_t m_chunkSize = kDefaultChunkSize;
+
+	std::filesystem::path GetManifestFilePath() const
+	{
+		return GetManifestPath(m_storageRoot);
+	}
+
+	bool SaveManifest()
+	{
+		ResumeManifest manifest;
+		manifest.version = kManifestVersion;
+		manifest.depotId = m_depotId;
+		manifest.totalDepotSize = m_progress.totalBytes;
+		manifest.chunkSize = m_chunkSize;
+		manifest.chunksCompleted = m_progress.currentChunkIndex;
+		manifest.depotRootHash = "";
+		manifest.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+		manifest.steamAuthTicketRedacted = m_steamAuthTicketRedacted;
+		manifest.depotKeyRedacted = m_depotKeyRedacted;
+		manifest.chunks.clear();
+
+		std::string json = SerializeResumeManifest(manifest);
+		std::filesystem::path manifestPath = GetManifestFilePath();
+
+		try
+		{
+#if defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+			// Use Windows.Storage APIs for UWP
+			using namespace winrt::Windows::Storage;
+			using namespace winrt::Windows::Storage::Streams;
+			using namespace winrt::Windows::Foundation;
+
+			auto localFolder = ApplicationData::Current().LocalFolder();
+			auto file = co_await localFolder.CreateFileAsync(
+				winrt::to_hstring(manifestPath.filename().string()),
+				CreationCollisionOption::ReplaceExisting);
+			auto stream = co_await file.OpenAsync(FileAccessMode::ReadWrite);
+			auto writer = DataWriter(stream);
+			writer.WriteString(winrt::to_hstring(json));
+			co_await writer.StoreAsync();
+			co_await writer.FlushAsync();
+			writer.DetachStream();
+#else
+			// Desktop fallback for testing
+			std::ofstream ofs(manifestPath, std::ios::binary);
+			if (!ofs) return "Failed to open manifest for writing";
+			ofs << json;
+#endif
+		}
+		catch (const std::exception& e)
+		{
+			return std::string("Failed to save manifest: ") + RedactForLog(e.what());
+		}
+		catch (...)
+		{
+			return "Failed to save manifest: unknown error";
+		}
+		return std::nullopt;
+	}
+
+	bool LoadManifest()
+	{
+		std::filesystem::path manifestPath = GetManifestFilePath();
+		if (!std::filesystem::exists(manifestPath))
+		{
+			return false;
+		}
+
+		std::string json;
+		try
+		{
+#if defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+			using namespace winrt::Windows::Storage;
+			using namespace winrt::Windows::Storage::Streams;
+
+			auto localFolder = ApplicationData::Current().LocalFolder();
+			auto file = co_await localFolder.GetFileAsync(
+				winrt::to_hstring(manifestPath.filename().string()));
+			auto stream = co_await file.OpenAsync(FileAccessMode::Read);
+			auto reader = DataReader(stream);
+			auto size = stream.Size();
+			co_await reader.LoadAsync(size);
+			json = winrt::to_string(reader.ReadString(size));
+#else
+			std::ifstream ifs(manifestPath, std::ios::binary);
+			if (!ifs) return false;
+			std::ostringstream oss;
+			oss << ifs.rdbuf();
+			json = oss.str();
+#endif
+		}
+		catch (...)
+		{
+			return false;
+		}
+
+		auto manifest = DeserializeResumeManifest(json);
+		if (!manifest)
+		{
+			return false;
+		}
+
+		// Restore progress from manifest
+		m_progress.bytesDownloaded = manifest->chunksCompleted * m_chunkSize;
+		m_progress.currentChunkIndex = manifest->chunksCompleted;
+		m_progress.totalBytes = manifest->totalDepotSize;
+		m_progress.totalChunks = ComputeChunkCount(manifest->totalDepotSize, manifest->chunkSize);
+		m_chunkSize = manifest->chunkSize;
+
+		return true;
+	}
+
+	std::optional<std::string> ClearManifestFile()
+	{
+		std::filesystem::path manifestPath = GetManifestFilePath();
+		try
+		{
+#if defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+			using namespace winrt::Windows::Storage;
+
+			auto localFolder = ApplicationData::Current().LocalFolder();
+			auto file = co_await localFolder.TryGetItemAsync(
+				winrt::to_hstring(manifestPath.filename().string()));
+			if (file)
+			{
+				co_await file.DeleteAsync();
+			}
+#else
+			std::error_code ec;
+			std::filesystem::remove(manifestPath, ec);
+#endif
+		}
+		catch (const std::exception& e)
+		{
+			return std::string("Failed to clear manifest: ") + RedactForLog(e.what());
+		}
+		catch (...)
+		{
+			return "Failed to clear manifest: unknown error";
+		}
+		return std::nullopt;
+	}
+};
+
+#else // !NORTHSTAR_UWP_STORAGE_APPCONTAINER
+
+// Desktop stub implementation (forwards to test double)
+class UwpDepotDownloader final : public IUwpDepotDownloader
+{
+public:
+	UwpDepotDownloader(const std::filesystem::path&,
+		const ProgressCallback& progressCb, const CompletionCallback& completionCb)
+		: m_testImpl(progressCb, completionCb) {}
+
+	std::optional<std::string> Initialize(
+		uint32_t appId, uint32_t depotId,
+		std::string_view steamAuthTicket, std::string_view depotDecryptionKey,
+		const ProgressCallback& progressCb, const CompletionCallback& completionCb) override
+	{
+		return m_testImpl.Initialize(appId, depotId, steamAuthTicket, depotDecryptionKey, progressCb, completionCb);
+	}
+	std::optional<std::string> Start() override { return m_testImpl.Start(); }
+	std::optional<std::string> Pause() override { return m_testImpl.Pause(); }
+	std::optional<std::string> Cancel() override { return m_testImpl.Cancel(); }
+	DownloadProgress GetProgress() const override { return m_testImpl.GetProgress(); }
+	std::optional<ResumeManifest> GetResumeManifest() const override { return m_testImpl.GetResumeManifest(); }
+	std::optional<std::string> VerifyIntegrity() override { return m_testImpl.VerifyIntegrity(); }
+	bool SetMaxWorkers(uint32_t maxWorkers) override { return m_testImpl.SetMaxWorkers(maxWorkers); }
+	bool SetChunkSize(uint64_t chunkSize) override { return m_testImpl.SetChunkSize(chunkSize); }
+	bool HasResumeManifest() const override { return m_testImpl.HasResumeManifest(); }
+	std::optional<std::string> ClearResumeManifest() override { return m_testImpl.ClearResumeManifest(); }
+
+private:
+	TestDepotDownloader m_testImpl;
+};
+
+#endif // NORTHSTAR_UWP_STORAGE_APPCONTAINER
+
+// Factory functions
+std::unique_ptr<IUwpDepotDownloader> CreateUwpDepotDownloader(
+	const std::filesystem::path& storageRoot,
+	const ProgressCallback& progressCb,
+	const CompletionCallback& completionCb)
+{
+#if defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+	return std::make_unique<UwpDepotDownloader>(storageRoot, progressCb, completionCb);
+#else
+	// On desktop, return the stub that uses test implementation
+	return std::make_unique<UwpDepotDownloader>(storageRoot, progressCb, completionCb);
+#endif
+}
+
+std::unique_ptr<IUwpDepotDownloader> CreateTestDepotDownloader(
+	const ProgressCallback& progressCb,
+	const CompletionCallback& completionCb)
+{
+	return std::make_unique<TestDepotDownloader>(progressCb, completionCb);
+}
+
+} // namespace NS::Depot

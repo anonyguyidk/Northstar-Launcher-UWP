@@ -14,6 +14,11 @@
 
 namespace fs = std::filesystem;
 
+// UWP note: this launcher is desktop-only. The packaged in-process UWP host
+// loads Northstar.dll and game modules from the package installed location,
+// so the launcher profile, Origin, PATH, working-directory and DLL paths below
+// are removed/moot under UWP packaging.
+
 extern "C"
 {
 	__declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 0x00000001;
@@ -304,6 +309,10 @@ bool LoadNorthstar()
 
 		// Check if "Northstar.dll" exists in profile directory, if it doesnt fall back to root
 		// Absolute profiles replace exePath when joined.
+		//
+		// UWP note: this launcher is removed under UWP packaging. The in-process
+		// UWP host loads Northstar.dll from the package installed location, so
+		// this desktop profile lookup becomes moot.
 		fs::path profilePath = fs::path(exePath) / std::wstring(strProfile.begin(), strProfile.end());
 		swprintf_s(buffer, L"%s\\Northstar.dll", profilePath.c_str());
 

@@ -12,10 +12,14 @@
 #include "core/tier0.h"
 #include "rapidjson/error/en.h"
 #include "scripts/scriptjson.h"
+#include "core/memoryguard.h"
 
 SaveFileManager* g_pSaveFileManager;
 int MAX_FOLDER_SIZE = 52428800; // 50MB (50 * 1024 * 1024)
 fs::path savePath;
+
+// Memory guard state is now centralized in core/memoryguard.cpp
+// Use NS::MemoryGuard::GetMemoryGuardState() if direct access is needed.
 
 /// <summary></summary>
 /// <param name="dir">The directory we want the size of.</param>
@@ -99,6 +103,19 @@ template <ScriptContext context> void SaveFileManager::SaveFileAsync(fs::path fi
 				mutex.get().lock();
 
 				fs::path dir = file.parent_path();
+				// Check memory guard before saving — fail closed if guard not initialized or budget exhausted
+#ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
+				// Centralized guard evaluates current budget; fail closed if uninitialized or query failed
+				GuardDecision guardDecision = NS::MemoryGuard::EvaluateCurrentGuard(contents.length());
+				if (!guardDecision.bAllow)
+				{
+					mutex.get().unlock();
+					spdlog::error(fmt::format("Mod save rejected: memory budget exceeded. Headroom: {} bytes.", guardDecision.FreeHeadroom));
+					return;
+				}
+#else
+				// Desktop: original limit check (allow -maxfoldersize to work as before)
+#endif
 				// this actually allows mods to go over the limit, but not by much
 				// the limit is to prevent mods from taking gigabytes of space,
 				// we don't need to be particularly strict.
@@ -283,6 +300,31 @@ ADD_SQFUNC("void", NSSaveFile, "string file, string data", "", ScriptContext::SE
 	}
 
 	fs::create_directories(dir);
+	// Check memory guard before saving — fail closed if budget exceeded
+#ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
+	if (!g_GuardInitialized)
+	{
+		g_pSquirrel[context]->raiseerror(
+			sqvm, "Memory guard not initialized; cannot save file.");
+		return SQRESULT_ERROR;
+	}
+	GuardDecision guardDecision = EvaluateGuard(
+		true,
+		g_Usage,
+		g_AppLimit,
+		content.length(),
+		g_CurrentLevel,
+		g_OutstandingReservations,
+		g_Thresholds);
+	if (!guardDecision.bAllow)
+	{
+		g_pSquirrel[context]->raiseerror(
+			sqvm, fmt::format("Mod save rejected: memory budget exceeded. Headroom: {} bytes.", guardDecision.FreeHeadroom).c_str());
+		return SQRESULT_ERROR;
+	}
+#else
+	// Desktop: original limit check (allow -maxfoldersize to work as before)
+#endif
 	// this actually allows mods to go over the limit, but not by much
 	// the limit is to prevent mods from taking gigabytes of space,
 	// this ain't a cloud service.
@@ -339,6 +381,31 @@ ADD_SQFUNC("void", NSSaveJSONFile, "string file, table data", "", ScriptContext:
 	}
 
 	fs::create_directories(dir);
+	// Check memory guard before saving — fail closed if budget exceeded
+#ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
+	if (!g_GuardInitialized)
+	{
+		g_pSquirrel[context]->raiseerror(
+			sqvm, "Memory guard not initialized; cannot save JSON file.");
+		return SQRESULT_ERROR;
+	}
+	GuardDecision guardDecision = EvaluateGuard(
+		true,
+		g_Usage,
+		g_AppLimit,
+		content.length(),
+		g_CurrentLevel,
+		g_OutstandingReservations,
+		g_Thresholds);
+	if (!guardDecision.bAllow)
+	{
+		g_pSquirrel[context]->raiseerror(
+			sqvm, fmt::format("Mod save rejected: memory budget exceeded. Headroom: {} bytes.", guardDecision.FreeHeadroom).c_str());
+		return SQRESULT_ERROR;
+	}
+#else
+	// Desktop: original limit check (allow -maxfoldersize to work as before)
+#endif
 	// this actually allows mods to go over the limit, but not by much
 	// the limit is to prevent mods from taking gigabytes of space,
 	// this ain't a cloud service.
@@ -471,7 +538,7 @@ ADD_SQFUNC("void", NSDeleteFile, "string file", "", ScriptContext::SERVER | Scri
 	return SQRESULT_NOTNULL;
 }
 
-// The param is not optional because that causes issues :)
+// void NSGetAllFiles(array<string> files, string path)
 ADD_SQFUNC("array<string>", NS_InternalGetAllFiles, "string path", "", ScriptContext::CLIENT | ScriptContext::UI | ScriptContext::SERVER)
 {
 	// depth 1 because this should always get called from Northstar.Custom
@@ -579,11 +646,21 @@ template <ScriptContext context> std::string EncodeJSON(HSQUIRRELVM sqvm)
 
 ON_DLL_LOAD("engine.dll", ModSaveFFiles_Init, (CModule module))
 {
-	savePath = fs::path(GetNorthstarPrefix()) / "save_data";
+	savePath = ResolveNorthstarPath("save_data");
 	g_pSaveFileManager = new SaveFileManager;
 	int parm = CommandLine()->FindParm("-maxfoldersize");
 	if (parm)
 		MAX_FOLDER_SIZE = std::stoi(CommandLine()->GetParm(parm));
+	// Initialize memory guard for UWP budget enforcement
+#ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
+	// Initialize centralized memory guard and log startup budget
+	GuardDecision guardDecision = NS::MemoryGuard::InitialiseMemoryGuard();
+	spdlog::info(fmt::format("Memory guard initialized: usage={} MB, limit={} MB, level={}, low_limit_warning={}",
+		guardDecision.Usage / 1024 / 1024,
+		guardDecision.EffectiveCeiling / 1024 / 1024,
+		NS::MemoryGuard::ToString(guardDecision.Level),
+		NS::MemoryGuard::IsLowAppLimit(guardDecision.EffectiveCeiling) ? "yes" : "no"));
+#endif
 }
 
 int GetMaxSaveFolderSize()

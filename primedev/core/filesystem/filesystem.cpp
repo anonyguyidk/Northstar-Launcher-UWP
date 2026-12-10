@@ -1,6 +1,7 @@
 #include "filesystem.h"
 #include "core/tier1.h"
 #include "mods/modmanager.h"
+#include "config/profile.h"
 
 #include <iostream>
 #include <sstream>
@@ -55,14 +56,22 @@ static void __fastcall h_AddSearchPath(IFileSystem* fileSystem, const char* pPat
 	if (!strcmp(pathID, "GAME") && sCurrentModPath.compare(pPath) && addType == PATH_ADD_TO_HEAD)
 	{
 		o_pAddSearchPath(fileSystem, sCurrentModPath.c_str(), "GAME", PATH_ADD_TO_HEAD);
-		o_pAddSearchPath(fileSystem, GetCompiledAssetsPath().string().c_str(), "GAME", PATH_ADD_TO_HEAD);
+		o_pAddSearchPath(
+			fileSystem,
+			ResolveNorthstarAbsolutePath(GetCompiledAssetsPath()).string().c_str(),
+			"GAME",
+			PATH_ADD_TO_HEAD);
 	}
 }
 
 void SetNewCompiledSearchPaths()
 {
 	// push compiled to head
-	o_pAddSearchPath(g_pFilesystem, fs::absolute(GetCompiledAssetsPath()).string().c_str(), "GAME", PATH_ADD_TO_HEAD);
+	o_pAddSearchPath(
+		g_pFilesystem,
+		ResolveNorthstarAbsolutePath(GetCompiledAssetsPath()).string().c_str(),
+		"GAME",
+		PATH_ADD_TO_HEAD);
 	sCurrentModPath = "";
 }
 
@@ -72,10 +81,11 @@ void SetNewModSearchPaths(Mod* mod)
 	// in the future we could also determine whether the file we're setting paths for needs a mod dir, or compiled assets
 	if (mod == nullptr)
 		return;
-	if ((fs::absolute(mod->m_ModDirectory) / MOD_OVERRIDE_DIR).string().compare(sCurrentModPath))
+	std::filesystem::path modSearchPath = ResolveNorthstarAbsolutePath(mod->m_ModDirectory) / MOD_OVERRIDE_DIR;
+	if (modSearchPath.string().compare(sCurrentModPath))
 	{
-		o_pAddSearchPath(g_pFilesystem, (fs::absolute(mod->m_ModDirectory) / MOD_OVERRIDE_DIR).string().c_str(), "GAME", PATH_ADD_TO_HEAD);
-		sCurrentModPath = (fs::absolute(mod->m_ModDirectory) / MOD_OVERRIDE_DIR).string();
+		o_pAddSearchPath(g_pFilesystem, modSearchPath.string().c_str(), "GAME", PATH_ADD_TO_HEAD);
+		sCurrentModPath = modSearchPath.string();
 	}
 }
 
