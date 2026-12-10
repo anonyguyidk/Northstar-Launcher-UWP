@@ -9,6 +9,13 @@
 #include <mz_compat.h>
 #include <thread>
 #include <future>
+#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+#include <ntstatus.h>
+#else
+#ifndef NT_SUCCESS
+#define NT_SUCCESS(Status) (((NTSTATUS)(Status)) >= 0)
+#endif
+#endif
 #include <bcrypt.h>
 #include <winternl.h>
 #include <fstream>
