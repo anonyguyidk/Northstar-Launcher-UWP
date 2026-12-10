@@ -1,5 +1,6 @@
 #include "uwp_depot_downloader.h"
 #include "depot_acquisition_policy.h"
+#include "config/profile.h"
 
 #include <algorithm>
 #include <chrono>
@@ -17,8 +18,6 @@
 #include <winrt/Windows.Storage.Streams.h>
 #include <winrt/Windows.Foundation.h>
 #endif
-
-#include "config/profile.h"
 
 namespace NS::Depot
 {
