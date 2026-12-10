@@ -1,5 +1,6 @@
 #include "libsys.h"
 #include "plugins/pluginmanager.h"
+#include "config/profile.h"
 
 #define XINPUT1_3_DLL "XInput1_3.dll"
 
@@ -43,7 +44,7 @@ void LibSys_RunModuleCallbacks(HMODULE hModule)
 	for (const std::string& svImport : cModule.GetImportedModules())
 		LibSys_RunModuleCallbacks(GetModuleHandleA(svImport.c_str()));
 
-	// DevMsg(eLog::NONE, "%s\n", szModuleName);
+	// DevMsg(eLog::NONE, "%s\n", szModuleName );
 
 	// Call callbacks
 	CallLoadLibraryACallbacks(szModuleName, hModule);
@@ -85,11 +86,14 @@ HMODULE WINAPI WLoadLibraryExA(LPCSTR lpLibFileName, HANDLE hFile, DWORD dwFlags
 		if (!hModule)
 		{
 			spdlog::error("Couldn't load XInput9_1_0.dll");
+#ifndef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 			MessageBoxA(
 				0, "Could not load a replacement for XInput1_3.dll\nTried: XInput1_4.dll and XInput9_1_0.dll", "Northstar", MB_ICONERROR);
 			exit(EXIT_FAILURE);
-
+#else
+			// UWP: cannot show MessageBox, just return failure
 			return nullptr;
+#endif
 		}
 
 		spdlog::info("Successfully loaded {} as a replacement for XInput1_3.dll", pszReplacementDll);
