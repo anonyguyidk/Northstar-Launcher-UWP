@@ -35,6 +35,7 @@
 #include "util/wininfo.h"
 #include "materialsystem/d3d11_device_provider.h"
 #include "materialsystem/graphics_backend.h"
+#include "core/memoryguard.h"
 
 #include <winrt/Windows.Storage.h>
 
@@ -42,12 +43,11 @@
 #include <string>
 
 // Using centralized memory guard types
-#ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 using NS::MemoryGuard::GuardDecision;
 using NS::MemoryGuard::PressureLevel;
 using NS::MemoryGuard::ToString;
 using NS::MemoryGuard::IsLowAppLimit;
-#endif
+using NS::MemoryGuard::InitialiseMemoryGuard;
 
 // Defined in primedev/dllmain.cpp. C++ linkage; the module exports the
 // undecorated name through primedev/Northstar.def.
@@ -99,17 +99,12 @@ extern "C" __declspec(dllexport) bool NorthstarUwpHostInitialise()
 		return false;
 
 	// Initialize centralized memory guard for UWP budget enforcement.
-#ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 	GuardDecision guardDecision = NS::MemoryGuard::InitialiseMemoryGuard();
 	spdlog::info(fmt::format("Memory guard initialized: usage={} MB, limit={} MB, level={}, low_limit_warning={}",
 		guardDecision.Usage / 1024 / 1024,
 		guardDecision.EffectiveCeiling / 1024 / 1024,
 		NS::MemoryGuard::ToString(guardDecision.Level),
 		NS::MemoryGuard::IsLowAppLimit(guardDecision.EffectiveCeiling) ? "yes" : "no"));
-#else
-	// Desktop: initialize so the guard is a no-op
-	NS::MemoryGuard::InitialiseMemoryGuard();
-#endif
 
 	// In-process initialisation: the host and Northstar live in the same
 	// process, so this is a direct call instead of a GetProcAddress dance
