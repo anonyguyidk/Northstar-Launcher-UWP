@@ -51,6 +51,17 @@ if(NORTHSTAR_UWP)
     # C++/WinRT support for ApplicationData::Current().LocalFolder().
     target_link_libraries(NorthstarDLL PRIVATE windowsapp.lib runtimeobject.lib)
 
+    # UWP host executable: the packaged app entry point that loads NorthstarDLL in-process.
+    add_executable(NorthstarUwpHost "host/uwp/UwpApp.cpp")
+    target_compile_definitions(NorthstarUwpHost PRIVATE NORTHSTAR_UWP_APPCONTAINER=1 WINAPI_FAMILY=WINAPI_FAMILY_PC_APP)
+    target_link_libraries(NorthstarUwpHost PRIVATE NorthstarDLL windowsapp.lib runtimeobject.lib)
+    # Ensure the EXE is placed alongside the DLL in the build output
+    set_target_properties(NorthstarUwpHost PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/game"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/game"
+        RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/game"
+    )
+
 else()
     # Desktop-only launch/injection layers.
     add_subdirectory(primelauncher)
