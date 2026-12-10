@@ -150,6 +150,7 @@ jobs:
           $cert | Export-PfxCertificate -FilePath $certFile -Password $pwd -ChainOption BuildChain
 
           # Sign the MSIX with SignTool (x64, no timestamp server - fails on CI)
+          # No /as flag - MSIX doesn't support multiple signatures
           $signTool = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.22621.0\x64\SignTool.exe"
           if (-not (Test-Path $signTool)) {
               # Fallback: find latest Windows SDK SignTool (prefer x64)
@@ -157,8 +158,7 @@ jobs:
           }
           Write-Host "Using SignTool: $signTool"
           # Sign without timestamp server (CI runners often block external timestamp URLs)
-          # /as = append signature (allows re-signing)
-          & $signTool sign /fd SHA256 /f $certFile /p "test" /as "$msixOut"
+          & $signTool sign /fd SHA256 /f $certFile /p "test" "$msixOut"
           Write-Host "Signed MSIX: $msixOut"
 
           # Also copy the certificate for artifact upload (useful for manual sideload install)
