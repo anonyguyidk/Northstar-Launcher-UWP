@@ -30,28 +30,18 @@ endif()
 include(Northstar.cmake)
 
 if(NORTHSTAR_UWP)
-    # uwp_depot_downloader.cpp needs /ZW (C++/WinRT) which is incompatible with /std:c++20.
-    # Create a separate object library with C++17 + /ZW to avoid flag conflicts.
-    # Global CMAKE_CXX_STANDARD 20 applies to all targets, so explicitly override.
-    add_library(NS_UWP_DepotDownloader OBJECT core/uwp_depot_downloader.cpp)
-    set_target_properties(NS_UWP_DepotDownloader PROPERTIES
-        CXX_STANDARD 17
-        CXX_STANDARD_REQUIRED ON
-    )
-    # /ZW must be applied directly (not via generator expr) for NMake generator
-    target_compile_options(NS_UWP_DepotDownloader PRIVATE /ZW)
-    target_compile_definitions(NS_UWP_DepotDownloader PRIVATE NORTHSTAR_UWP_APPCONTAINER=1)
-    target_link_libraries(NS_UWP_DepotDownloader PRIVATE windowsapp.lib runtimeobject.lib)
-    target_compile_options(NS_UWP_DepotDownloader PRIVATE /DWINAPI_FAMILY=WINAPI_FAMILY_PC_APP)
-
-    # Link the object library into NorthstarDLL
-    target_link_libraries(NorthstarDLL PRIVATE NS_UWP_DepotDownloader)
-
     # Selects the ApplicationData-backed profile/storage code paths
     # (primedev/config/profile.h) and the UWP host entry points.
     # NORTHSTAR_UWP_APPCONTAINER is translated by config/profile.h into
     # NORTHSTAR_UWP_STORAGE_APPCONTAINER, the guard used by the UWP code paths.
-    target_compile_definitions(NorthstarDLL PRIVATE NORTHSTAR_UWP_APPCONTAINER=1)
+    # uwp_depot_downloader.cpp uses the standard C++/WinRT <winrt/...>
+    # projection headers, so it stays on the project's C++20 settings without
+    # the incompatible /ZW (C++/CX) compiler option.
+    target_compile_definitions(
+        NorthstarDLL
+        PRIVATE NORTHSTAR_UWP_APPCONTAINER=1
+                WINAPI_FAMILY=WINAPI_FAMILY_PC_APP
+    )
 
     # The UWP host is compiled into the Northstar module: the packaged shell
     # calls it directly, in-process, instead of injecting a DLL into the game.
