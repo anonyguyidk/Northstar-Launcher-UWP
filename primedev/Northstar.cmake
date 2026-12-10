@@ -107,6 +107,8 @@ add_library(
     "logging/sourceconsole.h"
     "materialsystem/nscustomdxbuffer.cpp"
     "materialsystem/d3d11_device_provider.cpp"
+    "materialsystem/graphics_backend.cpp"
+    "materialsystem/graphics_backend.h"
     "materialsystem/d3d11_device_provider.h"
     "masterserver/masterserver.cpp"
     "masterserver/masterserver.h"
