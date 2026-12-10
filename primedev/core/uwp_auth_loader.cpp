@@ -34,6 +34,10 @@ struct JsonValue
     Variant data{nullptr};
 
     JsonValue() = default;
+    JsonValue(const JsonValue& other) : data(other.data) {}
+    JsonValue(JsonValue&& other) noexcept : data(std::move(other.data)) {}
+    JsonValue& operator=(const JsonValue& other) { data = other.data; return *this; }
+    JsonValue& operator=(JsonValue&& other) noexcept { data = std::move(other.data); return *this; }
     template <typename T>
     JsonValue(T&& value) : data(std::forward<T>(value))
     {
