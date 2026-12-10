@@ -179,7 +179,7 @@ void ClearDeviceContext()
     NotifyReset(transition);
 }
 
-DevicePair Get()
+NS::D3D11::DevicePair Get()
 {
     ProviderState& state = GetProviderState();
 
@@ -203,7 +203,7 @@ bool IsConfigured()
     return Get().IsValid();
 }
 
-void SetDeviceResetCallback(DeviceResetCallback callback)
+void SetDeviceResetCallback(NS::D3D11::DeviceResetCallback callback)
 {
     ProviderState& state = GetProviderState();
 
