@@ -27,6 +27,14 @@ if(NORTHSTAR_UWP)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 endif()
 
+# Set C++17 for uwp_depot_downloader.cpp before target creation
+# /ZW (C++/WinRT) is incompatible with /std:c++20
+set_source_files_properties(core/uwp_depot_downloader.cpp PROPERTIES
+    COMPILE_FLAGS "/ZW"
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+)
+
 include(Northstar.cmake)
 
 if(NORTHSTAR_UWP)
@@ -46,7 +54,7 @@ if(NORTHSTAR_UWP)
     # Enable C++/WinRT (/ZW) only for the file that needs it (uwp_depot_downloader.cpp)
     # /ZW is incompatible with /std:c++20, so we apply it per-file
     target_compile_options(NorthstarDLL PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/DWINAPI_FAMILY=WINAPI_FAMILY_PC_APP>)
-    set_source_files_properties(core/uwp_depot_downloader.cpp PROPERTIES COMPILE_FLAGS "/ZW /std:c++17")
+
 else()
     # Desktop-only launch/injection layers.
     add_subdirectory(primelauncher)
