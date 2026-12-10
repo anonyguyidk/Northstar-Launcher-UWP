@@ -38,11 +38,11 @@ struct JsonValue
     JsonValue(JsonValue&& other) noexcept : data(std::move(other.data)) {}
     JsonValue& operator=(const JsonValue& other) { data = other.data; return *this; }
     JsonValue& operator=(JsonValue&& other) noexcept { data = std::move(other.data); return *this; }
-    template <typename T>
+    template <typename T, typename = std::enable_if_t<!std::is_same_v<std::decay_t<T>, JsonValue>>>
     JsonValue(T&& value) : data(std::forward<T>(value))
     {
     }
-    template <typename T>
+    template <typename T, typename = std::enable_if_t<!std::is_same_v<std::decay_t<T>, JsonValue>>>
     JsonValue& operator=(T&& value)
     {
         data = std::forward<T>(value);
