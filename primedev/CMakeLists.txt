@@ -27,17 +27,15 @@ if(NORTHSTAR_UWP)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 endif()
 
-# Set C++17 for uwp_depot_downloader.cpp before target creation
-# /ZW (C++/WinRT) is incompatible with /std:c++20
-set_source_files_properties(core/uwp_depot_downloader.cpp PROPERTIES
-    COMPILE_FLAGS "/ZW"
-    CXX_STANDARD 17
-    CXX_STANDARD_REQUIRED ON
-)
-
 include(Northstar.cmake)
 
 if(NORTHSTAR_UWP)
+    # uwp_depot_downloader.cpp needs /ZW (C++/WinRT) which is incompatible with /std:c++20.
+    # Apply per-file compile options AFTER target creation so they override target flags.
+    set_source_files_properties(core/uwp_depot_downloader.cpp PROPERTIES
+        COMPILE_OPTIONS "/ZW;/std:c++17"
+    )
+
     # Selects the ApplicationData-backed profile/storage code paths
     # (primedev/config/profile.h) and the UWP host entry points.
     # NORTHSTAR_UWP_APPCONTAINER is translated by config/profile.h into

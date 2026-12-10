@@ -123,6 +123,10 @@ bool ManualHook::Dispatch(LPVOID addr, LPVOID* orig)
 
 uintptr_t ParseDLLOffsetString(const char* pAddrString)
 {
+#if defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+	// UWP AppContainer: no GetModuleHandleA, no DLL injection, return 0
+	return 0;
+#else
 	// in the format server.dll + 0xDEADBEEF
 	size_t iDllNameEnd = 0;
 	do
@@ -152,6 +156,7 @@ uintptr_t ParseDLLOffsetString(const char* pAddrString)
 		iOffset = std::stoi(pAddrString + iOffsetBegin);
 
 	return ((uintptr_t)pModuleAddr + iOffset);
+#endif
 }
 
 // dll load callback stuff
@@ -396,6 +401,8 @@ void HookSys_Init()
 		spdlog::error("MH_Initialize (minhook initialization) failed");
 	}
 
+#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 	o_pGetCommandLineA = GetCommandLineA;
 	HookAttach(&(PVOID&)o_pGetCommandLineA, (PVOID)h_GetCommandLineA);
+#endif
 }
