@@ -23,6 +23,7 @@
 ModManager* g_pModManager;
 #ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 using NS::MemoryGuard::EvaluateCurrentGuard;
+using NS::MemoryGuard::GuardDecision;
 using NS::MemoryGuard::ToString;
 using NS::MemoryGuard::PressureLevel;
 #endif
