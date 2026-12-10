@@ -60,6 +60,8 @@ if(NORTHSTAR_UWP)
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/game"
         RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/game"
         RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/game"
+        # UWP apps use wWinMain entry point with WINDOWS subsystem
+        LINK_FLAGS "/SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup"
     )
 
 else()
