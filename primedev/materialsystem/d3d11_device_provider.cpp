@@ -1,3 +1,4 @@
+#define NORTHSTAR_D3D11_PROVIDER_IMPL
 #include "materialsystem/d3d11_device_provider.h"
 
 #include <mutex>

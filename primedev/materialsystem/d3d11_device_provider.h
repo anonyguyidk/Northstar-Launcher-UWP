@@ -54,6 +54,7 @@ using DeviceResetCallback = void (*)(const DevicePair& previous, const DevicePai
 // consumer never observes the device of one generation next to the immediate
 // context of another generation.
 
+#if !defined(NORTHSTAR_D3D11_PROVIDER_IMPL)
 // Sets the device and context from the graphics backend.
 // This is the main entry point for desktop and UWP host to publish devices.
 inline void SetDeviceAndContext(ID3D11Device* device, ID3D11DeviceContext* context)
@@ -176,6 +177,7 @@ inline void SetDeviceResetCallback(DeviceResetCallback callback)
 	// the graphics backend's device change notifications if needed.
 	(void)callback;
 }
+#endif // !NORTHSTAR_D3D11_PROVIDER_IMPL
 
 // Query the active graphics backend
 inline NS::Graphics::BackendType GetActiveBackend()
