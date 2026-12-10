@@ -634,7 +634,7 @@ private:
 		return GetManifestPath(m_storageRoot);
 	}
 
-	bool SaveManifest()
+	std::optional<std::string> SaveManifest()
 	{
 		ResumeManifest manifest;
 		manifest.version = kManifestVersion;
@@ -672,13 +672,13 @@ private:
 #else
 			// Desktop fallback for testing
 			std::ofstream ofs(manifestPath, std::ios::binary);
-			if (!ofs) return std::string("Failed to open manifest for writing");
+			if (!ofs) return "Failed to open manifest for writing";
 			ofs << json;
 #endif
 		}
 		catch (const std::exception& e)
 		{
-			return std::string("Failed to save manifest: ") + RedactForLog(e.what());
+			return "Failed to save manifest: " + RedactForLog(e.what());
 		}
 		catch (...)
 		{
@@ -761,7 +761,7 @@ private:
 		}
 		catch (const std::exception& e)
 		{
-			return std::string("Failed to clear manifest: ") + RedactForLog(e.what());
+			return "Failed to clear manifest: " + RedactForLog(e.what());
 		}
 		catch (...)
 		{

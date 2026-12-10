@@ -38,12 +38,11 @@ if(NORTHSTAR_UWP)
         CXX_STANDARD 17
         CXX_STANDARD_REQUIRED ON
     )
-    target_compile_options(NS_UWP_DepotDownloader PRIVATE
-        $<$<CXX_COMPILER_ID:MSVC>:/ZW>
-    )
+    # /ZW must be applied directly (not via generator expr) for NMake generator
+    target_compile_options(NS_UWP_DepotDownloader PRIVATE /ZW)
     target_compile_definitions(NS_UWP_DepotDownloader PRIVATE NORTHSTAR_UWP_APPCONTAINER=1)
     target_link_libraries(NS_UWP_DepotDownloader PRIVATE windowsapp.lib runtimeobject.lib)
-    target_compile_options(NS_UWP_DepotDownloader PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/DWINAPI_FAMILY=WINAPI_FAMILY_PC_APP>)
+    target_compile_options(NS_UWP_DepotDownloader PRIVATE /DWINAPI_FAMILY=WINAPI_FAMILY_PC_APP)
 
     # Link the object library into NorthstarDLL
     target_link_libraries(NorthstarDLL PRIVATE NS_UWP_DepotDownloader)
