@@ -21,7 +21,12 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 # Language specs
-set(CMAKE_CXX_STANDARD 20)
+# UWP/C++/WinRT requires C++17 or earlier (/ZW incompatible with /std:c++20)
+if(CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
+    set(CMAKE_CXX_STANDARD 17)
+else()
+    set(CMAKE_CXX_STANDARD 20)
+endif()
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_VS_PLATFORM_TOOLSET v143)
