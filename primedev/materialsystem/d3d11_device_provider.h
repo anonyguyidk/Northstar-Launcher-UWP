@@ -13,12 +13,12 @@ struct ID3D11DeviceContext;
 
 namespace NS::D3D11
 {
-// A coherent snapshot of the published Direct3D 11 objects.
+//  A coherent snapshot of the published Direct3D 11 objects.
 //
-// The provider never exposes a device without its immediate context: either
-// both members are valid, or both are null. A consumer that needs both
-// objects has to use Get() (or this struct), because GetDevice() and
-// GetDeviceContext() are two independent reads.
+//  The provider never exposes a device without its immediate context: either
+//  both members are valid, or both are null. A consumer that needs both
+//  objects has to use Get() (or this struct), because GetDevice() and
+//  GetDeviceContext() are two independent reads.
 struct DevicePair
 {
     ID3D11Device* device = nullptr;
@@ -30,45 +30,45 @@ struct DevicePair
     }
 };
 
-// Invoked after the published device/context pair changed, so that the owner
-// of device-bound resources can release them.
+//  Invoked after the published device/context pair changed, so that the owner
+//  of device-bound resources can release them.
 //
-// previous is the pair that was published before, current is the pair that is
-// published now. The callback runs without the provider lock held, so it may
-// call back into the provider.
+//  previous is the pair that was published before, current is the pair that is
+//  published now. The callback runs without the provider lock held, so it may
+//  call back into the provider.
 //
-// The callback is only invoked when the pair actually changed.
+//  The callback is only invoked when the pair actually changed.
 using DeviceResetCallback = void (*)(const DevicePair& previous, const DevicePair& current);
 
-// Process-local provider for the Direct3D 11 objects that Northstar's
-// material system needs.
+//  Process-local provider for the Direct3D 11 objects that Northstar's
+//  material system needs.
 //
-// The provider stores raw pointers: it never creates a device, never takes
-// ownership of one and never releases one. The owner (the game on desktop,
-// the UWP host in the packaged build) keeps the device and the immediate
-// context alive for as long as they are published here.
+//  The provider stores raw pointers: it never creates a device, never takes
+//  ownership of one and never releases one. The owner (the game on desktop,
+//  the UWP host in the packaged build) keeps the device and the immediate
+//  context alive for as long as they are published here.
 //
-// A null device or a null context is a valid state: every consumer has to
-// check the provider and fail closed (no D3D call at all) when either object
-// is missing.
+//  A null device or a null context is a valid state: every consumer has to
+//  check the provider and fail closed (no D3D call at all) when either object
+//  is missing.
 //
-// Thread safety: every entry point is safe to call from any thread. The
-// device and the immediate context are published as one coherent pair, so a
-// consumer never observes the device of one generation next to the immediate
-// context of another generation.
+//  Thread safety: every entry point is safe to call from any thread. The
+//  device and the immediate context are published as one coherent pair, so a
+//  consumer never observes the device of one generation next to the immediate
+//  context of another generation.
 
 #if !defined(NORTHSTAR_D3D11_PROVIDER_IMPL)
-// Inline implementations for translation units that want them.
+//  Inline implementations for translation units that want them.
 inline void SetDeviceAndContext(ID3D11Device* device, ID3D11DeviceContext* context)
 {
     NS::Graphics::DeviceHandle devHandle;
     NS::Graphics::ContextHandle ctxHandle;
 
 #if defined(NORTHSTAR_GRAPHICS_BACKEND_D3D12)
-    // For D3D12 backend, device is ID3D12Device*, context is ID3D12CommandQueue*
+    //  For D3D12 backend, device is ID3D12Device*, context is ID3D12CommandQueue*
     NS::Graphics::CreateBackendDevice(device, context);
 #else
-    // For D3D11 backend, use the graphics backend directly
+    //  For D3D11 backend, use the graphics backend directly
     NS::Graphics::CreateBackendDevice(device, context);
 #endif
 }
@@ -145,7 +145,7 @@ inline void SetDeviceResetCallback(DeviceResetCallback callback)
     (void)callback;
 }
 #else
-// Declarations only - definitions are in d3d11_device_provider.cpp
+//  Declarations only - definitions are in d3d11_device_provider.cpp
 void SetDeviceAndContext(ID3D11Device* device, ID3D11DeviceContext* context);
 void SetDevice(ID3D11Device* device);
 void SetDeviceContext(ID3D11DeviceContext* context);
@@ -159,7 +159,7 @@ bool IsConfigured();
 void SetDeviceResetCallback(DeviceResetCallback callback);
 #endif // !NORTHSTAR_D3D11_PROVIDER_IMPL
 
-// Query the active graphics backend
+//  Query the active graphics backend
 inline NS::Graphics::BackendType GetActiveBackend()
 {
     return NS::Graphics::GetActiveBackendType();
@@ -172,76 +172,76 @@ inline const char* GetBackendName()
 
 } // namespace NS::D3D11
 
-// Applies the custom constant buffers and the texture overrides of a material
-// to the Direct3D 11 device of the provider.
+//  Applies the custom constant buffers and the texture overrides of a material
+//  to the Direct3D 11 device of the provider.
 //
-// materialGlue is the CMaterialGlue_short material of the game. The type is
-// an internal structure of the game, so it is passed as an opaque pointer to
-// keep this header free of the Direct3D SDK.
+//  materialGlue is the CMaterialGlue_short material of the game. The type is
+//  an internal structure of the game, so it is passed as an opaque pointer to
+//  keep this header free of the Direct3D SDK.
 //
-// Returns false without touching the device when no coherent device and
-// immediate context pair has been published.
+//  Returns false without touching the device when no coherent device and
+//  immediate context pair has been published.
 bool NSApplyCustomDXBufferBindingsToProvider(void* materialGlue);
 
-// Registers the NSCustomDXBuffer functions with the client Squirrel VM.
+//  Registers the NSCustomDXBuffer functions with the client Squirrel VM.
 //
-// The registration is independent of the Direct3D 11 device: the functions
-// can be used to register custom buffers and texture overrides without a
-// device, the GPU operations stay a no-op until the provider is configured.
+//  The registration is independent of the Direct3D 11 device: the functions
+//  can be used to register custom buffers and texture overrides without a
+//  device, the GPU operations stay a no-op until the provider is configured.
 //
-// The call is idempotent and it is safe to call it before the Squirrel
-// managers exist (the registration is retried later in that case).
+//  The call is idempotent and it is safe to call it before the Squirrel
+//  managers exist (the registration is retried later in that case).
 void NSRegisterCustomDXBufferSquirrelFunctions();
 
-// The narrow host ABI is only declared when the UWP host is part of the
-// build.
+//  The narrow host ABI is only declared when the UWP host is part of the
+//  build.
 //
-// NORTHSTAR_UWP_APPCONTAINER is the explicit opt in that the build system
-// defines for the Northstar module together with adding host/uwp/UwpHost.cpp
-// to it, so the declarations and the definitions always match: without it
-// there is no host implementation to link against.
+//  NORTHSTAR_UWP_APPCONTAINER is the explicit opt in that the build system
+//  defines for the Northstar module together with adding host/uwp/UwpHost.cpp
+//  to it, so the declarations and the definitions always match: without it
+//  there is no host implementation to link against.
 #if defined(NORTHSTAR_UWP_APPCONTAINER)
 #define NORTHSTAR_D3D11_HOST_ABI 1
 #endif
 
 #ifdef NORTHSTAR_D3D11_HOST_ABI
-// Narrow host ABI: the packaged UWP shell uses these to hand Northstar the
-// Direct3D 11 objects it owns. They are implemented in host/uwp/UwpHost.cpp,
-// which is only part of the UWP build.
+//  Narrow host ABI: the packaged UWP shell uses these to hand Northstar the
+//  Direct3D 11 objects it owns. They are implemented in host/uwp/UwpHost.cpp,
+//  which is only part of the UWP build.
 //
-// The shell never has to create a device itself: it can hand over the device
-// and the immediate context of the renderer it already owns.
+//  The shell never has to create a device itself: it can hand over the device
+//  and the immediate context of the renderer it already owns.
 extern "C" __declspec(dllexport) bool NorthstarUwpHostSetD3D11Device(ID3D11Device* device);
 extern "C" __declspec(dllexport) bool NorthstarUwpHostSetD3D11DeviceContext(ID3D11DeviceContext* context);
 extern "C" __declspec(dllexport) void NorthstarUwpHostClearD3D11Device();
 extern "C" __declspec(dllexport) void NorthstarUwpHostClearD3D11DeviceContext();
 
-// Publishes the device and its immediate context as one coherent pair.
+//  Publishes the device and its immediate context as one coherent pair.
 //
-// This is the preferred entry point for a host that replaces its renderer:
-// it publishes both objects in a single step, so the provider never exposes
-// an intermediate state.
+//  This is the preferred entry point for a host that replaces its renderer:
+//  it publishes both objects in a single step, so the provider never exposes
+//  an intermediate state.
 extern "C" __declspec(dllexport) bool NorthstarUwpHostSetD3D11DeviceAndContext(ID3D11Device* device, ID3D11DeviceContext* context);
 
-// Applies the custom constant buffers and the texture overrides of a material
-// to the device and the immediate context that the host published.
+//  Applies the custom constant buffers and the texture overrides of a material
+//  to the device and the immediate context that the host published.
 //
-// materialGlue is the CMaterialGlue_short material of the game. Returns false
-// when no coherent device and immediate context pair has been published.
+//  materialGlue is the CMaterialGlue_short material of the game. Returns false
+//  when no coherent device and immediate context pair has been published.
 extern "C" __declspec(dllexport) bool NorthstarUwpHostApplyCustomDXBufferBindings(void* materialGlue);
 
-// Registers the NSCustomDXBuffer script functions with the client Squirrel
-// VM from the host.
+//  Registers the NSCustomDXBuffer script functions with the client Squirrel
+//  VM from the host.
 extern "C" __declspec(dllexport) bool NorthstarUwpHostRegisterCustomDXBufferFunctions();
 
-// D3D12 host ABI extensions (when D3D12 backend is enabled)
+//  D3D12 host ABI extensions (when D3D12 backend is enabled)
 #if defined(NORTHSTAR_GRAPHICS_BACKEND_D3D12)
 #define NORTHSTAR_D3D12_HOST_ABI 1
 #endif
 
 #ifdef NORTHSTAR_D3D12_HOST_ABI
-// D3D12 host ABI: the packaged UWP shell uses these to hand Northstar the
-// Direct3D 12 objects it owns.
+//  D3D12 host ABI: the packaged UWP shell uses these to hand Northstar the
+//  Direct3D 12 objects it owns.
 struct ID3D12Device;
 struct ID3D12CommandQueue;
 
