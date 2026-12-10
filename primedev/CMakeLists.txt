@@ -46,7 +46,7 @@ if(NORTHSTAR_UWP)
     # Enable C++/WinRT (/ZW) only for the file that needs it (uwp_depot_downloader.cpp)
     # /ZW is incompatible with /std:c++20, so we apply it per-file
     target_compile_options(NorthstarDLL PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/DWINAPI_FAMILY=WINAPI_FAMILY_PC_APP>)
-    set_source_files_properties(core/uwp_depot_downloader.cpp PROPERTIES COMPILE_FLAGS "/ZW" CXX_STANDARD 17)
+    set_source_files_properties(core/uwp_depot_downloader.cpp PROPERTIES COMPILE_FLAGS "/ZW /std:c++17")
 else()
     # Desktop-only launch/injection layers.
     add_subdirectory(primelauncher)
