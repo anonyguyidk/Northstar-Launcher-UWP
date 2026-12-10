@@ -133,8 +133,8 @@ jobs:
           # Run MakeAppx.exe to create the MSIX
           $makeAppx = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.22621.0\x64\MakeAppx.exe"
           if (-not (Test-Path $makeAppx)) {
-              # Fallback: find latest Windows SDK MakeAppx
-              $makeAppx = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "MakeAppx.exe" | Sort-Object {$_.Directory.Name} -Descending | Select-Object -First 1).FullName
+              # Fallback: find latest Windows SDK MakeAppx (prefer x64)
+              $makeAppx = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "MakeAppx.exe" | Where-Object { $_.FullName -like "*\x64\*" } | Sort-Object {$_.Directory.Name} -Descending | Select-Object -First 1).FullName
           }
           Write-Host "Using MakeAppx: $makeAppx"
           & $makeAppx pack /d "$layoutDir" /p "$msixOut" /o /l
@@ -149,13 +149,16 @@ jobs:
           $cert = Get-ChildItem Cert:\CurrentUser\My\$thumb
           $cert | Export-PfxCertificate -FilePath $certFile -Password $pwd -ChainOption BuildChain
 
-          # Sign the MSIX with SignTool
+          # Sign the MSIX with SignTool (x64, no timestamp server - fails on CI)
           $signTool = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.22621.0\x64\SignTool.exe"
           if (-not (Test-Path $signTool)) {
-              $signTool = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "SignTool.exe" | Sort-Object {$_.Directory.Name} -Descending | Select-Object -First 1).FullName
+              # Fallback: find latest Windows SDK SignTool (prefer x64)
+              $signTool = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "SignTool.exe" | Where-Object { $_.FullName -like "*\x64\*" } | Sort-Object {$_.Directory.Name} -Descending | Select-Object -First 1).FullName
           }
           Write-Host "Using SignTool: $signTool"
-          & $signTool sign /fd SHA256 /f $certFile /p "test" /tr http://timestamp.digicert.com /td SHA256 "$msixOut"
+          # Sign without timestamp server (CI runners often block external timestamp URLs)
+          # /as = append signature (allows re-signing)
+          & $signTool sign /fd SHA256 /f $certFile /p "test" /as "$msixOut"
           Write-Host "Signed MSIX: $msixOut"
 
           # Also copy the certificate for artifact upload (useful for manual sideload install)
