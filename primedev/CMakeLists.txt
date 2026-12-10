@@ -42,6 +42,11 @@ if(NORTHSTAR_UWP)
 
     # C++/WinRT support for ApplicationData::Current().LocalFolder().
     target_link_libraries(NorthstarDLL PRIVATE windowsapp.lib runtimeobject.lib)
+
+    # Enable C++/WinRT (/ZW) for WinRT projections
+    target_compile_options(NorthstarDLL PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/ZW>)
+    # Ensure Windows SDK version for UWP
+    target_compile_options(NorthstarDLL PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/DWINAPI_FAMILY=WINAPI_FAMILY_PC_APP>)
 else()
     # Desktop-only launch/injection layers.
     add_subdirectory(primelauncher)

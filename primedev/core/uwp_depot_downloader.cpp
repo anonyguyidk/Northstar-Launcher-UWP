@@ -672,7 +672,7 @@ private:
 #else
 			// Desktop fallback for testing
 			std::ofstream ofs(manifestPath, std::ios::binary);
-			if (!ofs) return "Failed to open manifest for writing";
+			if (!ofs) return std::string("Failed to open manifest for writing");
 			ofs << json;
 #endif
 		}
