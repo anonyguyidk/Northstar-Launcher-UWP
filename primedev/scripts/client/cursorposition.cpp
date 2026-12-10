@@ -1,6 +1,7 @@
 #include "squirrel/squirrel.h"
 #include "util/wininfo.h"
 
+#ifndef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 ADD_SQFUNC("vector ornull", NSGetCursorPosition, "", "", ScriptContext::UI)
 {
 	RECT rcClient;
@@ -20,3 +21,11 @@ ADD_SQFUNC("vector ornull", NSGetCursorPosition, "", "", ScriptContext::UI)
 	g_pSquirrel[context]->raiseerror(sqvm, "Failed retrieving cursor position of game window");
 	return SQRESULT_ERROR;
 }
+#else
+// UWP: cursor position APIs not available in app container
+ADD_SQFUNC("vector ornull", NSGetCursorPosition, "", "", ScriptContext::UI)
+{
+	g_pSquirrel[context]->pushvector(sqvm, {0, 0, 0});
+	return SQRESULT_NOTNULL;
+}
+#endif
