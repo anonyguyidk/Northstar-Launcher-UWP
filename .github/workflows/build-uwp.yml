@@ -144,10 +144,18 @@ jobs:
           $certFile = "primedev/build-uwp/test-cert.pfx"
           $certDn = "CN=NorthstarLauncher Test Cert"
           $pwd = ConvertTo-SecureString -String "test" -Force -AsPlainText
-          New-SelfSignedCertificate -Type Custom -Subject $certDn -KeyUsage DigitalSignature -FriendlyName "NorthstarLauncher Test Cert" -CertStoreLocation "Cert:\CurrentUser\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3") -NotAfter (Get-Date).AddYears(1) | Out-Null
-          $thumb = (Get-ChildItem Cert:\CurrentUser\My | Where-Object {$_.Subject -like "*NorthstarLauncher Test Cert*"} | Select-Object -First 1).Thumbprint
+          Write-Host "Creating self-signed certificate..."
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $certDn -KeyUsage DigitalSignature -FriendlyName "NorthstarLauncher Test Cert" -CertStoreLocation "Cert:\CurrentUser\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3") -NotAfter (Get-Date).AddYears(1) -KeyAlgorithm RSA -KeyLength 2048
+          Write-Host "Certificate created: $($cert.Thumbprint)"
+          Write-Host "HasPrivateKey: $($cert.HasPrivateKey)"
+          $thumb = $cert.Thumbprint
           $cert = Get-ChildItem Cert:\CurrentUser\My\$thumb
+          Write-Host "Exporting PFX..."
           $cert | Export-PfxCertificate -FilePath $certFile -Password $pwd -ChainOption BuildChain
+          Write-Host "PFX exported. Verifying..."
+          # Verify PFX can be read
+          $verifyCert = Get-PfxCertificate -FilePath $certFile
+          Write-Host "PFX verified. Subject: $($verifyCert.Subject), HasPrivateKey: $($verifyCert.HasPrivateKey)"
 
           # Sign the MSIX with SignTool (x64, no timestamp server - fails on CI)
           # No /as flag - MSIX doesn't support multiple signatures
@@ -158,7 +166,7 @@ jobs:
           }
           Write-Host "Using SignTool: $signTool"
           # Sign without timestamp server (CI runners often block external timestamp URLs)
-          & $signTool sign /fd SHA256 /f $certFile /p "test" "$msixOut"
+          & $signTool sign /fd SHA256 /f $certFile /p "test" /debug "$msixOut"
           Write-Host "Signed MSIX: $msixOut"
 
           # Also copy the certificate for artifact upload (useful for manual sideload install)
