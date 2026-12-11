@@ -206,7 +206,10 @@ char* _strdup_base(const char* src)
 void* operator new(size_t n)
 {
 #ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
-	return std::operator new(n);
+	// Calling global ::operator new here would recurse into this replacement.
+	if (void* memory = UwpMalloc(n))
+		return memory;
+	throw std::bad_alloc();
 #else
 	return _malloc_base(n);
 #endif
@@ -215,7 +218,7 @@ void* operator new(size_t n)
 void operator delete(void* p) noexcept
 {
 #ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
-	std::operator delete(p);
+	UwpFree(p);
 #else
 	_free_base(p);
 #endif
