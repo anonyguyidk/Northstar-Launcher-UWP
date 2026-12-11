@@ -10,6 +10,7 @@
 #include <winrt/Windows.Graphics.Display.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Input.h>
+#include <winrt/Windows.Devices.Input.h>
 
 #include "config/profile.h"
 
@@ -43,6 +44,8 @@ using winrt::Windows::UI::Core::CorePhysicalKeyStatus;
 using winrt::Windows::UI::Core::CoreWindowActivationState;
 using winrt::Windows::UI::Input::PointerPointProperties;
 using winrt::Windows::UI::Input::PointerUpdateKind;
+using winrt::Windows::Devices::Input::MouseDevice;
+using winrt::Windows::Devices::Input::MouseEventArgs;
 using winrt::Windows::Graphics::Display::DisplayInformation;
 using winrt::Windows::System::VirtualKey;
 
@@ -187,24 +190,37 @@ namespace
             }
         }
 
-        void PollPointerPosition()
-        {
-            const auto position = m_window.PointerPosition();
-            const auto bounds = m_window.Bounds();
-            if (bounds.Width > 0 && bounds.Height > 0)
-            {
-                m_pointerX = std::clamp(static_cast<float>(position.X / bounds.Width), 0.0f, 1.0f);
-                m_pointerY = std::clamp(static_cast<float>(position.Y / bounds.Height), 0.0f, 1.0f);
-            }
-            m_hoverTarget = TargetAt(m_pointerX, m_pointerY);
-        }
-
         void UpdateMouseButton(uint32_t mask, bool pressed)
         {
             if (pressed)
                 m_mouseButtons |= mask;
             else
                 m_mouseButtons &= ~mask;
+        }
+
+        void HandleMouseDelta(int deltaX, int deltaY)
+        {
+            const auto bounds = m_window.Bounds();
+            if (bounds.Width > 0 && bounds.Height > 0)
+            {
+                m_pointerX = std::clamp(m_pointerX + static_cast<float>(deltaX / bounds.Width), 0.0f, 1.0f);
+                m_pointerY = std::clamp(m_pointerY + static_cast<float>(deltaY / bounds.Height), 0.0f, 1.0f);
+            }
+            m_hoverTarget = TargetAt(m_pointerX, m_pointerY);
+            if (m_rawMouseLogCount++ < 40)
+            {
+                char text[192];
+                std::snprintf(
+                    text,
+                    sizeof(text),
+                    "Input: MouseDevice delta=%d,%d normalized=%.3f,%.3f hover=%d",
+                    deltaX,
+                    deltaY,
+                    m_pointerX,
+                    m_pointerY,
+                    m_hoverTarget);
+                northstar::uwp::WriteStartupTrace(text);
+            }
         }
 
         void HandlePointer(PointerEventArgs const& args, bool capture, bool release)
@@ -368,7 +384,6 @@ namespace
                     break;
 
                 PollController();
-                PollPointerPosition();
                 RefreshDiagnosticInput();
                 graphicsResult = m_presenter.Present();
                 if (FAILED(graphicsResult))
@@ -403,6 +418,22 @@ namespace
         {
             northstar::uwp::WriteStartupTrace("Window: SetWindow");
             m_window = window;
+            try
+            {
+                m_mouseDevice = MouseDevice::GetForCurrentView();
+                if (m_mouseDevice)
+                {
+                    m_mouseDevice.MouseMoved([this](MouseDevice const&, MouseEventArgs const& args) {
+                        const auto delta = args.MouseDelta();
+                        HandleMouseDelta(delta.X, delta.Y);
+                    });
+                    northstar::uwp::WriteStartupTrace("Input: MouseDevice raw delta hooks installed");
+                }
+            }
+            catch (const winrt::hresult_error& error)
+            {
+                northstar::uwp::WriteStartupTrace("Input: MouseDevice initialization failed, hr=" + HResultText(error.code()));
+            }
             window.KeyDown([this](CoreWindow const&, KeyEventArgs const& args) {
                 HandleKey(args.VirtualKey(), args.KeyStatus(), true);
                 if (args.VirtualKey() == VirtualKey::Escape)
@@ -454,6 +485,7 @@ namespace
 
         northstar::uwp::FramePresenter m_presenter;
         CoreWindow m_window{nullptr};
+        MouseDevice m_mouseDevice{nullptr};
         std::set<int> m_keys;
         uint32_t m_mouseButtons = 0;
         float m_pointerX = 0.5f;
@@ -466,6 +498,7 @@ namespace
         uint32_t m_controllerPacket = 0;
         int m_controllerLogCount = 0;
         int m_pointerLogCount = 0;
+        int m_rawMouseLogCount = 0;
         int m_keyboardLogCount = 0;
         bool m_quit = false;
     };

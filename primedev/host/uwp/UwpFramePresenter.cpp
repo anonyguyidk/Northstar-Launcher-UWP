@@ -1,8 +1,12 @@
 #include "UwpFramePresenter.h"
+#include "UwpStartupTrace.h"
 
 #include <d3dcompiler.h>
+#include <winrt/Windows.Graphics.Display.h>
+#include <winrt/Windows.Graphics.Display.Core.h>
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 
 namespace northstar::uwp
@@ -62,6 +66,37 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 			return hr;
 
 		DXGI_SWAP_CHAIN_DESC1 description{};
+		description.Width = static_cast<UINT>(window.Bounds().Width);
+		description.Height = static_cast<UINT>(window.Bounds().Height);
+		try
+		{
+			// Xbox CoreWindow uses view pixels, not necessarily the TV's physical
+			// output size. Render at the actual HDMI mode to avoid upscale blur.
+			auto hdmi = winrt::Windows::Graphics::Display::Core::HdmiDisplayInformation::GetForCurrentView();
+			if (hdmi)
+			{
+				const auto mode = hdmi.GetCurrentDisplayMode();
+				if (mode && mode.ResolutionWidthInRawPixels() > 0 && mode.ResolutionHeightInRawPixels() > 0)
+				{
+					description.Width = mode.ResolutionWidthInRawPixels();
+					description.Height = mode.ResolutionHeightInRawPixels();
+				}
+			}
+		}
+		catch (...)
+		{
+			// Non-Xbox fallback uses the CoreWindow's raw-pixel scale.
+			const double scale = winrt::Windows::Graphics::Display::DisplayInformation::GetForCurrentView().RawPixelsPerViewPixel();
+			description.Width = static_cast<UINT>(std::lround(window.Bounds().Width * scale));
+			description.Height = static_cast<UINT>(std::lround(window.Bounds().Height * scale));
+		}
+		if (description.Width == 0)
+			description.Width = 1920;
+		if (description.Height == 0)
+			description.Height = 1080;
+		WriteStartupTrace(
+			"Graphics: swapchain resolution " + std::to_string(description.Width) + "x" + std::to_string(description.Height));
+
 		description.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
 		description.SampleDesc.Count = 1;
 		description.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
@@ -252,7 +287,7 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 
 		// Cursor marker: outer dark edge plus a bright center. Its center color
 		// mirrors the last successfully clicked target for a simple visual readout.
-		const float halfSize = 0.012f;
+		const float halfSize = 0.020f;
 		const DiagnosticTargetRegion cursorOuter{
 			(std::max)(0.0f, m_input.pointerX - halfSize),
 			(std::max)(0.0f, m_input.pointerY - halfSize),
