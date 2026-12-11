@@ -21,7 +21,6 @@
 #include <string>
 
 using winrt::hstring;
-using winrt::Windows::Foundation::IInspectable;
 using winrt::Windows::ApplicationModel::Core::CoreApplication;
 using winrt::Windows::ApplicationModel::Core::CoreApplicationView;
 using winrt::Windows::ApplicationModel::Core::IFrameworkView;
