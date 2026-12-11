@@ -9,6 +9,7 @@
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Graphics.Display.h>
 #include <winrt/Windows.System.h>
+#include <winrt/Windows.UI.Input.h>
 
 #include "config/profile.h"
 
@@ -17,7 +18,11 @@
 #include "UwpStartupTrace.h"
 #include "UwpFramePresenter.h"
 
+#include <Xinput.h>
+
+#include <algorithm>
 #include <cstdio>
+#include <set>
 #include <string>
 
 using winrt::hstring;
@@ -30,6 +35,14 @@ using winrt::Windows::UI::Core::CoreProcessEventsOption;
 using winrt::Windows::UI::Core::CoreWindow;
 using winrt::Windows::UI::Core::CoreWindowEventArgs;
 using winrt::Windows::UI::Core::KeyEventArgs;
+using winrt::Windows::UI::Core::CharacterReceivedEventArgs;
+using winrt::Windows::UI::Core::PointerEventArgs;
+using winrt::Windows::UI::Core::VisibilityChangedEventArgs;
+using winrt::Windows::UI::Core::WindowActivatedEventArgs;
+using winrt::Windows::UI::Core::CorePhysicalKeyStatus;
+using winrt::Windows::UI::Core::CoreWindowActivationState;
+using winrt::Windows::UI::Input::PointerPointProperties;
+using winrt::Windows::UI::Input::PointerUpdateKind;
 using winrt::Windows::Graphics::Display::DisplayInformation;
 using winrt::Windows::System::VirtualKey;
 
@@ -116,6 +129,148 @@ namespace
             northstar::uwp::WriteStartupTrace("CoreApplication: Load");
         }
 
+        void RefreshDiagnosticInput()
+        {
+            northstar::uwp::DiagnosticInputState state;
+            state.northstarReady = m_northstarReady;
+            state.controllerConnected = m_controllerConnected;
+            state.keyboardActive = !m_keys.empty();
+            state.mouseButtons = m_mouseButtons;
+            state.pointerX = m_pointerX;
+            state.pointerY = m_pointerY;
+            m_presenter.SetDiagnosticInput(state);
+        }
+
+        void PollController()
+        {
+            XINPUT_STATE state{};
+            const bool connected = XInputGetState(0, &state) == ERROR_SUCCESS;
+            if (connected != m_controllerConnected)
+            {
+                m_controllerConnected = connected;
+                northstar::uwp::WriteStartupTrace(
+                    std::string("Input: controller ") + (connected ? "connected" : "disconnected"));
+            }
+            if (!connected || state.dwPacketNumber == m_controllerPacket)
+                return;
+
+            m_controllerPacket = state.dwPacketNumber;
+            if (m_controllerLogCount++ < 24)
+            {
+                char text[256];
+                std::snprintf(
+                    text,
+                    sizeof(text),
+                    "Input: controller buttons=0x%04X lx=%.2f ly=%.2f rx=%.2f ry=%.2f lt=%.2f rt=%.2f",
+                    state.Gamepad.wButtons,
+                    state.Gamepad.sThumbLX / 32767.0,
+                    state.Gamepad.sThumbLY / 32767.0,
+                    state.Gamepad.sThumbRX / 32767.0,
+                    state.Gamepad.sThumbRY / 32767.0,
+                    state.Gamepad.bLeftTrigger / 255.0,
+                    state.Gamepad.bRightTrigger / 255.0);
+                northstar::uwp::WriteStartupTrace(text);
+            }
+        }
+
+        void PollPointerPosition()
+        {
+            const auto position = m_window.PointerPosition();
+            const auto bounds = m_window.Bounds();
+            if (bounds.Width > 0 && bounds.Height > 0)
+            {
+                m_pointerX = std::clamp(static_cast<float>(position.X / bounds.Width), 0.0f, 1.0f);
+                m_pointerY = std::clamp(static_cast<float>(position.Y / bounds.Height), 0.0f, 1.0f);
+            }
+        }
+
+        void UpdateMouseButton(uint32_t mask, bool pressed)
+        {
+            if (pressed)
+                m_mouseButtons |= mask;
+            else
+                m_mouseButtons &= ~mask;
+        }
+
+        void HandlePointer(PointerEventArgs const& args, bool capture, bool release)
+        {
+            const auto point = args.CurrentPoint();
+            const auto position = point.Position();
+            const auto bounds = m_window.Bounds();
+            if (bounds.Width > 0 && bounds.Height > 0)
+            {
+                m_pointerX = std::clamp(static_cast<float>(position.X / bounds.Width), 0.0f, 1.0f);
+                m_pointerY = std::clamp(static_cast<float>(position.Y / bounds.Height), 0.0f, 1.0f);
+            }
+
+            const auto properties = point.Properties();
+            UpdateMouseButton(0x01, properties.IsLeftButtonPressed());
+            UpdateMouseButton(0x02, properties.IsRightButtonPressed());
+            UpdateMouseButton(0x04, properties.IsMiddleButtonPressed());
+            UpdateMouseButton(0x08, properties.IsXButton1Pressed());
+            UpdateMouseButton(0x10, properties.IsXButton2Pressed());
+
+            // Some Xbox pointer events expose the transition only through PointerUpdateKind.
+            switch (properties.PointerUpdateKind())
+            {
+            case PointerUpdateKind::LeftButtonPressed: UpdateMouseButton(0x01, true); break;
+            case PointerUpdateKind::LeftButtonReleased: UpdateMouseButton(0x01, false); break;
+            case PointerUpdateKind::RightButtonPressed: UpdateMouseButton(0x02, true); break;
+            case PointerUpdateKind::RightButtonReleased: UpdateMouseButton(0x02, false); break;
+            case PointerUpdateKind::MiddleButtonPressed: UpdateMouseButton(0x04, true); break;
+            case PointerUpdateKind::MiddleButtonReleased: UpdateMouseButton(0x04, false); break;
+            case PointerUpdateKind::XButton1Pressed: UpdateMouseButton(0x08, true); break;
+            case PointerUpdateKind::XButton1Released: UpdateMouseButton(0x08, false); break;
+            case PointerUpdateKind::XButton2Pressed: UpdateMouseButton(0x10, true); break;
+            case PointerUpdateKind::XButton2Released: UpdateMouseButton(0x10, false); break;
+            default: break;
+            }
+
+            if (capture)
+                m_window.SetPointerCapture();
+            else if (release && m_mouseButtons == 0)
+                m_window.ReleasePointerCapture();
+
+            if (m_pointerLogCount++ < 40)
+            {
+                char text[192];
+                std::snprintf(
+                    text,
+                    sizeof(text),
+                    "Input: pointer x=%.1f y=%.1f normalized=%.3f,%.3f buttons=0x%02X",
+                    position.X,
+                    position.Y,
+                    m_pointerX,
+                    m_pointerY,
+                    m_mouseButtons);
+                northstar::uwp::WriteStartupTrace(text);
+            }
+        }
+
+        void HandleKey(VirtualKey key, CorePhysicalKeyStatus const& status, bool down)
+        {
+            const int numericKey = static_cast<int>(key);
+            if (down)
+                m_keys.insert(numericKey);
+            else
+                m_keys.erase(numericKey);
+
+            if (m_keyboardLogCount++ < 40)
+            {
+                char text[160];
+                std::snprintf(
+                    text,
+                    sizeof(text),
+                    "Input: key vk=%d down=%u scan=%u extended=%u repeat=%u",
+                    numericKey,
+                    down ? 1U : 0U,
+                    status.ScanCode,
+                    status.IsExtendedKey ? 1U : 0U,
+                    status.RepeatCount);
+                northstar::uwp::WriteStartupTrace(text);
+            }
+        }
+
         void Run()
         {
             northstar::uwp::WriteStartupTrace("CoreApplication: Run entered");
@@ -142,6 +297,7 @@ namespace
                 CoreApplication::Exit();
                 return;
             }
+            m_northstarReady = true;
 #else
             northstar::uwp::WriteStartupTrace("Host-only: NorthstarDLL loading and game hooks skipped");
 #endif
@@ -155,6 +311,9 @@ namespace
                 return;
             }
             northstar::uwp::WriteStartupTrace("Graphics: D3D11 device and CoreWindow swapchain created");
+            northstar::uwp::WriteStartupTrace(
+                std::string("Launcher: storage=ready northstar=") + (m_northstarReady ? "ready" : "host-only") +
+                " auth=not-checked graphics=ready");
 
             CoreDispatcher dispatcher = window.Dispatcher();
             northstar::uwp::WriteStartupTrace("Window: entering frame presentation loop");
@@ -165,6 +324,9 @@ namespace
                 if (m_quit)
                     break;
 
+                PollController();
+                PollPointerPosition();
+                RefreshDiagnosticInput();
                 graphicsResult = m_presenter.Present();
                 if (FAILED(graphicsResult))
                 {
@@ -197,17 +359,64 @@ namespace
         void SetWindow(CoreWindow const& window)
         {
             northstar::uwp::WriteStartupTrace("Window: SetWindow");
+            m_window = window;
             window.KeyDown([this](CoreWindow const&, KeyEventArgs const& args) {
+                HandleKey(args.VirtualKey(), args.KeyStatus(), true);
                 if (args.VirtualKey() == VirtualKey::Escape)
                 {
                     m_quit = true;
                     CoreApplication::Exit();
                 }
             });
+            window.KeyUp([this](CoreWindow const&, KeyEventArgs const& args) {
+                HandleKey(args.VirtualKey(), args.KeyStatus(), false);
+            });
+            window.CharacterReceived([this](CoreWindow const&, CharacterReceivedEventArgs const& args) {
+                if (m_keyboardLogCount++ < 40)
+                    northstar::uwp::WriteStartupTrace("Input: character code=" + std::to_string(args.KeyCode()));
+            });
+            window.PointerMoved([this](CoreWindow const&, PointerEventArgs const& args) { HandlePointer(args, false, false); });
+            window.PointerPressed([this](CoreWindow const&, PointerEventArgs const& args) { HandlePointer(args, true, false); });
+            window.PointerReleased([this](CoreWindow const&, PointerEventArgs const& args) { HandlePointer(args, false, true); });
+            window.PointerWheelChanged([this](CoreWindow const&, PointerEventArgs const& args) {
+                if (m_pointerLogCount++ >= 40)
+                    return;
+                const auto properties = args.CurrentPoint().Properties();
+                northstar::uwp::WriteStartupTrace(
+                    "Input: wheel delta=" + std::to_string(properties.MouseWheelDelta()) +
+                    (properties.IsHorizontalMouseWheel() ? " horizontal" : " vertical"));
+            });
+            window.PointerCaptureLost([this](CoreWindow const&, PointerEventArgs const&) { m_mouseButtons = 0; });
+            window.Activated([this](CoreWindow const&, WindowActivatedEventArgs const& args) {
+                if (args.WindowActivationState() == CoreWindowActivationState::Deactivated)
+                {
+                    m_keys.clear();
+                    m_mouseButtons = 0;
+                }
+            });
+            window.VisibilityChanged([this](CoreWindow const&, VisibilityChangedEventArgs const& args) {
+                if (!args.Visible())
+                {
+                    m_keys.clear();
+                    m_mouseButtons = 0;
+                }
+            });
             window.Closed([this](CoreWindow const&, CoreWindowEventArgs const&) { m_quit = true; });
+            northstar::uwp::WriteStartupTrace("Input: CoreWindow keyboard and native pointer hooks installed");
         }
 
         northstar::uwp::FramePresenter m_presenter;
+        CoreWindow m_window{nullptr};
+        std::set<int> m_keys;
+        uint32_t m_mouseButtons = 0;
+        float m_pointerX = 0.5f;
+        float m_pointerY = 0.5f;
+        bool m_controllerConnected = false;
+        bool m_northstarReady = false;
+        uint32_t m_controllerPacket = 0;
+        int m_controllerLogCount = 0;
+        int m_pointerLogCount = 0;
+        int m_keyboardLogCount = 0;
         bool m_quit = false;
     };
 }

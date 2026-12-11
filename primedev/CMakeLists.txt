@@ -68,7 +68,7 @@ if(NORTHSTAR_UWP)
         target_compile_definitions(NorthstarUwpHost PRIVATE NORTHSTAR_UWP_HOST_ONLY=1)
     endif()
     # Load NorthstarDLL explicitly after the entry/window traces. No static import means host-only mode can run without it.
-    target_link_libraries(NorthstarUwpHost PRIVATE windowsapp.lib runtimeobject.lib d3d11.lib dxgi.lib)
+    target_link_libraries(NorthstarUwpHost PRIVATE windowsapp.lib runtimeobject.lib d3d11.lib dxgi.lib xinputuap.lib)
     # Required for Xbox Dev Mode UWP activation: stamp the PE as an AppContainer executable, matching a Visual Studio
     # UWP build. Without this the shell can fail before wWinMain and before the LocalFolder entry trace is created.
     target_link_options(NorthstarUwpHost PRIVATE /APPCONTAINER /DEBUG)
