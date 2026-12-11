@@ -40,11 +40,9 @@
 
 #include "materialsystem/graphics_backend.h"
 #include "core/memoryguard.h"
-
-#include <winrt/Windows.Storage.h>
+#include "UwpStartupTrace.h"
 
 #include <filesystem>
-#include <fstream>
 #include <string>
 
 // Using centralized memory guard types
@@ -82,30 +80,14 @@ namespace
 	}
 } // namespace
 
-// Called as the first statement of the shell's wWinMain, before WinRT apartment
-// initialization and CoreApplication::Run. This is deliberately best-effort and
-// non-throwing: an empty log still distinguishes a pre-entry loader failure from
-// a failure later in Northstar initialization.
-extern "C" __declspec(dllexport) void NorthstarUwpHostTraceEntryPoint()
-{
-	try
-	{
-		const std::filesystem::path tracePath = GetUwpLocalFolderPath() / L"NorthstarUwpHost-entry.log";
-		std::ofstream trace(tracePath, std::ios::app);
-		trace << "NorthstarUwpHost wWinMain entered" << std::endl;
-	}
-	catch (...)
-	{
-		// Entry-point diagnostics must never prevent the host from starting.
-	}
-}
-
 extern "C" __declspec(dllexport) bool NorthstarUwpHostBootstrapStorage()
 {
+	northstar::uwp::WriteStartupTrace("Northstar: BootstrapStorage entered");
 	// Point the Northstar profile at the AppContainer LocalFolder before
 	// anything resolves a path, so no lookup can fall back to the desktop
 	// profile prefix or to the process working directory.
 	SetNorthstarStorageRoot(GetUwpLocalFolderPath());
+	northstar::uwp::WriteStartupTrace("Northstar: storage root set");
 
 	// DllMain records the module handle for the DLL build. When the host is
 	// linked into the UWP shell instead, the shell's own module is the one
@@ -118,11 +100,14 @@ extern "C" __declspec(dllexport) bool NorthstarUwpHostBootstrapStorage()
 
 extern "C" __declspec(dllexport) bool NorthstarUwpHostInitialise()
 {
+	northstar::uwp::WriteStartupTrace("Northstar: HostInitialise entered");
 	if (!NorthstarUwpHostBootstrapStorage())
 		return false;
 
 	// Initialize centralized memory guard for UWP budget enforcement.
+	northstar::uwp::WriteStartupTrace("Northstar: before memory guard");
 	GuardDecision guardDecision = NS::MemoryGuard::InitialiseMemoryGuard();
+	northstar::uwp::WriteStartupTrace("Northstar: after memory guard");
 	spdlog::info(fmt::format("Memory guard initialized: usage={} MB, limit={} MB, level={}, low_limit_warning={}",
 		guardDecision.Usage / 1024 / 1024,
 		guardDecision.EffectiveCeiling / 1024 / 1024,
@@ -136,7 +121,9 @@ extern "C" __declspec(dllexport) bool NorthstarUwpHostInitialise()
 	// InitialiseNorthstar() returns true when it performed the initialisation
 	// and false when Northstar was already initialised, so the return value
 	// doubles as "this call started Northstar".
+	northstar::uwp::WriteStartupTrace("Northstar: before InitialiseNorthstar/game hooks");
 	const bool bStartedNorthstar = InitialiseNorthstar();
+	northstar::uwp::WriteStartupTrace("Northstar: after InitialiseNorthstar/game hooks");
 
 	// The Squirrel managers are created by InitialiseNorthstar(), so the
 	// NSCustomDXBuffer script functions can be registered now.
@@ -144,7 +131,9 @@ extern "C" __declspec(dllexport) bool NorthstarUwpHostInitialise()
 	// The packaged build has no desktop material system to register them
 	// from, so this is the only registration path there. The call is
 	// idempotent.
+	northstar::uwp::WriteStartupTrace("Northstar: before custom DX buffer registration");
 	NSRegisterCustomDXBufferSquirrelFunctions();
+	northstar::uwp::WriteStartupTrace("Northstar: after custom DX buffer registration");
 
 	return bStartedNorthstar;
 }

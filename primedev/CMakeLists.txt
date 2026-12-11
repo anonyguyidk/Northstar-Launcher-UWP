@@ -14,6 +14,11 @@ option(
     "Build the UWP/AppContainer in-process host instead of the desktop launcher"
     OFF
     )
+option(
+    NORTHSTAR_UWP_HOST_ONLY
+    "Keep the UWP shell alive without loading NorthstarDLL or initializing game hooks"
+    OFF
+    )
 
 # A WindowsStore (UWP) toolchain build must never produce the desktop launcher/proxy targets, so select the UWP host
 # model for it automatically.
@@ -38,8 +43,8 @@ endif()
 include(Northstar.cmake)
 
 if(NORTHSTAR_UWP)
-    # The desktop module definition stamps the legacy dedicated.dll name into the import library. Use a UWP-specific
-    # definition so NorthstarUwpHost.exe resolves its imports from the packaged NorthstarDLL.dll before wWinMain.
+    # The desktop module definition stamps the legacy dedicated.dll name into the import library. Keep the UWP import
+    # library consistent with the packaged NorthstarDLL.dll name for any static consumers.
     set_source_files_properties("Northstar.def" PROPERTIES HEADER_FILE_ONLY TRUE)
     target_sources(NorthstarDLL PRIVATE "NorthstarUwp.def")
 
@@ -59,7 +64,11 @@ if(NORTHSTAR_UWP)
     # UWP host executable: the packaged app entry point that loads NorthstarDLL in-process.
     add_executable(NorthstarUwpHost "host/uwp/UwpApp.cpp")
     target_compile_definitions(NorthstarUwpHost PRIVATE NORTHSTAR_UWP_APPCONTAINER=1 WINAPI_FAMILY=WINAPI_FAMILY_PC_APP)
-    target_link_libraries(NorthstarUwpHost PRIVATE NorthstarDLL windowsapp.lib runtimeobject.lib)
+    if(NORTHSTAR_UWP_HOST_ONLY)
+        target_compile_definitions(NorthstarUwpHost PRIVATE NORTHSTAR_UWP_HOST_ONLY=1)
+    endif()
+    # Load NorthstarDLL explicitly after the entry/window traces. No static import means host-only mode can run without it.
+    target_link_libraries(NorthstarUwpHost PRIVATE windowsapp.lib runtimeobject.lib)
     # Required for Xbox Dev Mode UWP activation: stamp the PE as an AppContainer executable, matching a Visual Studio
     # UWP build. Without this the shell can fail before wWinMain and before the LocalFolder entry trace is created.
     target_link_options(NorthstarUwpHost PRIVATE /APPCONTAINER)
