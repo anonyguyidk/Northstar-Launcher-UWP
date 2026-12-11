@@ -1,4 +1,5 @@
 #include "tier0.h"
+#include "config/profile.h"
 
 IMemAlloc* g_pMemAllocSingleton = nullptr;
 
@@ -12,10 +13,17 @@ CreateGlobalMemAllocType CreateGlobalMemAlloc;
 // needs to be a seperate function, since memalloc.cpp calls it
 void TryCreateGlobalMemAlloc()
 {
+#ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
+	// Xbox UWP has no game tier0.dll. The AppContainer allocator in memalloc.cpp
+	// uses the process heap and must never resolve/call this desktop export.
+	CreateGlobalMemAlloc = nullptr;
+	g_pMemAllocSingleton = nullptr;
+#else
 	// init memalloc stuff
 	CreateGlobalMemAlloc =
 		reinterpret_cast<CreateGlobalMemAllocType>(GetProcAddress(GetModuleHandleA("tier0.dll"), "CreateGlobalMemAlloc"));
 	g_pMemAllocSingleton = CreateGlobalMemAlloc(); // if it already exists, this returns the preexisting IMemAlloc instance
+#endif
 }
 
 HRESULT WINAPI _SetThreadDescription(HANDLE hThread, PCWSTR lpThreadDescription)
