@@ -1,4 +1,5 @@
 #include "core/memoryguard.h"
+#include "config/profile.h"
 
 #ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 #include <winrt/Windows.System.h>

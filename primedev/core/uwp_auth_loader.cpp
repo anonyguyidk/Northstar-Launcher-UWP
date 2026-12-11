@@ -1,4 +1,5 @@
 #include "core/uwp_auth_loader.h"
+#include "config/profile.h"
 
 #include <algorithm>
 #include <cctype>

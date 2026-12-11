@@ -1,4 +1,5 @@
 #include "core/memalloc.h"
+#include "config/profile.h"
 #include "core/tier0.h"
 #include "core/allocator_fallback_policy.h"
 #include "core/memory_guard_policy.h"
