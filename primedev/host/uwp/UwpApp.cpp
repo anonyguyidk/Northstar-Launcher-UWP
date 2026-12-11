@@ -15,6 +15,7 @@
 #ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 
 // Host ABI declarations (from d3d11_device_provider.h)
+extern "C" __declspec(dllimport) void NorthstarUwpHostTraceEntryPoint();
 extern "C" __declspec(dllimport) bool NorthstarUwpHostBootstrapStorage();
 extern "C" __declspec(dllimport) bool NorthstarUwpHostInitialise();
 extern "C" __declspec(dllimport) void NorthstarUwpHostClearD3D11Device();
@@ -82,6 +83,9 @@ namespace
 
 int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
+    // First statement: prove that the Xbox UWP process reached its executable entry point.
+    NorthstarUwpHostTraceEntryPoint();
+
     // Initialize WinRT apartment
     winrt::init_apartment(winrt::apartment_type::single_threaded);
 

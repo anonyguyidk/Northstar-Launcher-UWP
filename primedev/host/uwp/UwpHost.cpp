@@ -44,6 +44,7 @@
 #include <winrt/Windows.Storage.h>
 
 #include <filesystem>
+#include <fstream>
 #include <string>
 
 // Using centralized memory guard types
@@ -80,6 +81,24 @@ namespace
 		return PathFromWinrtString(winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path());
 	}
 } // namespace
+
+// Called as the first statement of the shell's wWinMain, before WinRT apartment
+// initialization and CoreApplication::Run. This is deliberately best-effort and
+// non-throwing: an empty log still distinguishes a pre-entry loader failure from
+// a failure later in Northstar initialization.
+extern "C" __declspec(dllexport) void NorthstarUwpHostTraceEntryPoint()
+{
+	try
+	{
+		const std::filesystem::path tracePath = GetUwpLocalFolderPath() / L"NorthstarUwpHost-entry.log";
+		std::ofstream trace(tracePath, std::ios::app);
+		trace << "NorthstarUwpHost wWinMain entered" << std::endl;
+	}
+	catch (...)
+	{
+		// Entry-point diagnostics must never prevent the host from starting.
+	}
+}
 
 extern "C" __declspec(dllexport) bool NorthstarUwpHostBootstrapStorage()
 {

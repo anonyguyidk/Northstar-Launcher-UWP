@@ -38,6 +38,11 @@ endif()
 include(Northstar.cmake)
 
 if(NORTHSTAR_UWP)
+    # The desktop module definition stamps the legacy dedicated.dll name into the import library. Use a UWP-specific
+    # definition so NorthstarUwpHost.exe resolves its imports from the packaged NorthstarDLL.dll before wWinMain.
+    set_source_files_properties("Northstar.def" PROPERTIES HEADER_FILE_ONLY TRUE)
+    target_sources(NorthstarDLL PRIVATE "NorthstarUwp.def")
+
     # Selects the ApplicationData-backed profile/storage code paths (primedev/config/profile.h) and the UWP host entry
     # points. NORTHSTAR_UWP_APPCONTAINER is translated by config/profile.h into NORTHSTAR_UWP_STORAGE_APPCONTAINER, the
     # guard used by the UWP code paths. uwp_depot_downloader.cpp uses the standard C++/WinRT <winrt/...> projection

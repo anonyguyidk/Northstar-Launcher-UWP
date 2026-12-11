@@ -1,0 +1,4 @@
+LIBRARY NorthstarDLL
+
+EXPORTS
+    InitialiseNorthstar @1
