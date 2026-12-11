@@ -30,13 +30,13 @@ namespace NS::MemoryGuard
 	// Desktop: never called, but defined to satisfy cross-platform builds
 	[[maybe_unused]] static GuardDecision SampleAndEvaluate(uint64_t)
 	{
-		return GuardDecision{};
+		return GuardDecision {};
 	}
 #endif
 
 	AppBudgetSample SampleAppBudget()
 	{
-		AppBudgetSample result{};
+		AppBudgetSample result {};
 #ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 		try
 		{
@@ -66,7 +66,7 @@ namespace NS::MemoryGuard
 		return SampleAndEvaluate(0);
 #else
 		g_state.initialized = true;
-		GuardDecision decision{};
+		GuardDecision decision {};
 		decision.bAllow = true;
 		decision.Level = PressureLevel::Normal;
 		decision.EffectiveCeiling = UINT64_MAX;
@@ -79,7 +79,7 @@ namespace NS::MemoryGuard
 #ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 		if (!g_state.initialized)
 		{
-			GuardDecision decision{};
+			GuardDecision decision {};
 			decision.bFailClosed = true;
 			decision.bHardStop = true;
 			decision.Level = PressureLevel::Emergency;
@@ -88,7 +88,7 @@ namespace NS::MemoryGuard
 		return SampleAndEvaluate(requestedBytes);
 #else
 		(void)requestedBytes;
-		GuardDecision decision{};
+		GuardDecision decision {};
 		decision.bAllow = true;
 		decision.Level = PressureLevel::Normal;
 		decision.EffectiveCeiling = UINT64_MAX;

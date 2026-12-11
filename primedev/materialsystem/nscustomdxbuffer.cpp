@@ -614,15 +614,15 @@ ON_DLL_LOAD_CLIENT_RELIESON("client.dll", NSCustomDXBufferSquirrel, ClientSquirr
 // slot.
 namespace
 {
-struct NSGraphicsResetCallbackRegistrar
-{
-	NSGraphicsResetCallbackRegistrar()
+	struct NSGraphicsResetCallbackRegistrar
 	{
-		// Initialize the last known device
-		auto pair = NS::Graphics::GetDeviceContextPair();
-		g_lastKnownDevice = pair.GetD3D11Device();
-	}
-};
+		NSGraphicsResetCallbackRegistrar()
+		{
+			// Initialize the last known device
+			auto pair = NS::Graphics::GetDeviceContextPair();
+			g_lastKnownDevice = pair.GetD3D11Device();
+		}
+	};
 
-NSGraphicsResetCallbackRegistrar g_NSGraphicsResetCallbackRegistrar;
+	NSGraphicsResetCallbackRegistrar g_NSGraphicsResetCallbackRegistrar;
 } // namespace

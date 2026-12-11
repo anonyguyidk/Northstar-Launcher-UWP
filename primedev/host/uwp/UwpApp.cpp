@@ -5,6 +5,7 @@
 #include <winrt/Windows.ApplicationModel.Core.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Graphics.Display.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Input.h>
@@ -41,822 +42,929 @@ using winrt::Windows::ApplicationModel::Core::CoreApplication;
 using winrt::Windows::ApplicationModel::Core::CoreApplicationView;
 using winrt::Windows::ApplicationModel::Core::IFrameworkView;
 using winrt::Windows::ApplicationModel::Core::IFrameworkViewSource;
-using winrt::Windows::UI::Core::CoreDispatcher;
-using winrt::Windows::UI::Core::CoreProcessEventsOption;
-using winrt::Windows::UI::Core::CoreWindow;
-using winrt::Windows::UI::Core::CoreWindowEventArgs;
-using winrt::Windows::UI::Core::KeyEventArgs;
-using winrt::Windows::UI::Core::CharacterReceivedEventArgs;
-using winrt::Windows::UI::Core::PointerEventArgs;
-using winrt::Windows::UI::Core::VisibilityChangedEventArgs;
-using winrt::Windows::UI::Core::WindowActivatedEventArgs;
-using winrt::Windows::UI::Core::CorePhysicalKeyStatus;
-using winrt::Windows::UI::Core::CoreWindowActivationState;
-using winrt::Windows::UI::Core::SystemNavigationManager;
-using winrt::Windows::UI::Core::BackRequestedEventArgs;
-using winrt::Windows::UI::Input::PointerUpdateKind;
 using winrt::Windows::Devices::Input::MouseDevice;
 using winrt::Windows::Devices::Input::MouseEventArgs;
 using winrt::Windows::Graphics::Display::DisplayInformation;
 using winrt::Windows::System::VirtualKey;
+using winrt::Windows::UI::Core::BackRequestedEventArgs;
+using winrt::Windows::UI::Core::CharacterReceivedEventArgs;
+using winrt::Windows::UI::Core::CoreDispatcher;
+using winrt::Windows::UI::Core::CorePhysicalKeyStatus;
+using winrt::Windows::UI::Core::CoreProcessEventsOption;
+using winrt::Windows::UI::Core::CoreWindow;
+using winrt::Windows::UI::Core::CoreWindowActivationState;
+using winrt::Windows::UI::Core::CoreWindowEventArgs;
+using winrt::Windows::UI::Core::KeyEventArgs;
+using winrt::Windows::UI::Core::PointerEventArgs;
+using winrt::Windows::UI::Core::SystemNavigationManager;
+using winrt::Windows::UI::Core::VisibilityChangedEventArgs;
+using winrt::Windows::UI::Core::WindowActivatedEventArgs;
+using winrt::Windows::UI::Input::PointerUpdateKind;
 
 namespace
 {
-    using InitialiseFn = bool (*)();
-    using ClearDeviceFn = void (*)();
-    using SetGameRootFn = bool (*)(const wchar_t*);
+	using InitialiseFn = bool (*)();
+	using ClearDeviceFn = void (*)();
+	using SetGameRootFn = bool (*)(const wchar_t*);
 
-    HMODULE s_northstarModule = nullptr;
-    InitialiseFn s_initialise = nullptr;
-    ClearDeviceFn s_clearDevice = nullptr;
-    ClearDeviceFn s_clearContext = nullptr;
-    SetGameRootFn s_setGameRoot = nullptr;
+	HMODULE s_northstarModule = nullptr;
+	InitialiseFn s_initialise = nullptr;
+	ClearDeviceFn s_clearDevice = nullptr;
+	ClearDeviceFn s_clearContext = nullptr;
+	SetGameRootFn s_setGameRoot = nullptr;
 
-    std::string HResultText(HRESULT value)
-    {
-        char text[16]{};
-        std::snprintf(text, sizeof(text), "0x%08lX", static_cast<unsigned long>(value));
-        return text;
-    }
+	std::string HResultText(HRESULT value)
+	{
+		char text[16] {};
+		std::snprintf(text, sizeof(text), "0x%08lX", static_cast<unsigned long>(value));
+		return text;
+	}
 
-    HMODULE LoadNorthstarModule()
-    {
-        __try
-        {
-            return LoadPackagedLibrary(L"NorthstarDLL.dll", 0);
-        }
-        __except (northstar::uwp::WriteExceptionTrace("LoadPackagedLibrary/DllMain", GetExceptionInformation()))
-        {
-            return nullptr;
-        }
-    }
+	HMODULE LoadNorthstarModule()
+	{
+		__try
+		{
+			return LoadPackagedLibrary(L"NorthstarDLL.dll", 0);
+		}
+		__except (northstar::uwp::WriteExceptionTrace("LoadPackagedLibrary/DllMain", GetExceptionInformation()))
+		{
+			return nullptr;
+		}
+	}
 
-    bool InitialiseNorthstarModule()
-    {
-        __try
-        {
-            return s_initialise();
-        }
-        __except (northstar::uwp::WriteExceptionTrace("NorthstarUwpHostInitialise", GetExceptionInformation()))
-        {
-            return false;
-        }
-    }
+	bool InitialiseNorthstarModule()
+	{
+		__try
+		{
+			return s_initialise();
+		}
+		__except (northstar::uwp::WriteExceptionTrace("NorthstarUwpHostInitialise", GetExceptionInformation()))
+		{
+			return false;
+		}
+	}
 
-    bool LoadNorthstar()
-    {
-        northstar::uwp::WriteStartupTrace("DLL: before LoadPackagedLibrary(NorthstarDLL.dll)");
-        s_northstarModule = LoadNorthstarModule();
-        if (!s_northstarModule)
-        {
-            northstar::uwp::WriteStartupTrace(
-                "DLL: LoadPackagedLibrary(NorthstarDLL.dll) returned null, error=" + std::to_string(GetLastError()));
-            return false;
-        }
-        northstar::uwp::WriteStartupTrace("DLL: LoadPackagedLibrary(NorthstarDLL.dll) returned successfully");
+	bool LoadNorthstar()
+	{
+		northstar::uwp::WriteStartupTrace("DLL: before LoadPackagedLibrary(NorthstarDLL.dll)");
+		s_northstarModule = LoadNorthstarModule();
+		if (!s_northstarModule)
+		{
+			northstar::uwp::WriteStartupTrace(
+				"DLL: LoadPackagedLibrary(NorthstarDLL.dll) returned null, error=" + std::to_string(GetLastError()));
+			return false;
+		}
+		northstar::uwp::WriteStartupTrace("DLL: LoadPackagedLibrary(NorthstarDLL.dll) returned successfully");
 
-        s_initialise = reinterpret_cast<InitialiseFn>(GetProcAddress(s_northstarModule, "NorthstarUwpHostInitialise"));
-        s_clearDevice = reinterpret_cast<ClearDeviceFn>(GetProcAddress(s_northstarModule, "NorthstarUwpHostClearD3D11Device"));
-        s_clearContext =
-            reinterpret_cast<ClearDeviceFn>(GetProcAddress(s_northstarModule, "NorthstarUwpHostClearD3D11DeviceContext"));
-        s_setGameRoot = reinterpret_cast<SetGameRootFn>(GetProcAddress(s_northstarModule, "NorthstarUwpHostSetGameRoot"));
-        if (!s_initialise || !s_clearDevice || !s_clearContext || !s_setGameRoot)
-        {
-            northstar::uwp::WriteStartupTrace(
-                "DLL: required Northstar host export missing, error=" + std::to_string(GetLastError()));
-            return false;
-        }
-        northstar::uwp::WriteStartupTrace("DLL: resolved Northstar host exports");
-        return true;
-    }
+		s_initialise = reinterpret_cast<InitialiseFn>(GetProcAddress(s_northstarModule, "NorthstarUwpHostInitialise"));
+		s_clearDevice = reinterpret_cast<ClearDeviceFn>(GetProcAddress(s_northstarModule, "NorthstarUwpHostClearD3D11Device"));
+		s_clearContext = reinterpret_cast<ClearDeviceFn>(GetProcAddress(s_northstarModule, "NorthstarUwpHostClearD3D11DeviceContext"));
+		s_setGameRoot = reinterpret_cast<SetGameRootFn>(GetProcAddress(s_northstarModule, "NorthstarUwpHostSetGameRoot"));
+		if (!s_initialise || !s_clearDevice || !s_clearContext || !s_setGameRoot)
+		{
+			northstar::uwp::WriteStartupTrace("DLL: required Northstar host export missing, error=" + std::to_string(GetLastError()));
+			return false;
+		}
+		northstar::uwp::WriteStartupTrace("DLL: resolved Northstar host exports");
+		return true;
+	}
 
-    enum class CredentialStep
-    {
-        None,
-        EaRemid,
-        EaSid,
-        EaBearer,
-        SteamTicket,
-        SteamDepotKey,
-    };
+	enum class CredentialStep
+	{
+		None,
+		EaRemid,
+		EaSid,
+		EaBearer,
+		SteamTicket,
+		SteamDepotKey,
+	};
 
-    struct App : winrt::implements<App, IFrameworkViewSource, IFrameworkView>
-    {
-        IFrameworkView CreateView() { return *this; }
-        void Initialize(CoreApplicationView const&) { northstar::uwp::WriteStartupTrace("CoreApplication: Initialize"); }
-        void Load(hstring const&) { northstar::uwp::WriteStartupTrace("CoreApplication: Load"); }
+	struct App : winrt::implements<App, IFrameworkViewSource, IFrameworkView>
+	{
+		IFrameworkView CreateView() { return *this; }
+		void Initialize(CoreApplicationView const&) { northstar::uwp::WriteStartupTrace("CoreApplication: Initialize"); }
+		void Load(hstring const&) { northstar::uwp::WriteStartupTrace("CoreApplication: Load"); }
 
-        static int64_t NowUnix()
-        {
-            return std::chrono::duration_cast<std::chrono::seconds>(
-                std::chrono::system_clock::now().time_since_epoch()).count();
-        }
+		static int64_t NowUnix()
+		{
+			return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+		}
 
-        void ApplyGameRoot()
-        {
-            SetNorthstarGameRoot(m_depotTarget);
-            if (s_setGameRoot && !m_depotTarget.empty())
-                s_setGameRoot(winrt::to_hstring(m_depotTarget).c_str());
-        }
+		void ApplyGameRoot()
+		{
+			SetNorthstarGameRoot(m_depotTarget);
+			if (s_setGameRoot && !m_depotTarget.empty())
+				s_setGameRoot(winrt::to_hstring(m_depotTarget).c_str());
+		}
 
-        void RefreshAuthAndDepot()
-        {
-            const auto parsed = northstar::uwp::parse_auth_config_fields(
-                "https://northstar.tf", m_eaCredential.remid, m_eaCredential.sid,
-                m_eaCredential.bearer_token, "offline");
-            const auto classification = parsed.ok
-                ? northstar::uwp::classify_credential(parsed.config.credential, NowUnix())
-                : northstar::uwp::AuthClassification{northstar::uwp::AuthState::Invalid, "credentials malformed"};
-            m_eaReady = classification.state == northstar::uwp::AuthState::Valid;
-            m_steamReady = northstar::uwp::ClassifySteamCredentials(m_steamCredentials) == northstar::uwp::SteamReadiness::Ready;
+		void RefreshAuthAndDepot()
+		{
+			const auto parsed = northstar::uwp::parse_auth_config_fields(
+				"https://northstar.tf", m_eaCredential.remid, m_eaCredential.sid, m_eaCredential.bearer_token, "offline");
+			const auto classification =
+				parsed.ok ? northstar::uwp::classify_credential(parsed.config.credential, NowUnix())
+						  : northstar::uwp::AuthClassification {northstar::uwp::AuthState::Invalid, "credentials malformed"};
+			m_eaReady = classification.state == northstar::uwp::AuthState::Valid;
+			m_steamReady = northstar::uwp::ClassifySteamCredentials(m_steamCredentials) == northstar::uwp::SteamReadiness::Ready;
 
-            if (!m_editingSecret)
-            {
-                if (m_eaReady && m_steamReady)
-                    m_ui.SetAuthDetail("EA + STEAM READY // VALUES [redacted]");
-                else if (!classification.reason.empty() && !northstar::uwp::credential_is_blank(m_eaCredential))
-                    m_ui.SetAuthDetail("EA: " + classification.reason + " // VALUES [redacted]");
-                else
-                    m_ui.SetAuthDetail("EA + STEAM CREDENTIALS NOT CONFIGURED");
-            }
+			if (!m_editingSecret)
+			{
+				if (m_eaReady && m_steamReady)
+					m_ui.SetAuthDetail("EA + STEAM READY // VALUES [redacted]");
+				else if (!classification.reason.empty() && !northstar::uwp::credential_is_blank(m_eaCredential))
+					m_ui.SetAuthDetail("EA: " + classification.reason + " // VALUES [redacted]");
+				else
+					m_ui.SetAuthDetail("EA + STEAM CREDENTIALS NOT CONFIGURED");
+			}
 
-            m_depotReady = false;
-            m_depotDownloader.reset();
-            m_depotTarget = northstar::uwp::DepotTargetFor(m_storageSelection.path);
-            if (m_storageReady && m_steamReady && !m_depotTarget.empty() &&
-                NS::Depot::ValidateDiskSpace(northstar::uwp::AvailableStorageBytes(m_storageSelection.path)))
-            {
-                m_depotDownloader = NS::Depot::CreateUwpDepotDownloader(m_depotTarget, {}, {});
-                if (m_depotDownloader)
-                {
-                    const auto error = m_depotDownloader->Initialize(
-                        NS::Depot::kTitanfall2AppId, NS::Depot::kTitanfall2CoreDepotId,
-                        m_steamCredentials.authTicket, m_steamCredentials.depotKey, {}, {});
-                    m_depotReady = !error.has_value();
-                }
-            }
-            m_ui.SetReadiness(m_eaReady, m_steamReady, m_depotReady);
-            m_ui.SetStorageDetail(
-                m_storageSelection.path.empty() ? "NOT CONFIGURED" : m_storageSelection.path,
-                m_depotTarget.empty() ? "DEPOT TARGET NOT CONFIGURED" : m_depotTarget);
-        }
+			m_depotReady = false;
+			m_depotDownloader.reset();
+			m_depotTarget = northstar::uwp::DepotTargetFor(m_storageSelection.path);
+			if (m_storageReady && m_steamReady && !m_depotTarget.empty() &&
+				NS::Depot::ValidateDiskSpace(northstar::uwp::AvailableStorageBytes(m_storageSelection.path)))
+			{
+				m_depotDownloader = NS::Depot::CreateUwpDepotDownloader(m_depotTarget, {}, {});
+				if (m_depotDownloader)
+				{
+					const auto error = m_depotDownloader->Initialize(
+						NS::Depot::kTitanfall2AppId,
+						NS::Depot::kTitanfall2CoreDepotId,
+						m_steamCredentials.authTicket,
+						m_steamCredentials.depotKey,
+						{},
+						{});
+					m_depotReady = !error.has_value();
+				}
+			}
+			m_ui.SetReadiness(m_eaReady, m_steamReady, m_depotReady);
+			m_ui.SetStorageDetail(
+				m_storageSelection.path.empty() ? "NOT CONFIGURED" : m_storageSelection.path,
+				m_depotTarget.empty() ? "DEPOT TARGET NOT CONFIGURED" : m_depotTarget);
+		}
 
-        void LoadLauncherConfiguration()
-        {
-            m_localStatePath = m_credentialStore.LocalStatePath();
-            m_eaCredential = m_credentialStore.LoadEaCredential();
-            m_steamCredentials = m_credentialStore.LoadSteamCredentials();
-            const auto stored = m_credentialStore.LoadStorageSelection();
-            if (stored)
-                m_storageSelection = *stored;
+		void LoadLauncherConfiguration()
+		{
+			m_localStatePath = m_credentialStore.LocalStatePath();
+			m_eaCredential = m_credentialStore.LoadEaCredential();
+			m_steamCredentials = m_credentialStore.LoadSteamCredentials();
+			const auto stored = m_credentialStore.LoadStorageSelection();
+			if (stored)
+				m_storageSelection = *stored;
 
-            std::error_code error;
-            m_storageReady = !m_storageSelection.path.empty() &&
-                northstar::uwp::IsExternalStorageSelection(m_storageSelection.path, m_localStatePath) &&
-                std::filesystem::is_directory(m_storageSelection.path, error) && !error;
-            m_depotTarget = m_storageReady ? northstar::uwp::DepotTargetFor(m_storageSelection.path) : std::string{};
-            if (m_storageReady)
-                ApplyGameRoot();
-            RefreshAuthAndDepot();
-            northstar::uwp::WriteStartupTrace(
-                std::string("Launcher: restored auth ea=") + (m_eaReady ? "ready" : "not-ready") +
-                " steam=" + (m_steamReady ? "ready" : "not-ready") +
-                " storage=" + (m_storageReady ? "ready" : "not-ready") + " depot=" + (m_depotReady ? "ready" : "not-ready"));
-        }
+			std::error_code error;
+			m_storageReady = !m_storageSelection.path.empty() &&
+							 northstar::uwp::IsExternalStorageSelection(m_storageSelection.path, m_localStatePath) &&
+							 std::filesystem::is_directory(m_storageSelection.path, error) && !error;
+			m_depotTarget = m_storageReady ? northstar::uwp::DepotTargetFor(m_storageSelection.path) : std::string {};
+			if (m_storageReady)
+				ApplyGameRoot();
+			RefreshAuthAndDepot();
+			northstar::uwp::WriteStartupTrace(
+				std::string("Launcher: restored auth ea=") + (m_eaReady ? "ready" : "not-ready") +
+				" steam=" + (m_steamReady ? "ready" : "not-ready") + " storage=" + (m_storageReady ? "ready" : "not-ready") +
+				" depot=" + (m_depotReady ? "ready" : "not-ready"));
+		}
 
-        void ScanStorage()
-        {
-            std::vector<northstar::uwp::StorageOptionState> options;
-            for (const auto& candidate : northstar::uwp::ScanStorageCandidates())
-            {
-                options.push_back({candidate.path, candidate.availableBytes,
-                    NS::Depot::ValidateDiskSpace(candidate.availableBytes)});
-            }
-            m_ui.SetStorageOptions(std::move(options));
-            m_ui.SetStatus("FOUND " + std::to_string(m_ui.State().storageOptions.size()) +
-                " STORAGE LOCATION(S). SELECT ONE OR BROWSE.");
-            northstar::uwp::WriteStartupTrace(
-                "Storage: scan completed, candidates=" + std::to_string(m_ui.State().storageOptions.size()));
-        }
+		void ScanStorage()
+		{
+			std::vector<northstar::uwp::StorageOptionState> options;
+			for (const auto& candidate : northstar::uwp::ScanStorageCandidates())
+			{
+				options.push_back({candidate.path, candidate.availableBytes, NS::Depot::ValidateDiskSpace(candidate.availableBytes)});
+			}
+			m_ui.SetStorageOptions(std::move(options));
+			m_ui.SetStatus("FOUND " + std::to_string(m_ui.State().storageOptions.size()) + " STORAGE LOCATION(S). SELECT ONE OR BROWSE.");
+			northstar::uwp::WriteStartupTrace("Storage: scan completed, candidates=" + std::to_string(m_ui.State().storageOptions.size()));
+		}
 
-        void OpenStorageBrowser()
-        {
-            m_ui.SetView(northstar::uwp::LauncherView::Storage);
-            ScanStorage();
-        }
+		void OpenStorageBrowser()
+		{
+			m_ui.SetView(northstar::uwp::LauncherView::Storage);
+			ScanStorage();
+		}
 
-        void SelectStoragePath(std::string path, std::string accessToken, std::string source)
-        {
-            if (!northstar::uwp::IsExternalStorageSelection(path, m_localStatePath))
-            {
-                m_ui.SetStatus("STORAGE REJECTED: CHOOSE AN EXTERNAL DRIVE, NOT LOCALSTATE.");
-                northstar::uwp::WriteStartupTrace("Storage: selection rejected by external-path policy");
-                return;
-            }
-            std::error_code error;
-            if (!std::filesystem::is_directory(path, error) || error)
-            {
-                m_ui.SetStatus("STORAGE UNAVAILABLE: RECONNECT THE DRIVE OR RESCAN.");
-                northstar::uwp::WriteStartupTrace("Storage: selected directory is unavailable");
-                return;
-            }
+		void SelectStoragePath(std::string path, std::string accessToken, std::string source)
+		{
+			if (!northstar::uwp::IsExternalStorageSelection(path, m_localStatePath))
+			{
+				m_ui.SetStatus("STORAGE REJECTED: CHOOSE AN EXTERNAL DRIVE, NOT LOCALSTATE.");
+				northstar::uwp::WriteStartupTrace("Storage: selection rejected by external-path policy");
+				return;
+			}
+			std::error_code error;
+			if (!std::filesystem::is_directory(path, error) || error)
+			{
+				m_ui.SetStatus("STORAGE UNAVAILABLE: RECONNECT THE DRIVE OR RESCAN.");
+				northstar::uwp::WriteStartupTrace("Storage: selected directory is unavailable");
+				return;
+			}
 
-            const std::string target = northstar::uwp::DepotTargetFor(path);
-            std::filesystem::create_directories(target, error);
-            if (error)
-            {
-                m_ui.SetStatus("STORAGE IS NOT WRITABLE. CHOOSE DEVELOPMENTFILES OR USB STORAGE.");
-                northstar::uwp::WriteStartupTrace("Storage: external depot target could not be created");
-                return;
-            }
+			const std::string target = northstar::uwp::DepotTargetFor(path);
+			std::filesystem::create_directories(target, error);
+			if (error)
+			{
+				m_ui.SetStatus("STORAGE IS NOT WRITABLE. CHOOSE DEVELOPMENTFILES OR USB STORAGE.");
+				northstar::uwp::WriteStartupTrace("Storage: external depot target could not be created");
+				return;
+			}
 
-            m_storageSelection = {std::move(path), std::move(accessToken), std::move(source)};
-            try
-            {
-                m_credentialStore.SaveStorageSelection(m_storageSelection);
-            }
-            catch (...)
-            {
-                m_ui.SetStatus("STORAGE SELECTED BUT GRANT COULD NOT BE SAVED.");
-                northstar::uwp::WriteStartupTrace("Storage: selection persistence failed");
-                return;
-            }
-            m_storageReady = true;
-            m_depotTarget = northstar::uwp::DepotTargetFor(m_storageSelection.path);
-            ApplyGameRoot();
-            RefreshAuthAndDepot();
-            m_ui.SetView(northstar::uwp::LauncherView::Main);
-            m_ui.SetStatus("STORAGE SAVED. GAME FILES STAY IN PLACE; DEPOT USES EXTERNAL TARGET.");
-            northstar::uwp::WriteStartupTrace("Storage: external selection persisted, source=" + m_storageSelection.source +
-                ", path=" + m_storageSelection.path);
-        }
+			m_storageSelection = {std::move(path), std::move(accessToken), std::move(source)};
+			try
+			{
+				m_credentialStore.SaveStorageSelection(m_storageSelection);
+			}
+			catch (...)
+			{
+				m_ui.SetStatus("STORAGE SELECTED BUT GRANT COULD NOT BE SAVED.");
+				northstar::uwp::WriteStartupTrace("Storage: selection persistence failed");
+				return;
+			}
+			m_storageReady = true;
+			m_depotTarget = northstar::uwp::DepotTargetFor(m_storageSelection.path);
+			ApplyGameRoot();
+			RefreshAuthAndDepot();
+			m_ui.SetView(northstar::uwp::LauncherView::Main);
+			m_ui.SetStatus("STORAGE SAVED. GAME FILES STAY IN PLACE; DEPOT USES EXTERNAL TARGET.");
+			northstar::uwp::WriteStartupTrace(
+				"Storage: external selection persisted, source=" + m_storageSelection.source + ", path=" + m_storageSelection.path);
+		}
 
-        winrt::fire_and_forget PickStorageFolder()
-        {
-            const auto strong = get_strong();
-            (void)strong;
-            if (m_pickerActive)
-                co_return;
-            m_pickerActive = true;
-            try
-            {
-                winrt::Windows::Storage::Pickers::FolderPicker picker;
-                picker.SuggestedStartLocation(winrt::Windows::Storage::Pickers::PickerLocationId::ComputerFolder);
-                picker.FileTypeFilter().Append(L"*");
-                const auto folder = co_await picker.PickSingleFolderAsync();
-                if (folder)
-                {
-                    const auto token = winrt::Windows::Storage::AccessCache::StorageApplicationPermissions::FutureAccessList().Add(folder);
-                    SelectStoragePath(winrt::to_string(folder.Path()), winrt::to_string(token), "picker");
-                }
-            }
-            catch (const winrt::hresult_error& error)
-            {
-                m_ui.SetStatus("FOLDER PICKER FAILED OR WAS CANCELLED. DRIVE SCAN STILL AVAILABLE.");
-                northstar::uwp::WriteStartupTrace("Storage: folder picker failed, hr=" + HResultText(error.code()));
-            }
-            m_pickerActive = false;
-        }
+		winrt::fire_and_forget PickStorageFolder()
+		{
+			const auto strong = get_strong();
+			(void)strong;
+			if (m_pickerActive)
+				co_return;
+			m_pickerActive = true;
+			try
+			{
+				winrt::Windows::Storage::Pickers::FolderPicker picker;
+				picker.SuggestedStartLocation(winrt::Windows::Storage::Pickers::PickerLocationId::ComputerFolder);
+				picker.FileTypeFilter().Append(L"*");
+				const auto folder = co_await picker.PickSingleFolderAsync();
+				if (folder)
+				{
+					const auto token = winrt::Windows::Storage::AccessCache::StorageApplicationPermissions::FutureAccessList().Add(folder);
+					SelectStoragePath(winrt::to_string(folder.Path()), winrt::to_string(token), "picker");
+				}
+			}
+			catch (const winrt::hresult_error& error)
+			{
+				m_ui.SetStatus("FOLDER PICKER FAILED OR WAS CANCELLED. DRIVE SCAN STILL AVAILABLE.");
+				northstar::uwp::WriteStartupTrace("Storage: folder picker failed, hr=" + HResultText(error.code()));
+			}
+			m_pickerActive = false;
+		}
 
-        void ShowSystemKeyboard(bool show)
-        {
-            try
-            {
-                const auto input = winrt::Windows::UI::ViewManagement::Core::CoreInputView::GetForCurrentView();
-                if (show)
-                    input.TryShow(winrt::Windows::UI::ViewManagement::Core::CoreInputViewKind::Keyboard);
-                else
-                    input.TryHide();
-            }
-            catch (...)
-            {
-                northstar::uwp::WriteStartupTrace("Input: system keyboard visibility change unavailable");
-            }
-        }
+		void ShowSystemKeyboard(bool show)
+		{
+			try
+			{
+				const auto input = winrt::Windows::UI::ViewManagement::Core::CoreInputView::GetForCurrentView();
+				if (show)
+					input.TryShow(winrt::Windows::UI::ViewManagement::Core::CoreInputViewKind::Keyboard);
+				else
+					input.TryHide();
+			}
+			catch (...)
+			{
+				northstar::uwp::WriteStartupTrace("Input: system keyboard visibility change unavailable");
+			}
+		}
 
-        void UpdateCredentialPrompt()
-        {
-            std::string prompt;
-            switch (m_credentialStep)
-            {
-            case CredentialStep::EaRemid: prompt = "ENTER EA REMID"; break;
-            case CredentialStep::EaSid: prompt = "ENTER EA SID"; break;
-            case CredentialStep::EaBearer: prompt = "ENTER EA BEARER TOKEN"; break;
-            case CredentialStep::SteamTicket: prompt = "ENTER STEAM AUTH TICKET"; break;
-            case CredentialStep::SteamDepotKey: prompt = "ENTER OPTIONAL DEPOT KEY"; break;
-            default: return;
-            }
-            m_ui.SetEditing(true, prompt + " // VALUE [redacted]");
-            m_ui.SetStatus(prompt + ". ENTER: CONTINUE. ESC/B: CANCEL.");
-        }
+		void UpdateCredentialPrompt()
+		{
+			std::string prompt;
+			switch (m_credentialStep)
+			{
+			case CredentialStep::EaRemid:
+				prompt = "ENTER EA REMID";
+				break;
+			case CredentialStep::EaSid:
+				prompt = "ENTER EA SID";
+				break;
+			case CredentialStep::EaBearer:
+				prompt = "ENTER EA BEARER TOKEN";
+				break;
+			case CredentialStep::SteamTicket:
+				prompt = "ENTER STEAM AUTH TICKET";
+				break;
+			case CredentialStep::SteamDepotKey:
+				prompt = "ENTER OPTIONAL DEPOT KEY";
+				break;
+			default:
+				return;
+			}
+			m_ui.SetEditing(true, prompt + " // VALUE [redacted]");
+			m_ui.SetStatus(prompt + ". ENTER: CONTINUE. ESC/B: CANCEL.");
+		}
 
-        void BeginCredentialEdit(bool steam)
-        {
-            m_editEaCredential = m_eaCredential;
-            m_editSteamCredentials = m_steamCredentials;
-            m_editBuffer.clear();
-            m_credentialStep = steam ? CredentialStep::SteamTicket : CredentialStep::EaRemid;
-            m_editingSecret = true;
-            UpdateCredentialPrompt();
-            ShowSystemKeyboard(true);
-        }
+		void BeginCredentialEdit(bool steam)
+		{
+			m_editEaCredential = m_eaCredential;
+			m_editSteamCredentials = m_steamCredentials;
+			m_editBuffer.clear();
+			m_credentialStep = steam ? CredentialStep::SteamTicket : CredentialStep::EaRemid;
+			m_editingSecret = true;
+			UpdateCredentialPrompt();
+			ShowSystemKeyboard(true);
+		}
 
-        void FinishCredentialEdit(bool steam)
-        {
-            try
-            {
-                if (steam)
-                {
-                    m_steamCredentials = m_editSteamCredentials;
-                    m_credentialStore.SaveSteamCredentials(m_steamCredentials);
-                    northstar::uwp::WriteStartupTrace("Auth: Steam credential persisted [redacted]");
-                }
-                else
-                {
-                    m_eaCredential = m_editEaCredential;
-                    m_credentialStore.SaveEaCredential(m_eaCredential);
-                    northstar::uwp::WriteStartupTrace("Auth: EA credential persisted [redacted]");
-                }
-            }
-            catch (...)
-            {
-                m_ui.SetStatus("CREDENTIAL SAVE FAILED. VALUES REMAIN MASKED; PLEASE RETRY.");
-                northstar::uwp::WriteStartupTrace("Auth: credential persistence failed");
-                return;
-            }
-            m_credentialStep = CredentialStep::None;
-            m_editingSecret = false;
-            m_editBuffer.clear();
-            ShowSystemKeyboard(false);
-            RefreshAuthAndDepot();
-            m_ui.SetEditing(false, m_eaReady && m_steamReady ? "EA + STEAM READY // VALUES [redacted]" : "AUTH SAVED // VALUES [redacted]");
-            m_ui.SetStatus("CREDENTIALS SAVED SECURELY. READINESS UPDATED; VALUES REMAIN MASKED.");
-        }
+		void FinishCredentialEdit(bool steam)
+		{
+			try
+			{
+				if (steam)
+				{
+					m_steamCredentials = m_editSteamCredentials;
+					m_credentialStore.SaveSteamCredentials(m_steamCredentials);
+					northstar::uwp::WriteStartupTrace("Auth: Steam credential persisted [redacted]");
+				}
+				else
+				{
+					m_eaCredential = m_editEaCredential;
+					m_credentialStore.SaveEaCredential(m_eaCredential);
+					northstar::uwp::WriteStartupTrace("Auth: EA credential persisted [redacted]");
+				}
+			}
+			catch (...)
+			{
+				m_ui.SetStatus("CREDENTIAL SAVE FAILED. VALUES REMAIN MASKED; PLEASE RETRY.");
+				northstar::uwp::WriteStartupTrace("Auth: credential persistence failed");
+				return;
+			}
+			m_credentialStep = CredentialStep::None;
+			m_editingSecret = false;
+			m_editBuffer.clear();
+			ShowSystemKeyboard(false);
+			RefreshAuthAndDepot();
+			m_ui.SetEditing(false, m_eaReady && m_steamReady ? "EA + STEAM READY // VALUES [redacted]" : "AUTH SAVED // VALUES [redacted]");
+			m_ui.SetStatus("CREDENTIALS SAVED SECURELY. READINESS UPDATED; VALUES REMAIN MASKED.");
+		}
 
-        void CompleteCredentialStep()
-        {
-            switch (m_credentialStep)
-            {
-            case CredentialStep::EaRemid:
-                if (m_editBuffer.empty()) { m_ui.SetStatus("EA REMID IS REQUIRED."); return; }
-                m_editEaCredential.remid = m_editBuffer;
-                m_credentialStep = CredentialStep::EaSid;
-                break;
-            case CredentialStep::EaSid:
-                if (m_editBuffer.empty()) { m_ui.SetStatus("EA SID IS REQUIRED."); return; }
-                m_editEaCredential.sid = m_editBuffer;
-                m_credentialStep = CredentialStep::EaBearer;
-                break;
-            case CredentialStep::EaBearer:
-                if (m_editBuffer.empty()) { m_ui.SetStatus("EA BEARER TOKEN IS REQUIRED."); return; }
-                m_editEaCredential.bearer_token = m_editBuffer;
-                FinishCredentialEdit(false);
-                return;
-            case CredentialStep::SteamTicket:
-                if (m_editBuffer.empty()) { m_ui.SetStatus("STEAM AUTH TICKET IS REQUIRED."); return; }
-                m_editSteamCredentials.authTicket = m_editBuffer;
-                m_credentialStep = CredentialStep::SteamDepotKey;
-                break;
-            case CredentialStep::SteamDepotKey:
-                m_editSteamCredentials.depotKey = m_editBuffer;
-                FinishCredentialEdit(true);
-                return;
-            default: return;
-            }
-            m_editBuffer.clear();
-            UpdateCredentialPrompt();
-        }
+		void CompleteCredentialStep()
+		{
+			switch (m_credentialStep)
+			{
+			case CredentialStep::EaRemid:
+				if (m_editBuffer.empty())
+				{
+					m_ui.SetStatus("EA REMID IS REQUIRED.");
+					return;
+				}
+				m_editEaCredential.remid = m_editBuffer;
+				m_credentialStep = CredentialStep::EaSid;
+				break;
+			case CredentialStep::EaSid:
+				if (m_editBuffer.empty())
+				{
+					m_ui.SetStatus("EA SID IS REQUIRED.");
+					return;
+				}
+				m_editEaCredential.sid = m_editBuffer;
+				m_credentialStep = CredentialStep::EaBearer;
+				break;
+			case CredentialStep::EaBearer:
+				if (m_editBuffer.empty())
+				{
+					m_ui.SetStatus("EA BEARER TOKEN IS REQUIRED.");
+					return;
+				}
+				m_editEaCredential.bearer_token = m_editBuffer;
+				FinishCredentialEdit(false);
+				return;
+			case CredentialStep::SteamTicket:
+				if (m_editBuffer.empty())
+				{
+					m_ui.SetStatus("STEAM AUTH TICKET IS REQUIRED.");
+					return;
+				}
+				m_editSteamCredentials.authTicket = m_editBuffer;
+				m_credentialStep = CredentialStep::SteamDepotKey;
+				break;
+			case CredentialStep::SteamDepotKey:
+				m_editSteamCredentials.depotKey = m_editBuffer;
+				FinishCredentialEdit(true);
+				return;
+			default:
+				return;
+			}
+			m_editBuffer.clear();
+			UpdateCredentialPrompt();
+		}
 
-        void CancelCredentialEdit()
-        {
-            if (!m_editingSecret)
-                return;
-            m_credentialStep = CredentialStep::None;
-            m_editingSecret = false;
-            m_editBuffer.clear();
-            ShowSystemKeyboard(false);
-            RefreshAuthAndDepot();
-            m_ui.SetStatus("CREDENTIAL EDIT CANCELLED. SAVED VALUES UNCHANGED.");
-        }
+		void CancelCredentialEdit()
+		{
+			if (!m_editingSecret)
+				return;
+			m_credentialStep = CredentialStep::None;
+			m_editingSecret = false;
+			m_editBuffer.clear();
+			ShowSystemKeyboard(false);
+			RefreshAuthAndDepot();
+			m_ui.SetStatus("CREDENTIAL EDIT CANCELLED. SAVED VALUES UNCHANGED.");
+		}
 
-        void HandleAction(northstar::uwp::LauncherAction action)
-        {
-            using northstar::uwp::LauncherAction;
-            switch (action)
-            {
-            case LauncherAction::ConfigureStorage: OpenStorageBrowser(); break;
-            case LauncherAction::ConfigureEa: BeginCredentialEdit(false); break;
-            case LauncherAction::ConfigureSteam: BeginCredentialEdit(true); break;
-            case LauncherAction::SelectStorage:
-            {
-                const int selected = m_ui.FocusedStorageOption();
-                if (selected >= 0)
-                {
-                    const auto& option = m_ui.State().storageOptions[selected];
-                    SelectStoragePath(option.path, {}, "scanner");
-                }
-                break;
-            }
-            case LauncherAction::BrowseStorage: PickStorageFolder(); break;
-            case LauncherAction::RescanStorage: ScanStorage(); break;
-            case LauncherAction::CloseStorage:
-                m_ui.SetView(northstar::uwp::LauncherView::Main);
-                m_ui.SetStatus("STORAGE SELECTION CLOSED. SAVED SETTINGS UNCHANGED.");
-                break;
-            case LauncherAction::LaunchNorthstar:
-                if (!m_eaReady)
-                {
-                    m_ui.SetStatus("LAUNCH LOCKED: CONFIGURE VALID EA AUTH FIRST.");
-                    northstar::uwp::WriteStartupTrace("UI: launch blocked; EA credential not ready");
-                }
-                else if (!m_steamReady)
-                {
-                    m_ui.SetStatus("LAUNCH LOCKED: CONFIGURE STEAM AUTH FOR APPID 1237970.");
-                    northstar::uwp::WriteStartupTrace("UI: launch blocked; Steam credential not ready");
-                }
-                else if (!m_storageReady || !m_depotReady)
-                {
-                    m_ui.SetStatus("LAUNCH LOCKED: SELECT STORAGE WITH 50 GB FREE.");
-                    northstar::uwp::WriteStartupTrace("UI: launch blocked; external depot target not ready");
-                }
-                else if (!m_northstarReady)
-                {
-                    m_ui.SetStatus("LAUNCH LOCKED: NORTHSTARDLL.DLL IS NOT READY.");
-                    northstar::uwp::WriteStartupTrace("UI: launch blocked; NorthstarDLL.dll not ready");
-                }
-                else
-                {
-                    m_ui.SetStatus("NORTHSTAR READY. AUTH, STORAGE, AND DEPOT TARGET VALIDATED.");
-                    northstar::uwp::WriteStartupTrace("UI: gated launch readiness validated; download backend not started");
-                }
-                break;
-            case LauncherAction::RunDiagnostics:
-            {
-                m_ui.SetStatus("DIAGNOSTICS WRITTEN TO LOCALSTATE. SECRETS REMAIN REDACTED.");
-                char text[384];
-                std::snprintf(text, sizeof(text),
-                    "UI: diagnostic ea=%s steam=%s storage=%s depot=%s northstar=%s controller=%s keyboard=%s",
-                    m_eaReady ? "ready" : "not-ready", m_steamReady ? "ready" : "not-ready",
-                    m_storageReady ? "ready" : "not-ready", m_depotReady ? "ready" : "not-ready",
-                    m_northstarReady ? "ready" : "not-ready",
-                    m_controllerConnected ? "connected" : "disconnected", !m_keys.empty() ? "active" : "idle");
-                northstar::uwp::WriteStartupTrace(text);
-                break;
-            }
-            case LauncherAction::None:
-            default: break;
-            }
-        }
+		void HandleAction(northstar::uwp::LauncherAction action)
+		{
+			using northstar::uwp::LauncherAction;
+			switch (action)
+			{
+			case LauncherAction::ConfigureStorage:
+				OpenStorageBrowser();
+				break;
+			case LauncherAction::ConfigureEa:
+				BeginCredentialEdit(false);
+				break;
+			case LauncherAction::ConfigureSteam:
+				BeginCredentialEdit(true);
+				break;
+			case LauncherAction::SelectStorage:
+			{
+				const int selected = m_ui.FocusedStorageOption();
+				if (selected >= 0)
+				{
+					const auto& option = m_ui.State().storageOptions[selected];
+					SelectStoragePath(option.path, {}, "scanner");
+				}
+				break;
+			}
+			case LauncherAction::BrowseStorage:
+				PickStorageFolder();
+				break;
+			case LauncherAction::RescanStorage:
+				ScanStorage();
+				break;
+			case LauncherAction::CloseStorage:
+				m_ui.SetView(northstar::uwp::LauncherView::Main);
+				m_ui.SetStatus("STORAGE SELECTION CLOSED. SAVED SETTINGS UNCHANGED.");
+				break;
+			case LauncherAction::LaunchNorthstar:
+				if (!m_eaReady)
+				{
+					m_ui.SetStatus("LAUNCH LOCKED: CONFIGURE VALID EA AUTH FIRST.");
+					northstar::uwp::WriteStartupTrace("UI: launch blocked; EA credential not ready");
+				}
+				else if (!m_steamReady)
+				{
+					m_ui.SetStatus("LAUNCH LOCKED: CONFIGURE STEAM AUTH FOR APPID 1237970.");
+					northstar::uwp::WriteStartupTrace("UI: launch blocked; Steam credential not ready");
+				}
+				else if (!m_storageReady || !m_depotReady)
+				{
+					m_ui.SetStatus("LAUNCH LOCKED: SELECT STORAGE WITH 50 GB FREE.");
+					northstar::uwp::WriteStartupTrace("UI: launch blocked; external depot target not ready");
+				}
+				else if (!m_northstarReady)
+				{
+					m_ui.SetStatus("LAUNCH LOCKED: NORTHSTARDLL.DLL IS NOT READY.");
+					northstar::uwp::WriteStartupTrace("UI: launch blocked; NorthstarDLL.dll not ready");
+				}
+				else
+				{
+					m_ui.SetStatus("NORTHSTAR READY. AUTH, STORAGE, AND DEPOT TARGET VALIDATED.");
+					northstar::uwp::WriteStartupTrace("UI: gated launch readiness validated; download backend not started");
+				}
+				break;
+			case LauncherAction::RunDiagnostics:
+			{
+				m_ui.SetStatus("DIAGNOSTICS WRITTEN TO LOCALSTATE. SECRETS REMAIN REDACTED.");
+				char text[384];
+				std::snprintf(
+					text,
+					sizeof(text),
+					"UI: diagnostic ea=%s steam=%s storage=%s depot=%s northstar=%s controller=%s keyboard=%s",
+					m_eaReady ? "ready" : "not-ready",
+					m_steamReady ? "ready" : "not-ready",
+					m_storageReady ? "ready" : "not-ready",
+					m_depotReady ? "ready" : "not-ready",
+					m_northstarReady ? "ready" : "not-ready",
+					m_controllerConnected ? "connected" : "disconnected",
+					!m_keys.empty() ? "active" : "idle");
+				northstar::uwp::WriteStartupTrace(text);
+				break;
+			}
+			case LauncherAction::None:
+			default:
+				break;
+			}
+		}
 
-        void ConsumeMouseFrame()
-        {
-            m_ui.ApplyMouse(m_mouseInput.ConsumeFrame());
-            const auto action = m_ui.TakeAction();
-            if (action != northstar::uwp::LauncherAction::None)
-                HandleAction(action);
-        }
+		void ConsumeMouseFrame()
+		{
+			m_ui.ApplyMouse(m_mouseInput.ConsumeFrame());
+			const auto action = m_ui.TakeAction();
+			if (action != northstar::uwp::LauncherAction::None)
+				HandleAction(action);
+		}
 
-        void SyncLauncherState()
-        {
-            m_ui.SetHostStatus(m_storageReady, m_northstarReady, !m_northstarReady);
-            m_ui.SetReadiness(m_eaReady, m_steamReady, m_depotReady);
-            m_ui.SetInputStatus(m_controllerConnected, !m_keys.empty());
-            m_ui.SetStorageDetail(m_storageSelection.path.empty() ? "NOT CONFIGURED" : m_storageSelection.path,
-                m_depotTarget.empty() ? "DEPOT TARGET NOT CONFIGURED" : m_depotTarget);
-        }
+		void SyncLauncherState()
+		{
+			m_ui.SetHostStatus(m_storageReady, m_northstarReady, !m_northstarReady);
+			m_ui.SetReadiness(m_eaReady, m_steamReady, m_depotReady);
+			m_ui.SetInputStatus(m_controllerConnected, !m_keys.empty());
+			m_ui.SetStorageDetail(
+				m_storageSelection.path.empty() ? "NOT CONFIGURED" : m_storageSelection.path,
+				m_depotTarget.empty() ? "DEPOT TARGET NOT CONFIGURED" : m_depotTarget);
+		}
 
-        void PollController()
-        {
-            XINPUT_STATE state{};
-            const bool connected = XInputGetState(0, &state) == ERROR_SUCCESS;
-            if (connected != m_controllerConnected)
-            {
-                m_controllerConnected = connected;
-                northstar::uwp::WriteStartupTrace(std::string("Input: controller ") + (connected ? "connected" : "disconnected"));
-            }
-            if (!connected)
-            {
-                m_controllerDirection = 0;
-                m_controllerA = false;
-                return;
-            }
-            if (state.dwPacketNumber != m_controllerPacket)
-            {
-                m_controllerPacket = state.dwPacketNumber;
-                if (m_controllerLogCount++ < 24)
-                {
-                    char text[256];
-                    std::snprintf(text, sizeof(text),
-                        "Input: controller buttons=0x%04X lx=%.2f ly=%.2f rx=%.2f ry=%.2f lt=%.2f rt=%.2f",
-                        state.Gamepad.wButtons, state.Gamepad.sThumbLX / 32767.0, state.Gamepad.sThumbLY / 32767.0,
-                        state.Gamepad.sThumbRX / 32767.0, state.Gamepad.sThumbRY / 32767.0,
-                        state.Gamepad.bLeftTrigger / 255.0, state.Gamepad.bRightTrigger / 255.0);
-                    northstar::uwp::WriteStartupTrace(text);
-                }
-            }
-            if (m_editingSecret || m_pickerActive)
-                return;
+		void PollController()
+		{
+			XINPUT_STATE state {};
+			const bool connected = XInputGetState(0, &state) == ERROR_SUCCESS;
+			if (connected != m_controllerConnected)
+			{
+				m_controllerConnected = connected;
+				northstar::uwp::WriteStartupTrace(std::string("Input: controller ") + (connected ? "connected" : "disconnected"));
+			}
+			if (!connected)
+			{
+				m_controllerDirection = 0;
+				m_controllerA = false;
+				return;
+			}
+			if (state.dwPacketNumber != m_controllerPacket)
+			{
+				m_controllerPacket = state.dwPacketNumber;
+				if (m_controllerLogCount++ < 24)
+				{
+					char text[256];
+					std::snprintf(
+						text,
+						sizeof(text),
+						"Input: controller buttons=0x%04X lx=%.2f ly=%.2f rx=%.2f ry=%.2f lt=%.2f rt=%.2f",
+						state.Gamepad.wButtons,
+						state.Gamepad.sThumbLX / 32767.0,
+						state.Gamepad.sThumbLY / 32767.0,
+						state.Gamepad.sThumbRX / 32767.0,
+						state.Gamepad.sThumbRY / 32767.0,
+						state.Gamepad.bLeftTrigger / 255.0,
+						state.Gamepad.bRightTrigger / 255.0);
+					northstar::uwp::WriteStartupTrace(text);
+				}
+			}
+			if (m_editingSecret || m_pickerActive)
+				return;
 
-            const auto& gamepad = state.Gamepad;
-            const bool aDown = (gamepad.wButtons & XINPUT_GAMEPAD_A) != 0;
-            if (aDown && !m_controllerA)
-                HandleAction(m_ui.ConfirmFocused());
-            m_controllerA = aDown;
-            const bool up = (gamepad.wButtons & XINPUT_GAMEPAD_DPAD_UP) != 0 || gamepad.sThumbLY > 24576;
-            const bool down = (gamepad.wButtons & XINPUT_GAMEPAD_DPAD_DOWN) != 0 || gamepad.sThumbLY < -24576;
-            const bool left = (gamepad.wButtons & XINPUT_GAMEPAD_DPAD_LEFT) != 0 || gamepad.sThumbLX < -24576;
-            const bool right = (gamepad.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) != 0 || gamepad.sThumbLX > 24576;
-            const int direction = up ? -1 : (down ? 1 : (left ? -1 : (right ? 1 : 0)));
-            const ULONGLONG now = GetTickCount64();
-            if (direction != m_controllerDirection)
-            {
-                m_controllerDirection = direction;
-                if (direction != 0)
-                    m_ui.Navigate(direction);
-                m_controllerNextRepeat = now + 350;
-            }
-            else if (direction != 0 && now >= m_controllerNextRepeat)
-            {
-                m_ui.Navigate(direction);
-                m_controllerNextRepeat = now + 100;
-            }
-            // B/Back remains handled without shell suspension below.
-        }
+			const auto& gamepad = state.Gamepad;
+			const bool aDown = (gamepad.wButtons & XINPUT_GAMEPAD_A) != 0;
+			if (aDown && !m_controllerA)
+				HandleAction(m_ui.ConfirmFocused());
+			m_controllerA = aDown;
+			const bool up = (gamepad.wButtons & XINPUT_GAMEPAD_DPAD_UP) != 0 || gamepad.sThumbLY > 24576;
+			const bool down = (gamepad.wButtons & XINPUT_GAMEPAD_DPAD_DOWN) != 0 || gamepad.sThumbLY < -24576;
+			const bool left = (gamepad.wButtons & XINPUT_GAMEPAD_DPAD_LEFT) != 0 || gamepad.sThumbLX < -24576;
+			const bool right = (gamepad.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) != 0 || gamepad.sThumbLX > 24576;
+			const int direction = up ? -1 : (down ? 1 : (left ? -1 : (right ? 1 : 0)));
+			const ULONGLONG now = GetTickCount64();
+			if (direction != m_controllerDirection)
+			{
+				m_controllerDirection = direction;
+				if (direction != 0)
+					m_ui.Navigate(direction);
+				m_controllerNextRepeat = now + 350;
+			}
+			else if (direction != 0 && now >= m_controllerNextRepeat)
+			{
+				m_ui.Navigate(direction);
+				m_controllerNextRepeat = now + 100;
+			}
+			// B/Back remains handled without shell suspension below.
+		}
 
-        void HandleMouseDelta(int deltaX, int deltaY)
-        {
-            const auto bounds = m_window.Bounds();
-            m_mouseInput.RelativeDelta(deltaX, deltaY, bounds.Width, bounds.Height);
-        }
+		void HandleMouseDelta(int deltaX, int deltaY)
+		{
+			const auto bounds = m_window.Bounds();
+			m_mouseInput.RelativeDelta(deltaX, deltaY, bounds.Width, bounds.Height);
+		}
 
-        void HandlePointer(PointerEventArgs const& args, bool capture, bool release)
-        {
-            const auto point = args.CurrentPoint();
-            const auto position = point.Position();
-            const auto bounds = m_window.Bounds();
-            m_mouseInput.AbsolutePosition(position.X, position.Y, bounds.Width, bounds.Height);
-            const auto properties = point.Properties();
-            m_mouseInput.SetButton(0x01, properties.IsLeftButtonPressed());
-            m_mouseInput.SetButton(0x02, properties.IsRightButtonPressed());
-            m_mouseInput.SetButton(0x04, properties.IsMiddleButtonPressed());
-            m_mouseInput.SetButton(0x08, properties.IsXButton1Pressed());
-            m_mouseInput.SetButton(0x10, properties.IsXButton2Pressed());
-            switch (properties.PointerUpdateKind())
-            {
-            case PointerUpdateKind::LeftButtonPressed: m_mouseInput.SetButton(0x01, true); break;
-            case PointerUpdateKind::LeftButtonReleased: m_mouseInput.SetButton(0x01, false); break;
-            case PointerUpdateKind::RightButtonPressed: m_mouseInput.SetButton(0x02, true); break;
-            case PointerUpdateKind::RightButtonReleased: m_mouseInput.SetButton(0x02, false); break;
-            case PointerUpdateKind::MiddleButtonPressed: m_mouseInput.SetButton(0x04, true); break;
-            case PointerUpdateKind::MiddleButtonReleased: m_mouseInput.SetButton(0x04, false); break;
-            case PointerUpdateKind::XButton1Pressed: m_mouseInput.SetButton(0x08, true); break;
-            case PointerUpdateKind::XButton1Released: m_mouseInput.SetButton(0x08, false); break;
-            case PointerUpdateKind::XButton2Pressed: m_mouseInput.SetButton(0x10, true); break;
-            case PointerUpdateKind::XButton2Released: m_mouseInput.SetButton(0x10, false); break;
-            default: break;
-            }
-            if (capture)
-                m_window.SetPointerCapture();
-            else if (release && m_mouseInput.Buttons() == 0)
-                m_window.ReleasePointerCapture();
-        }
+		void HandlePointer(PointerEventArgs const& args, bool capture, bool release)
+		{
+			const auto point = args.CurrentPoint();
+			const auto position = point.Position();
+			const auto bounds = m_window.Bounds();
+			m_mouseInput.AbsolutePosition(position.X, position.Y, bounds.Width, bounds.Height);
+			const auto properties = point.Properties();
+			m_mouseInput.SetButton(0x01, properties.IsLeftButtonPressed());
+			m_mouseInput.SetButton(0x02, properties.IsRightButtonPressed());
+			m_mouseInput.SetButton(0x04, properties.IsMiddleButtonPressed());
+			m_mouseInput.SetButton(0x08, properties.IsXButton1Pressed());
+			m_mouseInput.SetButton(0x10, properties.IsXButton2Pressed());
+			switch (properties.PointerUpdateKind())
+			{
+			case PointerUpdateKind::LeftButtonPressed:
+				m_mouseInput.SetButton(0x01, true);
+				break;
+			case PointerUpdateKind::LeftButtonReleased:
+				m_mouseInput.SetButton(0x01, false);
+				break;
+			case PointerUpdateKind::RightButtonPressed:
+				m_mouseInput.SetButton(0x02, true);
+				break;
+			case PointerUpdateKind::RightButtonReleased:
+				m_mouseInput.SetButton(0x02, false);
+				break;
+			case PointerUpdateKind::MiddleButtonPressed:
+				m_mouseInput.SetButton(0x04, true);
+				break;
+			case PointerUpdateKind::MiddleButtonReleased:
+				m_mouseInput.SetButton(0x04, false);
+				break;
+			case PointerUpdateKind::XButton1Pressed:
+				m_mouseInput.SetButton(0x08, true);
+				break;
+			case PointerUpdateKind::XButton1Released:
+				m_mouseInput.SetButton(0x08, false);
+				break;
+			case PointerUpdateKind::XButton2Pressed:
+				m_mouseInput.SetButton(0x10, true);
+				break;
+			case PointerUpdateKind::XButton2Released:
+				m_mouseInput.SetButton(0x10, false);
+				break;
+			default:
+				break;
+			}
+			if (capture)
+				m_window.SetPointerCapture();
+			else if (release && m_mouseInput.Buttons() == 0)
+				m_window.ReleasePointerCapture();
+		}
 
-        void HandleKey(VirtualKey key, CorePhysicalKeyStatus const& status, bool down)
-        {
-            const int numericKey = static_cast<int>(key);
-            if (down)
-                m_keys.insert(numericKey);
-            else
-                m_keys.erase(numericKey);
-            if (m_keyboardLogCount++ < 40)
-            {
-                char text[160];
-                std::snprintf(text, sizeof(text), "Input: key vk=%d down=%u scan=%u extended=%u repeat=%u",
-                    numericKey, down ? 1U : 0U, status.ScanCode, status.IsExtendedKey ? 1U : 0U, status.RepeatCount);
-                northstar::uwp::WriteStartupTrace(text);
-            }
-        }
+		void HandleKey(VirtualKey key, CorePhysicalKeyStatus const& status, bool down)
+		{
+			const int numericKey = static_cast<int>(key);
+			if (down)
+				m_keys.insert(numericKey);
+			else
+				m_keys.erase(numericKey);
+			if (m_keyboardLogCount++ < 40)
+			{
+				char text[160];
+				std::snprintf(
+					text,
+					sizeof(text),
+					"Input: key vk=%d down=%u scan=%u extended=%u repeat=%u",
+					numericKey,
+					down ? 1U : 0U,
+					status.ScanCode,
+					status.IsExtendedKey ? 1U : 0U,
+					status.RepeatCount);
+				northstar::uwp::WriteStartupTrace(text);
+			}
+		}
 
-        void Run()
-        {
-            northstar::uwp::WriteStartupTrace("CoreApplication: Run entered");
-            CoreWindow window = CoreWindow::GetForCurrentThread();
-            try
-            {
-                window.PointerCursor(nullptr);
-                northstar::uwp::WriteStartupTrace("Input: CoreWindow system pointer cursor hidden");
-            }
-            catch (const winrt::hresult_error& error)
-            {
-                northstar::uwp::WriteStartupTrace("Input: hiding pointer cursor failed, hr=" + HResultText(error.code()));
-            }
-            window.Activate();
-            LoadLauncherConfiguration();
+		void Run()
+		{
+			northstar::uwp::WriteStartupTrace("CoreApplication: Run entered");
+			CoreWindow window = CoreWindow::GetForCurrentThread();
+			try
+			{
+				window.PointerCursor(nullptr);
+				northstar::uwp::WriteStartupTrace("Input: CoreWindow system pointer cursor hidden");
+			}
+			catch (const winrt::hresult_error& error)
+			{
+				northstar::uwp::WriteStartupTrace("Input: hiding pointer cursor failed, hr=" + HResultText(error.code()));
+			}
+			window.Activate();
+			LoadLauncherConfiguration();
 
 #ifndef NORTHSTAR_UWP_HOST_ONLY
-            if (!LoadNorthstar()) { CoreApplication::Exit(); return; }
-            ApplyGameRoot();
-            const bool started = InitialiseNorthstarModule();
-            northstar::uwp::WriteStartupTrace(std::string("Northstar: host initialisation started=") + (started ? "true" : "false"));
-            if (!started) { CoreApplication::Exit(); return; }
-            m_northstarReady = true;
+			if (!LoadNorthstar())
+			{
+				CoreApplication::Exit();
+				return;
+			}
+			ApplyGameRoot();
+			const bool started = InitialiseNorthstarModule();
+			northstar::uwp::WriteStartupTrace(std::string("Northstar: host initialisation started=") + (started ? "true" : "false"));
+			if (!started)
+			{
+				CoreApplication::Exit();
+				return;
+			}
+			m_northstarReady = true;
 #else
-            northstar::uwp::WriteStartupTrace("Host-only: NorthstarDLL loading skipped");
+			northstar::uwp::WriteStartupTrace("Host-only: NorthstarDLL loading skipped");
 #endif
-            HRESULT graphicsResult = m_presenter.Initialise(window);
-            if (FAILED(graphicsResult))
-            {
-                northstar::uwp::WriteStartupTrace("Graphics: initialization failed, hr=" + HResultText(graphicsResult));
-                CoreApplication::Exit();
-                return;
-            }
-            northstar::uwp::WriteStartupTrace("Graphics: D3D11 launcher swapchain ready");
-            SyncLauncherState();
-            CoreDispatcher dispatcher = window.Dispatcher();
-            bool firstFrame = true;
-            while (!m_quit)
-            {
-                dispatcher.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
-                if (m_quit)
-                    break;
-                PollController();
-                ConsumeMouseFrame();
-                SyncLauncherState();
-                graphicsResult = m_presenter.Present(m_ui.State());
-                if (FAILED(graphicsResult))
-                {
-                    northstar::uwp::WriteStartupTrace("Graphics: Present failed, hr=" + HResultText(graphicsResult));
-                    CoreApplication::Exit();
-                    return;
-                }
-                if (firstFrame)
-                {
-                    firstFrame = false;
-                    northstar::uwp::WriteStartupTrace("Graphics: first launcher frame presented");
-                }
-            }
-            northstar::uwp::WriteStartupTrace("Window: frame presentation loop exited");
-        }
+			HRESULT graphicsResult = m_presenter.Initialise(window);
+			if (FAILED(graphicsResult))
+			{
+				northstar::uwp::WriteStartupTrace("Graphics: initialization failed, hr=" + HResultText(graphicsResult));
+				CoreApplication::Exit();
+				return;
+			}
+			northstar::uwp::WriteStartupTrace("Graphics: D3D11 launcher swapchain ready");
+			SyncLauncherState();
+			CoreDispatcher dispatcher = window.Dispatcher();
+			bool firstFrame = true;
+			while (!m_quit)
+			{
+				dispatcher.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
+				if (m_quit)
+					break;
+				PollController();
+				ConsumeMouseFrame();
+				SyncLauncherState();
+				graphicsResult = m_presenter.Present(m_ui.State());
+				if (FAILED(graphicsResult))
+				{
+					northstar::uwp::WriteStartupTrace("Graphics: Present failed, hr=" + HResultText(graphicsResult));
+					CoreApplication::Exit();
+					return;
+				}
+				if (firstFrame)
+				{
+					firstFrame = false;
+					northstar::uwp::WriteStartupTrace("Graphics: first launcher frame presented");
+				}
+			}
+			northstar::uwp::WriteStartupTrace("Window: frame presentation loop exited");
+		}
 
-        void Uninitialize()
-        {
-            CancelCredentialEdit();
-            if (s_clearContext) s_clearContext();
-            if (s_clearDevice) s_clearDevice();
-            northstar::uwp::WriteStartupTrace("Northstar: D3D cleanup completed");
-        }
-        void OnDisplayInformationChanged(DisplayInformation const&, IInspectable const&) {}
+		void Uninitialize()
+		{
+			CancelCredentialEdit();
+			if (s_clearContext)
+				s_clearContext();
+			if (s_clearDevice)
+				s_clearDevice();
+			northstar::uwp::WriteStartupTrace("Northstar: D3D cleanup completed");
+		}
+		void OnDisplayInformationChanged(DisplayInformation const&, IInspectable const&) {}
 
-        void SetWindow(CoreWindow const& window)
-        {
-            northstar::uwp::WriteStartupTrace("Window: SetWindow");
-            m_window = window;
-            try
-            {
-                m_mouseDevice = MouseDevice::GetForCurrentView();
-                if (m_mouseDevice)
-                {
-                    m_mouseDevice.MouseMoved([this](MouseDevice const&, MouseEventArgs const& args) {
-                        const auto delta = args.MouseDelta();
-                        HandleMouseDelta(delta.X, delta.Y);
-                    });
-                    northstar::uwp::WriteStartupTrace("Input: relative MouseDevice deltas preferred; absolute fallback enabled");
-                }
-            }
-            catch (const winrt::hresult_error& error)
-            {
-                northstar::uwp::WriteStartupTrace("Input: MouseDevice initialization failed, hr=" + HResultText(error.code()));
-            }
-            SystemNavigationManager::GetForCurrentView().BackRequested(
-                [this](IInspectable const&, BackRequestedEventArgs const& args) {
-                    args.Handled(true);
-                    if (m_editingSecret)
-                        CancelCredentialEdit();
-                    else if (m_ui.State().view == northstar::uwp::LauncherView::Storage)
-                        HandleAction(northstar::uwp::LauncherAction::CloseStorage);
-                    northstar::uwp::WriteStartupTrace("Input: B/Back handled by launcher; shell suspension prevented");
-                });
-            window.KeyDown([this](CoreWindow const&, KeyEventArgs const& args) {
-                HandleKey(args.VirtualKey(), args.KeyStatus(), true);
-                if (m_editingSecret)
-                {
-                    if (args.VirtualKey() == VirtualKey::Enter)
-                        CompleteCredentialStep();
-                    else if (args.VirtualKey() == VirtualKey::Escape)
-                        CancelCredentialEdit();
-                    else if (args.VirtualKey() == VirtualKey::Back && !m_editBuffer.empty())
-                        m_editBuffer.pop_back();
-                    return;
-                }
-                switch (args.VirtualKey())
-                {
-                case VirtualKey::Up:
-                case VirtualKey::Left: m_ui.Navigate(-1); break;
-                case VirtualKey::Down:
-                case VirtualKey::Right: m_ui.Navigate(1); break;
-                case VirtualKey::Enter:
-                    if (args.KeyStatus().RepeatCount == 1)
-                        HandleAction(m_ui.ConfirmFocused());
-                    break;
-                case VirtualKey::Escape:
-                    if (m_ui.State().view == northstar::uwp::LauncherView::Storage)
-                        HandleAction(northstar::uwp::LauncherAction::CloseStorage);
-                    else
-                    {
-                        m_quit = true;
-                        CoreApplication::Exit();
-                    }
-                    break;
-                default: break;
-                }
-            });
-            window.KeyUp([this](CoreWindow const&, KeyEventArgs const& args) { HandleKey(args.VirtualKey(), args.KeyStatus(), false); });
-            window.CharacterReceived([this](CoreWindow const&, CharacterReceivedEventArgs const& args) {
-                if (!m_editingSecret)
-                    return;
-                const uint32_t code = args.KeyCode();
-                if (code > 0x20 && code < 0x7f && m_editBuffer.size() < 4096)
-                    m_editBuffer.push_back(static_cast<char>(code));
-                // Never log character codes or text while a secret field is active.
-            });
-            window.PointerMoved([this](CoreWindow const&, PointerEventArgs const& args) { HandlePointer(args, false, false); });
-            window.PointerPressed([this](CoreWindow const&, PointerEventArgs const& args) { HandlePointer(args, true, false); });
-            window.PointerReleased([this](CoreWindow const&, PointerEventArgs const& args) { HandlePointer(args, false, true); });
-            window.PointerWheelChanged([this](CoreWindow const&, PointerEventArgs const&) {});
-            window.PointerCaptureLost([this](CoreWindow const&, PointerEventArgs const&) {
-                m_mouseInput.ResetButtons();
-                m_ui.ResetMouseButtons();
-            });
-            window.Activated([this](CoreWindow const&, WindowActivatedEventArgs const& args) {
-                if (args.WindowActivationState() == CoreWindowActivationState::Deactivated)
-                {
-                    m_keys.clear();
-                    m_mouseInput.ResetButtons();
-                    m_ui.ResetMouseButtons();
-                    m_controllerDirection = 0;
-                    m_controllerA = false;
-                }
-            });
-            window.VisibilityChanged([this](CoreWindow const&, VisibilityChangedEventArgs const& args) {
-                if (!args.Visible())
-                {
-                    m_keys.clear();
-                    m_mouseInput.ResetButtons();
-                    m_ui.ResetMouseButtons();
-                    m_controllerDirection = 0;
-                    m_controllerA = false;
-                }
-            });
-            window.Closed([this](CoreWindow const&, CoreWindowEventArgs const&) { m_quit = true; });
-            northstar::uwp::WriteStartupTrace("Input: launcher controls ready; B/Back handled without suspension");
-        }
+		void SetWindow(CoreWindow const& window)
+		{
+			northstar::uwp::WriteStartupTrace("Window: SetWindow");
+			m_window = window;
+			try
+			{
+				m_mouseDevice = MouseDevice::GetForCurrentView();
+				if (m_mouseDevice)
+				{
+					m_mouseDevice.MouseMoved(
+						[this](MouseDevice const&, MouseEventArgs const& args)
+						{
+							const auto delta = args.MouseDelta();
+							HandleMouseDelta(delta.X, delta.Y);
+						});
+					northstar::uwp::WriteStartupTrace("Input: relative MouseDevice deltas preferred; absolute fallback enabled");
+				}
+			}
+			catch (const winrt::hresult_error& error)
+			{
+				northstar::uwp::WriteStartupTrace("Input: MouseDevice initialization failed, hr=" + HResultText(error.code()));
+			}
+			SystemNavigationManager::GetForCurrentView().BackRequested(
+				[this](IInspectable const&, BackRequestedEventArgs const& args)
+				{
+					args.Handled(true);
+					if (m_editingSecret)
+						CancelCredentialEdit();
+					else if (m_ui.State().view == northstar::uwp::LauncherView::Storage)
+						HandleAction(northstar::uwp::LauncherAction::CloseStorage);
+					northstar::uwp::WriteStartupTrace("Input: B/Back handled by launcher; shell suspension prevented");
+				});
+			window.KeyDown(
+				[this](CoreWindow const&, KeyEventArgs const& args)
+				{
+					HandleKey(args.VirtualKey(), args.KeyStatus(), true);
+					if (m_editingSecret)
+					{
+						if (args.VirtualKey() == VirtualKey::Enter)
+							CompleteCredentialStep();
+						else if (args.VirtualKey() == VirtualKey::Escape)
+							CancelCredentialEdit();
+						else if (args.VirtualKey() == VirtualKey::Back && !m_editBuffer.empty())
+							m_editBuffer.pop_back();
+						return;
+					}
+					switch (args.VirtualKey())
+					{
+					case VirtualKey::Up:
+					case VirtualKey::Left:
+						m_ui.Navigate(-1);
+						break;
+					case VirtualKey::Down:
+					case VirtualKey::Right:
+						m_ui.Navigate(1);
+						break;
+					case VirtualKey::Enter:
+						if (args.KeyStatus().RepeatCount == 1)
+							HandleAction(m_ui.ConfirmFocused());
+						break;
+					case VirtualKey::Escape:
+						if (m_ui.State().view == northstar::uwp::LauncherView::Storage)
+							HandleAction(northstar::uwp::LauncherAction::CloseStorage);
+						else
+						{
+							m_quit = true;
+							CoreApplication::Exit();
+						}
+						break;
+					default:
+						break;
+					}
+				});
+			window.KeyUp([this](CoreWindow const&, KeyEventArgs const& args) { HandleKey(args.VirtualKey(), args.KeyStatus(), false); });
+			window.CharacterReceived(
+				[this](CoreWindow const&, CharacterReceivedEventArgs const& args)
+				{
+					if (!m_editingSecret)
+						return;
+					const uint32_t code = args.KeyCode();
+					if (code > 0x20 && code < 0x7f && m_editBuffer.size() < 4096)
+						m_editBuffer.push_back(static_cast<char>(code));
+					// Never log character codes or text while a secret field is active.
+				});
+			window.PointerMoved([this](CoreWindow const&, PointerEventArgs const& args) { HandlePointer(args, false, false); });
+			window.PointerPressed([this](CoreWindow const&, PointerEventArgs const& args) { HandlePointer(args, true, false); });
+			window.PointerReleased([this](CoreWindow const&, PointerEventArgs const& args) { HandlePointer(args, false, true); });
+			window.PointerWheelChanged([this](CoreWindow const&, PointerEventArgs const&) {});
+			window.PointerCaptureLost(
+				[this](CoreWindow const&, PointerEventArgs const&)
+				{
+					m_mouseInput.ResetButtons();
+					m_ui.ResetMouseButtons();
+				});
+			window.Activated(
+				[this](CoreWindow const&, WindowActivatedEventArgs const& args)
+				{
+					if (args.WindowActivationState() == CoreWindowActivationState::Deactivated)
+					{
+						m_keys.clear();
+						m_mouseInput.ResetButtons();
+						m_ui.ResetMouseButtons();
+						m_controllerDirection = 0;
+						m_controllerA = false;
+					}
+				});
+			window.VisibilityChanged(
+				[this](CoreWindow const&, VisibilityChangedEventArgs const& args)
+				{
+					if (!args.Visible())
+					{
+						m_keys.clear();
+						m_mouseInput.ResetButtons();
+						m_ui.ResetMouseButtons();
+						m_controllerDirection = 0;
+						m_controllerA = false;
+					}
+				});
+			window.Closed([this](CoreWindow const&, CoreWindowEventArgs const&) { m_quit = true; });
+			northstar::uwp::WriteStartupTrace("Input: launcher controls ready; B/Back handled without suspension");
+		}
 
-        northstar::uwp::FramePresenter m_presenter;
-        CoreWindow m_window{nullptr};
-        MouseDevice m_mouseDevice{nullptr};
-        northstar::uwp::MouseInput m_mouseInput;
-        northstar::uwp::LauncherUiModel m_ui;
-        northstar::uwp::CredentialStore m_credentialStore;
-        northstar::uwp::Credential m_eaCredential;
-        northstar::uwp::Credential m_editEaCredential;
-        northstar::uwp::SteamCredentials m_steamCredentials;
-        northstar::uwp::SteamCredentials m_editSteamCredentials;
-        northstar::uwp::StorageSelection m_storageSelection;
-        std::unique_ptr<NS::Depot::IUwpDepotDownloader> m_depotDownloader;
-        std::set<int> m_keys;
-        std::string m_localStatePath;
-        std::string m_depotTarget;
-        std::string m_editBuffer;
-        CredentialStep m_credentialStep = CredentialStep::None;
-        bool m_controllerConnected = false;
-        bool m_northstarReady = false;
-        bool m_storageReady = false;
-        bool m_eaReady = false;
-        bool m_steamReady = false;
-        bool m_depotReady = false;
-        bool m_editingSecret = false;
-        bool m_pickerActive = false;
-        uint32_t m_controllerPacket = 0;
-        int m_controllerDirection = 0;
-        bool m_controllerA = false;
-        ULONGLONG m_controllerNextRepeat = 0;
-        int m_controllerLogCount = 0;
-        int m_keyboardLogCount = 0;
-        bool m_quit = false;
-    };
-}
+		northstar::uwp::FramePresenter m_presenter;
+		CoreWindow m_window {nullptr};
+		MouseDevice m_mouseDevice {nullptr};
+		northstar::uwp::MouseInput m_mouseInput;
+		northstar::uwp::LauncherUiModel m_ui;
+		northstar::uwp::CredentialStore m_credentialStore;
+		northstar::uwp::Credential m_eaCredential;
+		northstar::uwp::Credential m_editEaCredential;
+		northstar::uwp::SteamCredentials m_steamCredentials;
+		northstar::uwp::SteamCredentials m_editSteamCredentials;
+		northstar::uwp::StorageSelection m_storageSelection;
+		std::unique_ptr<NS::Depot::IUwpDepotDownloader> m_depotDownloader;
+		std::set<int> m_keys;
+		std::string m_localStatePath;
+		std::string m_depotTarget;
+		std::string m_editBuffer;
+		CredentialStep m_credentialStep = CredentialStep::None;
+		bool m_controllerConnected = false;
+		bool m_northstarReady = false;
+		bool m_storageReady = false;
+		bool m_eaReady = false;
+		bool m_steamReady = false;
+		bool m_depotReady = false;
+		bool m_editingSecret = false;
+		bool m_pickerActive = false;
+		uint32_t m_controllerPacket = 0;
+		int m_controllerDirection = 0;
+		bool m_controllerA = false;
+		ULONGLONG m_controllerNextRepeat = 0;
+		int m_controllerLogCount = 0;
+		int m_keyboardLogCount = 0;
+		bool m_quit = false;
+	};
+} // namespace
 
 int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
-    winrt::init_apartment();
-    SetUnhandledExceptionFilter(northstar::uwp::ForwardUnhandledException);
-    northstar::uwp::WriteStartupTrace("wWinMain: entered");
-    CoreApplication::Run(App());
-    northstar::uwp::WriteStartupTrace("CoreApplication: after Run");
-    winrt::uninit_apartment();
-    return 0;
+	winrt::init_apartment();
+	SetUnhandledExceptionFilter(northstar::uwp::ForwardUnhandledException);
+	northstar::uwp::WriteStartupTrace("wWinMain: entered");
+	CoreApplication::Run(App());
+	northstar::uwp::WriteStartupTrace("CoreApplication: after Run");
+	winrt::uninit_apartment();
+	return 0;
 }
 
 #else
-int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) { return 0; }
+int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
+{
+	return 0;
+}
 #endif

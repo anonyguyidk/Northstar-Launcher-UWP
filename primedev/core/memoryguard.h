@@ -22,7 +22,7 @@ namespace NS::MemoryGuard
 		uint64_t appLimit = 0;
 		uint64_t outstandingReservations = 0;
 		PressureLevel currentLevel = PressureLevel::Normal;
-		PolicyThresholds thresholds{};
+		PolicyThresholds thresholds {};
 	};
 
 	// UWP: queries AppMemoryUsage/AppMemoryUsageLimit and fails closed on error.

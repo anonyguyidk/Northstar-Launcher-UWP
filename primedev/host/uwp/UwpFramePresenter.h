@@ -46,7 +46,7 @@ namespace northstar::uwp
 		Microsoft::WRL::ComPtr<ID3D11PixelShader> m_pixelShader;
 		Microsoft::WRL::ComPtr<ID3D11InputLayout> m_inputLayout;
 		Microsoft::WRL::ComPtr<ID3D11Buffer> m_vertexBuffer;
-		D3D11_VIEWPORT m_viewport{};
+		D3D11_VIEWPORT m_viewport {};
 		std::vector<ColorVertex> m_vertices;
 		UINT m_vertexCapacity = 0;
 		LauncherUiState m_input;

@@ -9,11 +9,35 @@ namespace
 {
 	int passed = 0;
 	int failed = 0;
-}
+} // namespace
 
-#define TEST(name) do { std::printf("TEST: %s ... ", name); std::fflush(stdout); bool ok = true;
-#define ASSERT(expr) do { if (!(expr)) { ok = false; std::printf("\n  FAILED: %s\n", #expr); } } while (0)
-#define END_TEST() if (ok) { ++passed; std::printf("OK\n"); } else { ++failed; } } while (0)
+#define TEST(name)                                                                                                                         \
+	do                                                                                                                                     \
+	{                                                                                                                                      \
+		std::printf("TEST: %s ... ", name);                                                                                                \
+		std::fflush(stdout);                                                                                                               \
+		bool ok = true;
+#define ASSERT(expr)                                                                                                                       \
+	do                                                                                                                                     \
+	{                                                                                                                                      \
+		if (!(expr))                                                                                                                       \
+		{                                                                                                                                  \
+			ok = false;                                                                                                                    \
+			std::printf("\n  FAILED: %s\n", #expr);                                                                                        \
+		}                                                                                                                                  \
+	} while (0)
+#define END_TEST()                                                                                                                         \
+	if (ok)                                                                                                                                \
+	{                                                                                                                                      \
+		++passed;                                                                                                                          \
+		std::printf("OK\n");                                                                                                               \
+	}                                                                                                                                      \
+	else                                                                                                                                   \
+	{                                                                                                                                      \
+		++failed;                                                                                                                          \
+	}                                                                                                                                      \
+	}                                                                                                                                      \
+	while (0)
 
 int main()
 {
@@ -67,7 +91,7 @@ int main()
 
 	TEST("storage selection round trip preserves path grant and source")
 	{
-		StorageSelection input{"D:\\DevelopmentFiles\\Games", "FAKE_ACCESS_GRANT", "picker"};
+		StorageSelection input {"D:\\DevelopmentFiles\\Games", "FAKE_ACCESS_GRANT", "picker"};
 		const auto output = ParseStorageSelection(SerializeStorageSelection(input));
 		ASSERT(output.has_value());
 		ASSERT(output->path == input.path);

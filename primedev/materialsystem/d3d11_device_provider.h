@@ -13,162 +13,159 @@ struct ID3D11DeviceContext;
 
 namespace NS::D3D11
 {
-//  A coherent snapshot of the published Direct3D 11 objects.
-//
-//  The provider never exposes a device without its immediate context: either
-//  both members are valid, or both are null. A consumer that needs both
-//  objects has to use Get() (or this struct), because GetDevice() and
-//  GetDeviceContext() are two independent reads.
-struct DevicePair
-{
-    ID3D11Device* device = nullptr;
-    ID3D11DeviceContext* context = nullptr;
+	//  A coherent snapshot of the published Direct3D 11 objects.
+	//
+	//  The provider never exposes a device without its immediate context: either
+	//  both members are valid, or both are null. A consumer that needs both
+	//  objects has to use Get() (or this struct), because GetDevice() and
+	//  GetDeviceContext() are two independent reads.
+	struct DevicePair
+	{
+		ID3D11Device* device = nullptr;
+		ID3D11DeviceContext* context = nullptr;
 
-    bool IsValid() const
-    {
-        return device != nullptr && context != nullptr;
-    }
-};
+		bool IsValid() const { return device != nullptr && context != nullptr; }
+	};
 
-//  Invoked after the published device/context pair changed, so that the owner
-//  of device-bound resources can release them.
-//
-//  previous is the pair that was published before, current is the pair that is
-//  published now. The callback runs without the provider lock held, so it may
-//  call back into the provider.
-//
-//  The callback is only invoked when the pair actually changed.
-using DeviceResetCallback = void (*)(const DevicePair& previous, const DevicePair& current);
+	//  Invoked after the published device/context pair changed, so that the owner
+	//  of device-bound resources can release them.
+	//
+	//  previous is the pair that was published before, current is the pair that is
+	//  published now. The callback runs without the provider lock held, so it may
+	//  call back into the provider.
+	//
+	//  The callback is only invoked when the pair actually changed.
+	using DeviceResetCallback = void (*)(const DevicePair& previous, const DevicePair& current);
 
-//  Process-local provider for the Direct3D 11 objects that Northstar's
-//  material system needs.
-//
-//  The provider stores raw pointers: it never creates a device, never takes
-//  ownership of one and never releases one. The owner (the game on desktop,
-//  the UWP host in the packaged build) keeps the device and the immediate
-//  context alive for as long as they are published here.
-//
-//  A null device or a null context is a valid state: every consumer has to
-//  check the provider and fail closed (no D3D call at all) when either object
-//  is missing.
-//
-//  Thread safety: every entry point is safe to call from any thread. The
-//  device and the immediate context are published as one coherent pair, so a
-//  consumer never observes the device of one generation next to the immediate
-//  context of another generation.
+	//  Process-local provider for the Direct3D 11 objects that Northstar's
+	//  material system needs.
+	//
+	//  The provider stores raw pointers: it never creates a device, never takes
+	//  ownership of one and never releases one. The owner (the game on desktop,
+	//  the UWP host in the packaged build) keeps the device and the immediate
+	//  context alive for as long as they are published here.
+	//
+	//  A null device or a null context is a valid state: every consumer has to
+	//  check the provider and fail closed (no D3D call at all) when either object
+	//  is missing.
+	//
+	//  Thread safety: every entry point is safe to call from any thread. The
+	//  device and the immediate context are published as one coherent pair, so a
+	//  consumer never observes the device of one generation next to the immediate
+	//  context of another generation.
 
 #if !defined(NORTHSTAR_D3D11_PROVIDER_IMPL)
-//  Inline implementations for translation units that want them.
-inline void SetDeviceAndContext(ID3D11Device* device, ID3D11DeviceContext* context)
-{
-    NS::Graphics::DeviceHandle devHandle;
-    NS::Graphics::ContextHandle ctxHandle;
+	//  Inline implementations for translation units that want them.
+	inline void SetDeviceAndContext(ID3D11Device* device, ID3D11DeviceContext* context)
+	{
+		NS::Graphics::DeviceHandle devHandle;
+		NS::Graphics::ContextHandle ctxHandle;
 
 #if defined(NORTHSTAR_GRAPHICS_BACKEND_D3D12)
-    //  For D3D12 backend, device is ID3D12Device*, context is ID3D12CommandQueue*
-    NS::Graphics::CreateBackendDevice(device, context);
+		//  For D3D12 backend, device is ID3D12Device*, context is ID3D12CommandQueue*
+		NS::Graphics::CreateBackendDevice(device, context);
 #else
-    //  For D3D11 backend, use the graphics backend directly
-    NS::Graphics::CreateBackendDevice(device, context);
+		//  For D3D11 backend, use the graphics backend directly
+		NS::Graphics::CreateBackendDevice(device, context);
 #endif
-}
+	}
 
-inline void SetDevice(ID3D11Device* device)
-{
-    auto pair = NS::Graphics::GetDeviceContextPair();
+	inline void SetDevice(ID3D11Device* device)
+	{
+		auto pair = NS::Graphics::GetDeviceContextPair();
 #if defined(NORTHSTAR_GRAPHICS_BACKEND_D3D12)
-    NS::Graphics::CreateBackendDevice(device, pair.context.IsValid() ? pair.context.pNativeContext : nullptr);
+		NS::Graphics::CreateBackendDevice(device, pair.context.IsValid() ? pair.context.pNativeContext : nullptr);
 #else
-    NS::Graphics::CreateBackendDevice(device, pair.context.IsValid() ? pair.context.pNativeContext : nullptr);
+		NS::Graphics::CreateBackendDevice(device, pair.context.IsValid() ? pair.context.pNativeContext : nullptr);
 #endif
-}
+	}
 
-inline void SetDeviceContext(ID3D11DeviceContext* context)
-{
-    auto pair = NS::Graphics::GetDeviceContextPair();
+	inline void SetDeviceContext(ID3D11DeviceContext* context)
+	{
+		auto pair = NS::Graphics::GetDeviceContextPair();
 #if defined(NORTHSTAR_GRAPHICS_BACKEND_D3D12)
-    NS::Graphics::CreateBackendDevice(pair.device.IsValid() ? pair.device.pNativeDevice : nullptr, context);
+		NS::Graphics::CreateBackendDevice(pair.device.IsValid() ? pair.device.pNativeDevice : nullptr, context);
 #else
-    NS::Graphics::CreateBackendDevice(pair.device.IsValid() ? pair.device.pNativeDevice : nullptr, context);
+		NS::Graphics::CreateBackendDevice(pair.device.IsValid() ? pair.device.pNativeDevice : nullptr, context);
 #endif
-}
+	}
 
-inline void Clear()
-{
-    NS::Graphics::ShutdownBackend();
-}
+	inline void Clear()
+	{
+		NS::Graphics::ShutdownBackend();
+	}
 
-inline void ClearDevice()
-{
-    NS::Graphics::ShutdownBackend();
-}
+	inline void ClearDevice()
+	{
+		NS::Graphics::ShutdownBackend();
+	}
 
-inline void ClearDeviceContext()
-{
+	inline void ClearDeviceContext()
+	{
 #if !defined(NORTHSTAR_GRAPHICS_BACKEND_D3D12)
-    auto pair = NS::Graphics::GetDeviceContextPair();
-    if (pair.device.IsValid())
-    {
-        NS::Graphics::CreateBackendDevice(pair.device.GetD3D11Device(), nullptr);
-    }
+		auto pair = NS::Graphics::GetDeviceContextPair();
+		if (pair.device.IsValid())
+		{
+			NS::Graphics::CreateBackendDevice(pair.device.GetD3D11Device(), nullptr);
+		}
 #else
-    NS::Graphics::ShutdownBackend();
+		NS::Graphics::ShutdownBackend();
 #endif
-}
+	}
 
-inline DevicePair Get()
-{
-    auto pair = NS::Graphics::GetDeviceContextPair();
-    DevicePair result;
-    result.device = pair.GetD3D11Device();
-    result.context = pair.GetD3D11DeviceContext();
-    return result;
-}
+	inline DevicePair Get()
+	{
+		auto pair = NS::Graphics::GetDeviceContextPair();
+		DevicePair result;
+		result.device = pair.GetD3D11Device();
+		result.context = pair.GetD3D11DeviceContext();
+		return result;
+	}
 
-inline ID3D11Device* GetDevice()
-{
-    return NS::Graphics::GetDeviceContextPair().GetD3D11Device();
-}
+	inline ID3D11Device* GetDevice()
+	{
+		return NS::Graphics::GetDeviceContextPair().GetD3D11Device();
+	}
 
-inline ID3D11DeviceContext* GetDeviceContext()
-{
-    return NS::Graphics::GetDeviceContextPair().GetD3D11DeviceContext();
-}
+	inline ID3D11DeviceContext* GetDeviceContext()
+	{
+		return NS::Graphics::GetDeviceContextPair().GetD3D11DeviceContext();
+	}
 
-inline bool IsConfigured()
-{
-    return NS::Graphics::IsBackendConfigured();
-}
+	inline bool IsConfigured()
+	{
+		return NS::Graphics::IsBackendConfigured();
+	}
 
-inline void SetDeviceResetCallback(DeviceResetCallback callback)
-{
-    (void)callback;
-}
+	inline void SetDeviceResetCallback(DeviceResetCallback callback)
+	{
+		(void)callback;
+	}
 #else
-//  Declarations only - definitions are in d3d11_device_provider.cpp
-void SetDeviceAndContext(ID3D11Device* device, ID3D11DeviceContext* context);
-void SetDevice(ID3D11Device* device);
-void SetDeviceContext(ID3D11DeviceContext* context);
-void Clear();
-void ClearDevice();
-void ClearDeviceContext();
-DevicePair Get();
-ID3D11Device* GetDevice();
-ID3D11DeviceContext* GetDeviceContext();
-bool IsConfigured();
-void SetDeviceResetCallback(DeviceResetCallback callback);
+	//  Declarations only - definitions are in d3d11_device_provider.cpp
+	void SetDeviceAndContext(ID3D11Device* device, ID3D11DeviceContext* context);
+	void SetDevice(ID3D11Device* device);
+	void SetDeviceContext(ID3D11DeviceContext* context);
+	void Clear();
+	void ClearDevice();
+	void ClearDeviceContext();
+	DevicePair Get();
+	ID3D11Device* GetDevice();
+	ID3D11DeviceContext* GetDeviceContext();
+	bool IsConfigured();
+	void SetDeviceResetCallback(DeviceResetCallback callback);
 #endif // !NORTHSTAR_D3D11_PROVIDER_IMPL
 
-//  Query the active graphics backend
-inline NS::Graphics::BackendType GetActiveBackend()
-{
-    return NS::Graphics::GetActiveBackendType();
-}
+	//  Query the active graphics backend
+	inline NS::Graphics::BackendType GetActiveBackend()
+	{
+		return NS::Graphics::GetActiveBackendType();
+	}
 
-inline const char* GetBackendName()
-{
-    return NS::Graphics::GetBackendName();
-}
+	inline const char* GetBackendName()
+	{
+		return NS::Graphics::GetBackendName();
+	}
 
 } // namespace NS::D3D11
 

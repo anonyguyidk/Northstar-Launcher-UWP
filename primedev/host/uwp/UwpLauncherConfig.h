@@ -31,8 +31,8 @@ namespace northstar::uwp
 			return SteamReadiness::Missing;
 		constexpr std::size_t kMaxSteamFieldLength = 4096;
 		if (credentials.authTicket.empty() || credentials.authTicket.size() > kMaxSteamFieldLength ||
-			credentials.depotKey.size() > kMaxSteamFieldLength ||
-			contains_unsafe_character(credentials.authTicket) || contains_unsafe_character(credentials.depotKey))
+			credentials.depotKey.size() > kMaxSteamFieldLength || contains_unsafe_character(credentials.authTicket) ||
+			contains_unsafe_character(credentials.depotKey))
 			return SteamReadiness::Invalid;
 		return SteamReadiness::Ready;
 	}
@@ -56,7 +56,7 @@ namespace northstar::uwp
 	inline bool IsWindowsDrivePath(std::string_view value)
 	{
 		return value.size() >= 3 && std::isalpha(static_cast<unsigned char>(value[0])) != 0 && value[1] == ':' &&
-			(value[2] == '\\' || value[2] == '/');
+			   (value[2] == '\\' || value[2] == '/');
 	}
 
 	inline bool IsSafeStoragePath(std::string_view value)
@@ -73,8 +73,7 @@ namespace northstar::uwp
 		while (offset <= normalised.size())
 		{
 			const std::size_t end = normalised.find('\\', offset);
-			const std::string_view component(normalised.data() + offset,
-				(end == std::string::npos ? normalised.size() : end) - offset);
+			const std::string_view component(normalised.data() + offset, (end == std::string::npos ? normalised.size() : end) - offset);
 			if (component == "..")
 				return false;
 			if (end == std::string::npos)

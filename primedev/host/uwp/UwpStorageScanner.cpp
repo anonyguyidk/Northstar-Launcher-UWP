@@ -15,8 +15,7 @@ namespace northstar::uwp
 	std::vector<StorageCandidate> ScanStorageCandidates()
 	{
 		std::vector<StorageCandidate> candidates;
-		const std::array<std::string, 7> roots = {
-			"D:\\DevelopmentFiles", "E:\\", "F:\\", "G:\\", "H:\\", "I:\\", "J:\\"};
+		const std::array<std::string, 7> roots = {"D:\\DevelopmentFiles", "E:\\", "F:\\", "G:\\", "H:\\", "I:\\", "J:\\"};
 		for (const auto& root : roots)
 		{
 			std::error_code error;

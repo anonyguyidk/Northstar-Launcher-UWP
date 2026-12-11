@@ -16,36 +16,37 @@ namespace
 	{
 		return std::fabs(left - right) < 0.0001f;
 	}
-}
+} // namespace
 
-#define TEST(name) \
-	do \
-	{ \
-		std::printf("TEST: %s ... ", name); \
-		std::fflush(stdout); \
+#define TEST(name)                                                                                                                         \
+	do                                                                                                                                     \
+	{                                                                                                                                      \
+		std::printf("TEST: %s ... ", name);                                                                                                \
+		std::fflush(stdout);                                                                                                               \
 		bool ok = true;
 
-#define ASSERT(expression) \
-	do \
-	{ \
-		if (!(expression)) \
-		{ \
-			ok = false; \
-			std::printf("\n  FAILED: %s\n", #expression); \
-		} \
+#define ASSERT(expression)                                                                                                                 \
+	do                                                                                                                                     \
+	{                                                                                                                                      \
+		if (!(expression))                                                                                                                 \
+		{                                                                                                                                  \
+			ok = false;                                                                                                                    \
+			std::printf("\n  FAILED: %s\n", #expression);                                                                                  \
+		}                                                                                                                                  \
 	} while (0)
 
-#define END_TEST() \
-	if (ok) \
-	{ \
-		++testsPassed; \
-		std::printf("OK\n"); \
-	} \
-	else \
-	{ \
-		++testsFailed; \
-	} \
-	} while (0)
+#define END_TEST()                                                                                                                         \
+	if (ok)                                                                                                                                \
+	{                                                                                                                                      \
+		++testsPassed;                                                                                                                     \
+		std::printf("OK\n");                                                                                                               \
+	}                                                                                                                                      \
+	else                                                                                                                                   \
+	{                                                                                                                                      \
+		++testsFailed;                                                                                                                     \
+	}                                                                                                                                      \
+	}                                                                                                                                      \
+	while (0)
 
 int main()
 {

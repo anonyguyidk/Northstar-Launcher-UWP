@@ -39,10 +39,14 @@ namespace NS::MemoryGuard
 	{
 		switch (level)
 		{
-			case PressureLevel::Normal:     return "Normal";
-			case PressureLevel::Pressure:   return "Pressure";
-			case PressureLevel::Critical:   return "Critical";
-			case PressureLevel::Emergency:  return "Emergency";
+		case PressureLevel::Normal:
+			return "Normal";
+		case PressureLevel::Pressure:
+			return "Pressure";
+		case PressureLevel::Critical:
+			return "Critical";
+		case PressureLevel::Emergency:
+			return "Emergency";
 		}
 		return "Unknown";
 	}
@@ -85,38 +89,47 @@ namespace NS::MemoryGuard
 	// capped by the policy maximum. A limit of zero is treated as invalid.
 	inline uint64_t ComputeEffectiveCeiling(uint64_t appLimit, const PolicyThresholds& thresholds = {})
 	{
-		if (appLimit == 0) return thresholds.MaxEffectiveCeiling;
+		if (appLimit == 0)
+			return thresholds.MaxEffectiveCeiling;
 		return std::min(appLimit, thresholds.MaxEffectiveCeiling);
 	}
 
 	// Returns the pressure level for the given free headroom, taking the
 	// current level into account so the level only relaxes after the headroom
 	// climbed back above the matching exit threshold.
-	inline PressureLevel EvaluatePressureLevel(
-		uint64_t freeHeadroom, PressureLevel currentLevel, const PolicyThresholds& thresholds = {})
+	inline PressureLevel EvaluatePressureLevel(uint64_t freeHeadroom, PressureLevel currentLevel, const PolicyThresholds& thresholds = {})
 	{
 		switch (currentLevel)
 		{
-			case PressureLevel::Normal:
-				if (freeHeadroom < thresholds.EnterEmergencyHeadroom) return PressureLevel::Emergency;
-				if (freeHeadroom < thresholds.EnterCriticalHeadroom) return PressureLevel::Critical;
-				if (freeHeadroom < thresholds.EnterPressureHeadroom) return PressureLevel::Pressure;
-				return PressureLevel::Normal;
-
-			case PressureLevel::Pressure:
-				if (freeHeadroom < thresholds.EnterEmergencyHeadroom) return PressureLevel::Emergency;
-				if (freeHeadroom < thresholds.EnterCriticalHeadroom) return PressureLevel::Critical;
-				if (freeHeadroom >= thresholds.ExitPressureHeadroom) return PressureLevel::Normal;
-				return PressureLevel::Pressure;
-
-			case PressureLevel::Critical:
-				if (freeHeadroom < thresholds.EnterEmergencyHeadroom) return PressureLevel::Emergency;
-				if (freeHeadroom >= thresholds.ExitCriticalHeadroom) return PressureLevel::Pressure;
-				return PressureLevel::Critical;
-
-			case PressureLevel::Emergency:
-				if (freeHeadroom >= thresholds.ExitEmergencyHeadroom) return PressureLevel::Critical;
+		case PressureLevel::Normal:
+			if (freeHeadroom < thresholds.EnterEmergencyHeadroom)
 				return PressureLevel::Emergency;
+			if (freeHeadroom < thresholds.EnterCriticalHeadroom)
+				return PressureLevel::Critical;
+			if (freeHeadroom < thresholds.EnterPressureHeadroom)
+				return PressureLevel::Pressure;
+			return PressureLevel::Normal;
+
+		case PressureLevel::Pressure:
+			if (freeHeadroom < thresholds.EnterEmergencyHeadroom)
+				return PressureLevel::Emergency;
+			if (freeHeadroom < thresholds.EnterCriticalHeadroom)
+				return PressureLevel::Critical;
+			if (freeHeadroom >= thresholds.ExitPressureHeadroom)
+				return PressureLevel::Normal;
+			return PressureLevel::Pressure;
+
+		case PressureLevel::Critical:
+			if (freeHeadroom < thresholds.EnterEmergencyHeadroom)
+				return PressureLevel::Emergency;
+			if (freeHeadroom >= thresholds.ExitCriticalHeadroom)
+				return PressureLevel::Pressure;
+			return PressureLevel::Critical;
+
+		case PressureLevel::Emergency:
+			if (freeHeadroom >= thresholds.ExitEmergencyHeadroom)
+				return PressureLevel::Critical;
+			return PressureLevel::Emergency;
 		}
 		return PressureLevel::Emergency;
 	}
@@ -124,11 +137,14 @@ namespace NS::MemoryGuard
 	// Percentage comparison that cannot overflow.
 	inline bool IsAtOrAbovePercent(uint64_t usage, uint64_t ceiling, uint64_t percent)
 	{
-		if (ceiling == 0) return false;
-		if (percent == 0) return true;
+		if (ceiling == 0)
+			return false;
+		if (percent == 0)
+			return true;
 		// The policy uses percentages in [0, 100]. Compute
 		// ceil(ceiling * percent / 100) without overflowing uint64_t.
-		if (percent > 100) return false;
+		if (percent > 100)
+			return false;
 		const uint64_t whole = ceiling / 100;
 		const uint64_t remainder = ceiling % 100;
 		const uint64_t threshold = whole * percent + (remainder * percent + 99) / 100;
@@ -175,12 +191,12 @@ namespace NS::MemoryGuard
 		uint64_t outstandingReservations = 0,
 		const PolicyThresholds& thresholds = {})
 	{
-		GuardDecision decision{};
+		GuardDecision decision {};
 		decision.EffectiveCeiling = ComputeEffectiveCeiling(appLimit, thresholds);
 		decision.Usage = usage;
 		decision.FreeHeadroom = (decision.EffectiveCeiling > usage + outstandingReservations)
-			? (decision.EffectiveCeiling - usage - outstandingReservations)
-			: 0;
+									? (decision.EffectiveCeiling - usage - outstandingReservations)
+									: 0;
 
 		// Fail closed if platform query failed
 		if (!querySucceeded)
@@ -194,9 +210,8 @@ namespace NS::MemoryGuard
 		}
 
 		// Apply the fixed reserve first
-		uint64_t headroomAfterReserve = (decision.FreeHeadroom > thresholds.ReserveBytes)
-			? (decision.FreeHeadroom - thresholds.ReserveBytes)
-			: 0;
+		uint64_t headroomAfterReserve =
+			(decision.FreeHeadroom > thresholds.ReserveBytes) ? (decision.FreeHeadroom - thresholds.ReserveBytes) : 0;
 
 		// Hard stop: if current usage (including outstanding) already exceeds
 		// the fail-closed percentage, refuse optional work immediately.
@@ -211,7 +226,8 @@ namespace NS::MemoryGuard
 
 		// Soft warning: if current usage (including outstanding + requested)
 		// crosses the soft warning threshold, warn but still allow if it fits.
-		bool wouldCrossSoftWarning = IsAtOrAbovePercent(usage + outstandingReservations + requestedBytes, decision.EffectiveCeiling, thresholds.SoftWarningPercent);
+		bool wouldCrossSoftWarning =
+			IsAtOrAbovePercent(usage + outstandingReservations + requestedBytes, decision.EffectiveCeiling, thresholds.SoftWarningPercent);
 
 		// Check if the requested bytes fit within available headroom (after reserve)
 		if (requestedBytes > headroomAfterReserve)
@@ -229,9 +245,7 @@ namespace NS::MemoryGuard
 		decision.Level = PressureLevel::Normal;
 
 		// Check if we crossed into a higher pressure level
-		uint64_t newFreeHeadroom = (decision.FreeHeadroom > requestedBytes)
-			? (decision.FreeHeadroom - requestedBytes)
-			: 0;
+		uint64_t newFreeHeadroom = (decision.FreeHeadroom > requestedBytes) ? (decision.FreeHeadroom - requestedBytes) : 0;
 		decision.Level = EvaluatePressureLevel(newFreeHeadroom, currentLevel, thresholds);
 
 		return decision;

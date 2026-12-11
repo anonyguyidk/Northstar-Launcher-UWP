@@ -49,7 +49,7 @@ namespace northstar::uwp
 		{
 			return winrt::to_string(winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path());
 		}
-	}
+	} // namespace
 
 	Credential CredentialStore::LoadEaCredential()
 	{
@@ -92,7 +92,8 @@ namespace northstar::uwp
 				// Rehydrate the brokered grant on every launch; do not assume the
 				// persisted path alone retains AppContainer access.
 				const auto folder = winrt::Windows::Storage::AccessCache::StorageApplicationPermissions::FutureAccessList()
-					.GetFolderAsync(winrt::to_hstring(selection->accessToken)).get();
+										.GetFolderAsync(winrt::to_hstring(selection->accessToken))
+										.get();
 				selection->path = winrt::to_string(folder.Path());
 			}
 			return selection;
@@ -106,8 +107,8 @@ namespace northstar::uwp
 	void CredentialStore::SaveStorageSelection(StorageSelection const& selection)
 	{
 		const auto local = winrt::Windows::Storage::ApplicationData::Current().LocalFolder();
-		const auto file = local.CreateFileAsync(L"northstar-storage.selection",
-			winrt::Windows::Storage::CreationCollisionOption::ReplaceExisting).get();
+		const auto file =
+			local.CreateFileAsync(L"northstar-storage.selection", winrt::Windows::Storage::CreationCollisionOption::ReplaceExisting).get();
 		winrt::Windows::Storage::FileIO::WriteTextAsync(file, winrt::to_hstring(SerializeStorageSelection(selection))).get();
 	}
 

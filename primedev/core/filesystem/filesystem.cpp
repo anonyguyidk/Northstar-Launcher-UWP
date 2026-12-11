@@ -56,22 +56,14 @@ static void __fastcall h_AddSearchPath(IFileSystem* fileSystem, const char* pPat
 	if (!strcmp(pathID, "GAME") && sCurrentModPath.compare(pPath) && addType == PATH_ADD_TO_HEAD)
 	{
 		o_pAddSearchPath(fileSystem, sCurrentModPath.c_str(), "GAME", PATH_ADD_TO_HEAD);
-		o_pAddSearchPath(
-			fileSystem,
-			ResolveNorthstarAbsolutePath(GetCompiledAssetsPath()).string().c_str(),
-			"GAME",
-			PATH_ADD_TO_HEAD);
+		o_pAddSearchPath(fileSystem, ResolveNorthstarAbsolutePath(GetCompiledAssetsPath()).string().c_str(), "GAME", PATH_ADD_TO_HEAD);
 	}
 }
 
 void SetNewCompiledSearchPaths()
 {
 	// push compiled to head
-	o_pAddSearchPath(
-		g_pFilesystem,
-		ResolveNorthstarAbsolutePath(GetCompiledAssetsPath()).string().c_str(),
-		"GAME",
-		PATH_ADD_TO_HEAD);
+	o_pAddSearchPath(g_pFilesystem, ResolveNorthstarAbsolutePath(GetCompiledAssetsPath()).string().c_str(), "GAME", PATH_ADD_TO_HEAD);
 	sCurrentModPath = "";
 }
 

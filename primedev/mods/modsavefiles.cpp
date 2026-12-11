@@ -107,18 +107,19 @@ template <ScriptContext context> void SaveFileManager::SaveFileAsync(fs::path fi
 				mutex.get().lock();
 
 				fs::path dir = file.parent_path();
-				// Check memory guard before saving — fail closed if guard not initialized or budget exhausted
+			// Check memory guard before saving — fail closed if guard not initialized or budget exhausted
 #ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 				// Centralized guard evaluates current budget; fail closed if uninitialized or query failed
 				GuardDecision guardDecision = NS::MemoryGuard::EvaluateCurrentGuard(contents.length());
 				if (!guardDecision.bAllow)
 				{
 					mutex.get().unlock();
-					spdlog::error(fmt::format("Mod save rejected: memory budget exceeded. Headroom: {} bytes.", guardDecision.FreeHeadroom));
+					spdlog::error(
+						fmt::format("Mod save rejected: memory budget exceeded. Headroom: {} bytes.", guardDecision.FreeHeadroom));
 					return;
 				}
 #else
-				// Desktop: original limit check (allow -maxfoldersize to work as before)
+			// Desktop: original limit check (allow -maxfoldersize to work as before)
 #endif
 				// this actually allows mods to go over the limit, but not by much
 				// the limit is to prevent mods from taking gigabytes of space,
@@ -629,11 +630,12 @@ ON_DLL_LOAD("engine.dll", ModSaveFFiles_Init, (CModule module))
 	int parm = CommandLine()->FindParm("-maxfoldersize");
 	if (parm)
 		MAX_FOLDER_SIZE = std::stoi(CommandLine()->GetParm(parm));
-	// Initialize memory guard for UWP budget enforcement
+		// Initialize memory guard for UWP budget enforcement
 #ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 	// Initialize centralized memory guard and log startup budget
 	GuardDecision guardDecision = NS::MemoryGuard::InitialiseMemoryGuard();
-	spdlog::info(fmt::format("Memory guard initialized: usage={} MB, limit={} MB, level={}, low_limit_warning={}",
+	spdlog::info(fmt::format(
+		"Memory guard initialized: usage={} MB, limit={} MB, level={}, low_limit_warning={}",
 		guardDecision.Usage / 1024 / 1024,
 		guardDecision.EffectiveCeiling / 1024 / 1024,
 		NS::MemoryGuard::ToString(guardDecision.Level),

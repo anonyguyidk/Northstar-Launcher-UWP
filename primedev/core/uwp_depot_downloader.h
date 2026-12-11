@@ -45,7 +45,7 @@ namespace NS::Depot
 		uint64_t totalChunks = 0;
 		uint32_t activeWorkers = 0;
 		uint64_t currentSpeedBps = 0; // bytes per second
-		std::string currentError;     // Redacted if contains credentials
+		std::string currentError; // Redacted if contains credentials
 		std::string lastUpdatedIso8601;
 	};
 
@@ -55,7 +55,7 @@ namespace NS::Depot
 		uint64_t index = 0;
 		uint64_t offset = 0;
 		uint64_t size = 0;
-		std::string sha256Hash;       // Expected hash for integrity
+		std::string sha256Hash; // Expected hash for integrity
 		std::string sha256PartialHash; // Hash of received bytes (for resume)
 		uint64_t bytesReceived = 0;
 		bool verified = false;
@@ -70,10 +70,10 @@ namespace NS::Depot
 		uint64_t chunkSize = kDefaultChunkSize;
 		uint64_t chunksCompleted = 0;
 		std::vector<ChunkInfo> chunks;
-		std::string depotRootHash;     // Merkle root for full verification
+		std::string depotRootHash; // Merkle root for full verification
 		std::string lastUpdatedIso8601;
 		std::string steamAuthTicketRedacted; // Always redacted in storage
-		std::string depotKeyRedacted;        // Always redacted in storage
+		std::string depotKeyRedacted; // Always redacted in storage
 	};
 
 	// Pure virtual interface for depot chunk downloading
@@ -88,8 +88,8 @@ namespace NS::Depot
 		virtual std::optional<std::string> Initialize(
 			uint32_t appId,
 			uint32_t depotId,
-			std::string_view steamAuthTicket,     // Will be redacted in all logs
-			std::string_view depotDecryptionKey,  // Will be redacted in all logs
+			std::string_view steamAuthTicket, // Will be redacted in all logs
+			std::string_view depotDecryptionKey, // Will be redacted in all logs
 			const ProgressCallback& progressCb,
 			const CompletionCallback& completionCb) = 0;
 
@@ -135,14 +135,11 @@ namespace NS::Depot
 	// Returns nullptr if not available on current platform.
 	// The returned instance is owned by the caller.
 	std::unique_ptr<IUwpDepotDownloader> CreateUwpDepotDownloader(
-		const std::filesystem::path& storageRoot,
-		const ProgressCallback& progressCb,
-		const CompletionCallback& completionCb);
+		const std::filesystem::path& storageRoot, const ProgressCallback& progressCb, const CompletionCallback& completionCb);
 
 	// Test double factory for unit testing (always available).
-	std::unique_ptr<IUwpDepotDownloader> CreateTestDepotDownloader(
-		const ProgressCallback& progressCb,
-		const CompletionCallback& completionCb);
+	std::unique_ptr<IUwpDepotDownloader>
+	CreateTestDepotDownloader(const ProgressCallback& progressCb, const CompletionCallback& completionCb);
 
 	// Resume manifest serialization (platform-independent)
 	std::string SerializeResumeManifest(const ResumeManifest& manifest);

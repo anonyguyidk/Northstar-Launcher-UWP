@@ -34,7 +34,7 @@ namespace NS::Graphics
 	// For D3D12: wraps ID3D12Device* (with D3D11On12 device created on demand)
 	struct DeviceHandle
 	{
-		void* pNativeDevice = nullptr;	// ID3D11Device* or ID3D12Device*
+		void* pNativeDevice = nullptr; // ID3D11Device* or ID3D12Device*
 		void* pD3D11On12Device = nullptr; // Only for D3D12 backend: ID3D11Device* from D3D11On12
 		void* pD3D11On12Context = nullptr; // Only for D3D12 backend: ID3D11DeviceContext* from D3D11On12
 
@@ -67,15 +67,9 @@ namespace NS::Graphics
 	{
 		void* pNativeContext = nullptr; // ID3D11DeviceContext* (D3D11) or unused (D3D12)
 
-		ID3D11DeviceContext* GetD3D11DeviceContext() const
-		{
-			return static_cast<ID3D11DeviceContext*>(pNativeContext);
-		}
+		ID3D11DeviceContext* GetD3D11DeviceContext() const { return static_cast<ID3D11DeviceContext*>(pNativeContext); }
 
-		bool IsValid() const
-		{
-			return pNativeContext != nullptr;
-		}
+		bool IsValid() const { return pNativeContext != nullptr; }
 	};
 
 	// Coherent pair of device and context
@@ -119,7 +113,10 @@ namespace NS::Graphics
 	bool IsBackendConfigured();
 
 	// Backend type query
-	constexpr BackendType GetActiveBackendType() { return kActiveBackend; }
+	constexpr BackendType GetActiveBackendType()
+	{
+		return kActiveBackend;
+	}
 	const char* GetBackendName();
 
 	// Buffer creation (backend-agnostic)

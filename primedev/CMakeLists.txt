@@ -62,7 +62,8 @@ if(NORTHSTAR_UWP)
     target_link_libraries(NorthstarDLL PRIVATE windowsapp.lib runtimeobject.lib)
 
     # UWP host executable: the packaged app entry point that loads NorthstarDLL in-process.
-    add_executable(NorthstarUwpHost
+    add_executable(
+        NorthstarUwpHost
         "host/uwp/UwpApp.cpp"
         "host/uwp/UwpFramePresenter.cpp"
         "host/uwp/UwpCredentialStore.cpp"
@@ -75,19 +76,34 @@ if(NORTHSTAR_UWP)
     if(NORTHSTAR_UWP_HOST_ONLY)
         target_compile_definitions(NorthstarUwpHost PRIVATE NORTHSTAR_UWP_HOST_ONLY=1)
     endif()
-    # Load NorthstarDLL explicitly after the entry/window traces. No static import means host-only mode can run without it.
-    target_link_libraries(NorthstarUwpHost PRIVATE windowsapp.lib runtimeobject.lib d3d11.lib dxgi.lib d3dcompiler.lib xinputuap.lib)
+    # Load NorthstarDLL explicitly after the entry/window traces. No static import means host-only mode can run without
+    # it.
+    target_link_libraries(
+        NorthstarUwpHost
+        PRIVATE windowsapp.lib
+                runtimeobject.lib
+                d3d11.lib
+                dxgi.lib
+                d3dcompiler.lib
+                xinputuap.lib
+        )
     # Required for Xbox Dev Mode UWP activation: stamp the PE as an AppContainer executable, matching a Visual Studio
     # UWP build. Without this the shell can fail before wWinMain and before the LocalFolder entry trace is created.
-    target_link_options(NorthstarUwpHost PRIVATE /APPCONTAINER /DEBUG)
+    target_link_options(
+        NorthstarUwpHost
+        PRIVATE
+        /APPCONTAINER
+        /DEBUG
+        )
     # Ensure the EXE is placed alongside the DLL in the build output
-    set_target_properties(NorthstarUwpHost PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/game"
-        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/game"
-        RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/game"
-        # UWP apps use wWinMain entry point with WINDOWS subsystem
-        LINK_FLAGS "/SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup"
-    )
+    set_target_properties(
+        NorthstarUwpHost
+        PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/game"
+                   RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/game"
+                   RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/game"
+                   # UWP apps use wWinMain entry point with WINDOWS subsystem
+                   LINK_FLAGS "/SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup"
+        )
 
 else()
     # Desktop-only launch/injection layers.

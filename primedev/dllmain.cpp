@@ -31,16 +31,16 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 	__try
 	{
 #endif
-	switch (ul_reason_for_call)
-	{
-	case DLL_PROCESS_ATTACH:
-		g_NorthstarModule = hModule;
-		break;
-	case DLL_THREAD_ATTACH:
-	case DLL_THREAD_DETACH:
-	case DLL_PROCESS_DETACH:
-		break;
-	}
+		switch (ul_reason_for_call)
+		{
+		case DLL_PROCESS_ATTACH:
+			g_NorthstarModule = hModule;
+			break;
+		case DLL_THREAD_ATTACH:
+		case DLL_THREAD_DETACH:
+		case DLL_PROCESS_DETACH:
+			break;
+		}
 #ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 	}
 	__except (northstar::uwp::WriteExceptionTrace("NorthstarDLL DllMain", GetExceptionInformation()))

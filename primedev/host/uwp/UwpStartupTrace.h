@@ -15,8 +15,7 @@ namespace northstar::uwp
 	inline std::filesystem::path GetStartupTracePath()
 	{
 		const auto localFolder = winrt::Windows::Storage::ApplicationData::Current().LocalFolder();
-		return std::filesystem::path(std::wstring(localFolder.Path().c_str(), localFolder.Path().size())) /
-			   L"NorthstarUwpHost-entry.log";
+		return std::filesystem::path(std::wstring(localFolder.Path().c_str(), localFolder.Path().size())) / L"NorthstarUwpHost-entry.log";
 	}
 
 	// Every milestone is independently persisted. Do not rely on process exit to
@@ -26,9 +25,9 @@ namespace northstar::uwp
 		try
 		{
 			const std::time_t now = std::time(nullptr);
-			std::tm utc{};
+			std::tm utc {};
 			gmtime_s(&utc, &now);
-			char timestamp[32]{};
+			char timestamp[32] {};
 			std::strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%SZ", &utc);
 
 			std::ofstream trace(GetStartupTracePath(), std::ios::app);
@@ -64,7 +63,8 @@ namespace northstar::uwp
 			ULONG_PTR moduleRva = 0;
 			if (GetModuleHandleExW(
 					GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-					reinterpret_cast<LPCWSTR>(record->ExceptionAddress), &module))
+					reinterpret_cast<LPCWSTR>(record->ExceptionAddress),
+					&module))
 			{
 				moduleRva = exceptionAddress - reinterpret_cast<ULONG_PTR>(module);
 				if (GetModuleFileNameW(module, modulePath, ARRAYSIZE(modulePath)))

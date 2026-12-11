@@ -16,8 +16,8 @@
 // MSVC /ZW selects WINAPI_FAMILY_PC_APP, the Xbox GDK selects
 // WINAPI_FAMILY_GAMES. windows.h (and therefore winapifamily.h) must be
 // included before this header for the SDK based detection to work.
-#if defined(NORTHSTAR_UWP_APPCONTAINER) || \
-	(defined(WINAPI_FAMILY) && defined(WINAPI_FAMILY_PC_APP) && WINAPI_FAMILY == WINAPI_FAMILY_PC_APP) || \
+#if defined(NORTHSTAR_UWP_APPCONTAINER) ||                                                                                                 \
+	(defined(WINAPI_FAMILY) && defined(WINAPI_FAMILY_PC_APP) && WINAPI_FAMILY == WINAPI_FAMILY_PC_APP) ||                                  \
 	(defined(WINAPI_FAMILY) && defined(WINAPI_FAMILY_GAMES) && WINAPI_FAMILY == WINAPI_FAMILY_GAMES)
 #define NORTHSTAR_UWP_STORAGE_APPCONTAINER 1
 #endif
@@ -50,8 +50,8 @@ std::filesystem::path ResolveNorthstarGamePath(const std::filesystem::path& rela
 // Resolves a logical, relative Northstar path (for example "logs",
 // "save_data", or "enabledmods.json") to an absolute storage location. The
 // desktop fallback retains the old NORTHSTAR_FOLDER_PREFIX behaviour.
-std::filesystem::path ResolveNorthstarPath(
-	const std::filesystem::path& relativePath, NorthstarStorageArea area = NorthstarStorageArea::Local);
+std::filesystem::path
+ResolveNorthstarPath(const std::filesystem::path& relativePath, NorthstarStorageArea area = NorthstarStorageArea::Local);
 
 // Makes a path absolute without consulting the process current directory in
 // the UWP build. The desktop fallback retains std::filesystem::absolute().

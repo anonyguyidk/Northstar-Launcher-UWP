@@ -16,29 +16,29 @@ std::string NORTHSTAR_FOLDER_PREFIX;
 
 namespace
 {
-std::filesystem::path g_NorthstarStorageRoot;
-std::filesystem::path g_NorthstarGameRoot;
+	std::filesystem::path g_NorthstarStorageRoot;
+	std::filesystem::path g_NorthstarGameRoot;
 
 #ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
-std::filesystem::path PathFromWinrtString(winrt::hstring value)
-{
-	return std::filesystem::path(std::wstring(value.c_str(), value.size()));
-}
+	std::filesystem::path PathFromWinrtString(winrt::hstring value)
+	{
+		return std::filesystem::path(std::wstring(value.c_str(), value.size()));
+	}
 
-std::filesystem::path GetUwpLocalStoragePath()
-{
-	// Cache the AppContainer location: it cannot change while the package runs.
-	static const std::filesystem::path path =
-		PathFromWinrtString(winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path());
-	return path;
-}
+	std::filesystem::path GetUwpLocalStoragePath()
+	{
+		// Cache the AppContainer location: it cannot change while the package runs.
+		static const std::filesystem::path path =
+			PathFromWinrtString(winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path());
+		return path;
+	}
 
-std::filesystem::path GetUwpTemporaryStoragePath()
-{
-	static const std::filesystem::path path =
-		PathFromWinrtString(winrt::Windows::Storage::ApplicationData::Current().TemporaryFolder().Path());
-	return path;
-}
+	std::filesystem::path GetUwpTemporaryStoragePath()
+	{
+		static const std::filesystem::path path =
+			PathFromWinrtString(winrt::Windows::Storage::ApplicationData::Current().TemporaryFolder().Path());
+		return path;
+	}
 #endif
 } // namespace
 

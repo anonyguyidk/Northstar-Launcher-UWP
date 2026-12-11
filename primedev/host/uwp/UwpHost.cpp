@@ -47,10 +47,10 @@
 
 // Using centralized memory guard types
 using NS::MemoryGuard::GuardDecision;
+using NS::MemoryGuard::InitialiseMemoryGuard;
+using NS::MemoryGuard::IsLowAppLimit;
 using NS::MemoryGuard::PressureLevel;
 using NS::MemoryGuard::ToString;
-using NS::MemoryGuard::IsLowAppLimit;
-using NS::MemoryGuard::InitialiseMemoryGuard;
 
 // Defined in primedev/dllmain.cpp. C++ linkage; the module exports the
 // undecorated name through primedev/Northstar.def.
@@ -128,7 +128,8 @@ extern "C" __declspec(dllexport) bool NorthstarUwpHostInitialise()
 	northstar::uwp::WriteStartupTrace("Northstar: before memory guard");
 	GuardDecision guardDecision = NS::MemoryGuard::InitialiseMemoryGuard();
 	northstar::uwp::WriteStartupTrace("Northstar: after memory guard");
-	spdlog::info(fmt::format("Memory guard initialized: usage={} MB, limit={} MB, level={}, low_limit_warning={}",
+	spdlog::info(fmt::format(
+		"Memory guard initialized: usage={} MB, limit={} MB, level={}, low_limit_warning={}",
 		guardDecision.Usage / 1024 / 1024,
 		guardDecision.EffectiveCeiling / 1024 / 1024,
 		NS::MemoryGuard::ToString(guardDecision.Level),
@@ -177,8 +178,7 @@ extern "C" __declspec(dllexport) bool NorthstarUwpHostInitialise()
 //
 // This is the preferred entry point: it publishes both objects in a single
 // step, so the provider never exposes an intermediate state.
-extern "C" __declspec(dllexport) bool NorthstarUwpHostSetD3D11DeviceAndContext(
-	ID3D11Device* device, ID3D11DeviceContext* context)
+extern "C" __declspec(dllexport) bool NorthstarUwpHostSetD3D11DeviceAndContext(ID3D11Device* device, ID3D11DeviceContext* context)
 {
 	NS::D3D11::SetDeviceAndContext(device, context);
 	return true;

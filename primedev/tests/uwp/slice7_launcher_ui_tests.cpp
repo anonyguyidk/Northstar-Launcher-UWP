@@ -24,11 +24,35 @@ namespace
 		frame.buttons = pressed ? 0x01U : 0x00U;
 		return frame;
 	}
-}
+} // namespace
 
-#define TEST(name) do { std::printf("TEST: %s ... ", name); std::fflush(stdout); bool ok = true;
-#define ASSERT(expr) do { if (!(expr)) { ok = false; std::printf("\n  FAILED: %s\n", #expr); } } while (0)
-#define END_TEST() if (ok) { ++testsPassed; std::printf("OK\n"); } else { ++testsFailed; } } while (0)
+#define TEST(name)                                                                                                                         \
+	do                                                                                                                                     \
+	{                                                                                                                                      \
+		std::printf("TEST: %s ... ", name);                                                                                                \
+		std::fflush(stdout);                                                                                                               \
+		bool ok = true;
+#define ASSERT(expr)                                                                                                                       \
+	do                                                                                                                                     \
+	{                                                                                                                                      \
+		if (!(expr))                                                                                                                       \
+		{                                                                                                                                  \
+			ok = false;                                                                                                                    \
+			std::printf("\n  FAILED: %s\n", #expr);                                                                                        \
+		}                                                                                                                                  \
+	} while (0)
+#define END_TEST()                                                                                                                         \
+	if (ok)                                                                                                                                \
+	{                                                                                                                                      \
+		++testsPassed;                                                                                                                     \
+		std::printf("OK\n");                                                                                                               \
+	}                                                                                                                                      \
+	else                                                                                                                                   \
+	{                                                                                                                                      \
+		++testsFailed;                                                                                                                     \
+	}                                                                                                                                      \
+	}                                                                                                                                      \
+	while (0)
 
 int main()
 {

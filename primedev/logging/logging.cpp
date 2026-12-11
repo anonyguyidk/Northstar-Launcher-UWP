@@ -56,8 +56,7 @@ void CreateLogFiles()
 			// [Needs Verification] spdlog opens narrow paths through the ANSI code
 			// page. Enabling SPDLOG_WCHAR_FILENAMES for the UWP target would make
 			// the sink use wide paths instead.
-			auto sink =
-				std::make_shared<spdlog::sinks::basic_file_sink_mt>((logDirectory / fileName.str()).string(), false);
+			auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>((logDirectory / fileName.str()).string(), false);
 			sink->set_pattern("[%Y-%m-%d] [%H:%M:%S] [%n] [%l] %v");
 			for (auto& logger : loggers)
 			{

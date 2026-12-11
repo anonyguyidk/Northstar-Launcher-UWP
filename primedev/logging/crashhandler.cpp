@@ -128,12 +128,12 @@ CCrashHandler::~CCrashHandler()
 //-----------------------------------------------------------------------------
 void CCrashHandler::Init()
 {
-	#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 	m_hExceptionFilter = AddVectoredExceptionHandler(TRUE, ExceptionFilter);
 #else
 	m_hExceptionFilter = nullptr;
 #endif
-	#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 	m_bHasSetConsolehandler = SetConsoleCtrlHandler(ConsoleCtrlRoutine, TRUE);
 #else
 	m_bHasSetConsolehandler = false;
@@ -147,7 +147,7 @@ void CCrashHandler::Shutdown()
 {
 	if (m_hExceptionFilter)
 	{
-		#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 		RemoveVectoredExceptionHandler(m_hExceptionFilter);
 #endif
 		m_hExceptionFilter = nullptr;
@@ -155,7 +155,7 @@ void CCrashHandler::Shutdown()
 
 	if (m_bHasSetConsolehandler)
 	{
-		#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 		SetConsoleCtrlHandler(ConsoleCtrlRoutine, FALSE);
 #endif
 	}
@@ -320,24 +320,22 @@ void CCrashHandler::ShowPopUpMessage()
 		const std::filesystem::path logDirectory = ResolveNorthstarPath("logs");
 		const std::filesystem::path dumpDirectory = ResolveNorthstarPath("logs", NorthstarStorageArea::Temporary);
 
-		std::string svMessage =
-			logDirectory == dumpDirectory
-				? fmt::format(
-					  "Northstar has crashed! Crash info can be found at {}.\n\n{}\n{} + {}",
-					  logDirectory.string(),
-					  GetExceptionString(),
-					  m_svCrashedModule,
-					  m_svCrashedOffset)
-				: fmt::format(
-					  "Northstar has crashed! Crash info can be found at {}.\n"
-					  "Minidumps are written to {}.\n\n{}\n{} + {}",
-					  logDirectory.string(),
-					  dumpDirectory.string(),
-					  GetExceptionString(),
-					  m_svCrashedModule,
-					  m_svCrashedOffset);
+		std::string svMessage = logDirectory == dumpDirectory ? fmt::format(
+																	"Northstar has crashed! Crash info can be found at {}.\n\n{}\n{} + {}",
+																	logDirectory.string(),
+																	GetExceptionString(),
+																	m_svCrashedModule,
+																	m_svCrashedOffset)
+															  : fmt::format(
+																	"Northstar has crashed! Crash info can be found at {}.\n"
+																	"Minidumps are written to {}.\n\n{}\n{} + {}",
+																	logDirectory.string(),
+																	dumpDirectory.string(),
+																	GetExceptionString(),
+																	m_svCrashedModule,
+																	m_svCrashedOffset);
 
-		#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+#if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 		MessageBoxA(GetForegroundWindow(), svMessage.c_str(), "Northstar has crashed!", MB_ICONERROR | MB_OK);
 #endif
 	}
@@ -614,8 +612,7 @@ void CCrashHandler::WriteMinidump()
 	// the "FromApp" APIs when the target is an AppContainer (WINAPI_PARTITION_APP)
 	// and keeps working for the GDK games partition. The AppContainer can only
 	// reach ApplicationData Local/Temporary folders this way.
-	int fileDescriptor =
-		_wopen(dumpPath.c_str(), _O_CREAT | _O_WRONLY | _O_TRUNC | _O_BINARY, _S_IREAD | _S_IWRITE);
+	int fileDescriptor = _wopen(dumpPath.c_str(), _O_CREAT | _O_WRONLY | _O_TRUNC | _O_BINARY, _S_IREAD | _S_IWRITE);
 	HANDLE hMinidumpFile = fileDescriptor >= 0 ? reinterpret_cast<HANDLE>(_get_osfhandle(fileDescriptor)) : INVALID_HANDLE_VALUE;
 	if (hMinidumpFile != INVALID_HANDLE_VALUE)
 	{

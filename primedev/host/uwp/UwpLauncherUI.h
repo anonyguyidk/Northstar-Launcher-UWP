@@ -186,21 +186,27 @@ namespace northstar::uwp
 			}
 			switch (m_state.focusedControl)
 			{
-			case 0: return LauncherAction::ConfigureStorage;
-			case 1: return LauncherAction::ConfigureEa;
-			case 2: return LauncherAction::ConfigureSteam;
-			case 3: return LauncherAction::LaunchNorthstar;
-			case 4: return LauncherAction::RunDiagnostics;
-			default: return LauncherAction::None;
+			case 0:
+				return LauncherAction::ConfigureStorage;
+			case 1:
+				return LauncherAction::ConfigureEa;
+			case 2:
+				return LauncherAction::ConfigureSteam;
+			case 3:
+				return LauncherAction::LaunchNorthstar;
+			case 4:
+				return LauncherAction::RunDiagnostics;
+			default:
+				return LauncherAction::None;
 			}
 		}
 
 		int FocusedStorageOption() const
 		{
 			return m_state.view == LauncherView::Storage && m_state.focusedControl >= 0 &&
-					m_state.focusedControl < static_cast<int>(m_state.storageOptions.size())
-				? m_state.focusedControl
-				: -1;
+						   m_state.focusedControl < static_cast<int>(m_state.storageOptions.size())
+					   ? m_state.focusedControl
+					   : -1;
 		}
 
 		void ApplyMouse(MouseFrameState const& frame)

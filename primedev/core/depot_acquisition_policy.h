@@ -30,8 +30,8 @@ namespace NS::Depot
 	inline constexpr uint32_t kTitanfall2CoreDepotId = 1237971u;
 
 	// Disk space requirements
-	inline constexpr uint64_t kMinDepotSizeBytes = 45ull * kGiB;       // ~45 GB base depot
-	inline constexpr uint64_t kDepotHeadroomBytes = 5ull * kGiB;       // +5 GB headroom
+	inline constexpr uint64_t kMinDepotSizeBytes = 45ull * kGiB; // ~45 GB base depot
+	inline constexpr uint64_t kDepotHeadroomBytes = 5ull * kGiB; // +5 GB headroom
 	inline constexpr uint64_t kRequiredDiskSpaceBytes = kMinDepotSizeBytes + kDepotHeadroomBytes;
 
 	// In-flight buffer caps aligned with Slice 4 ~5 GiB memory guard
@@ -67,15 +67,24 @@ namespace NS::Depot
 	{
 		switch (state)
 		{
-			case AcquisitionState::Idle:               return "Idle";
-			case AcquisitionState::ValidatingDiskSpace: return "ValidatingDiskSpace";
-			case AcquisitionState::FetchingManifest:    return "FetchingManifest";
-			case AcquisitionState::Downloading:         return "Downloading";
-			case AcquisitionState::Paused:              return "Paused";
-			case AcquisitionState::VerifyingIntegrity:  return "VerifyingIntegrity";
-			case AcquisitionState::Complete:            return "Complete";
-			case AcquisitionState::Failed:              return "Failed";
-			case AcquisitionState::Cancelled:           return "Cancelled";
+		case AcquisitionState::Idle:
+			return "Idle";
+		case AcquisitionState::ValidatingDiskSpace:
+			return "ValidatingDiskSpace";
+		case AcquisitionState::FetchingManifest:
+			return "FetchingManifest";
+		case AcquisitionState::Downloading:
+			return "Downloading";
+		case AcquisitionState::Paused:
+			return "Paused";
+		case AcquisitionState::VerifyingIntegrity:
+			return "VerifyingIntegrity";
+		case AcquisitionState::Complete:
+			return "Complete";
+		case AcquisitionState::Failed:
+			return "Failed";
+		case AcquisitionState::Cancelled:
+			return "Cancelled";
 		}
 		return "Unknown";
 	}
@@ -85,24 +94,25 @@ namespace NS::Depot
 	{
 		switch (from)
 		{
-			case AcquisitionState::Idle:
-				return to == AcquisitionState::ValidatingDiskSpace || to == AcquisitionState::Cancelled;
-			case AcquisitionState::ValidatingDiskSpace:
-				return to == AcquisitionState::FetchingManifest || to == AcquisitionState::Failed || to == AcquisitionState::Cancelled;
-			case AcquisitionState::FetchingManifest:
-				return to == AcquisitionState::Downloading || to == AcquisitionState::Failed || to == AcquisitionState::Cancelled;
-			case AcquisitionState::Downloading:
-				return to == AcquisitionState::Paused || to == AcquisitionState::VerifyingIntegrity || to == AcquisitionState::Failed || to == AcquisitionState::Cancelled;
-			case AcquisitionState::Paused:
-				return to == AcquisitionState::Downloading || to == AcquisitionState::Cancelled;
-			case AcquisitionState::VerifyingIntegrity:
-				return to == AcquisitionState::Complete || to == AcquisitionState::Failed || to == AcquisitionState::Cancelled;
-			case AcquisitionState::Complete:
-				return to == AcquisitionState::Idle;
-			case AcquisitionState::Failed:
-				return to == AcquisitionState::Idle || to == AcquisitionState::ValidatingDiskSpace;
-			case AcquisitionState::Cancelled:
-				return to == AcquisitionState::Idle;
+		case AcquisitionState::Idle:
+			return to == AcquisitionState::ValidatingDiskSpace || to == AcquisitionState::Cancelled;
+		case AcquisitionState::ValidatingDiskSpace:
+			return to == AcquisitionState::FetchingManifest || to == AcquisitionState::Failed || to == AcquisitionState::Cancelled;
+		case AcquisitionState::FetchingManifest:
+			return to == AcquisitionState::Downloading || to == AcquisitionState::Failed || to == AcquisitionState::Cancelled;
+		case AcquisitionState::Downloading:
+			return to == AcquisitionState::Paused || to == AcquisitionState::VerifyingIntegrity || to == AcquisitionState::Failed ||
+				   to == AcquisitionState::Cancelled;
+		case AcquisitionState::Paused:
+			return to == AcquisitionState::Downloading || to == AcquisitionState::Cancelled;
+		case AcquisitionState::VerifyingIntegrity:
+			return to == AcquisitionState::Complete || to == AcquisitionState::Failed || to == AcquisitionState::Cancelled;
+		case AcquisitionState::Complete:
+			return to == AcquisitionState::Idle;
+		case AcquisitionState::Failed:
+			return to == AcquisitionState::Idle || to == AcquisitionState::ValidatingDiskSpace;
+		case AcquisitionState::Cancelled:
+			return to == AcquisitionState::Idle;
 		}
 		return false;
 	}
@@ -115,7 +125,7 @@ namespace NS::Depot
 		uint64_t chunkSize = 0;
 		uint32_t manifestVersion = kManifestVersion;
 		uint64_t totalDepotSize = 0;
-		std::string depotId;           // String form for JSON serialization
+		std::string depotId; // String form for JSON serialization
 		std::string lastUpdatedIso8601; // ISO 8601 timestamp
 	};
 
@@ -149,7 +159,7 @@ namespace NS::Depot
 		AcquisitionState currentState,
 		[[maybe_unused]] const DepotManifest* manifest = nullptr)
 	{
-		GuardDecision decision{};
+		GuardDecision decision {};
 		decision.CurrentState = currentState;
 		decision.InFlightBytes = currentInFlightBytes;
 		decision.ActiveWorkers = currentWorkers;
@@ -175,9 +185,7 @@ namespace NS::Depot
 		if (requestedBytes > kPerWorkerBufferCap)
 		{
 			decision.bAllow = false;
-			decision.AvailableBytes = (currentInFlightBytes < kMaxInFlightBytes)
-				? (kMaxInFlightBytes - currentInFlightBytes)
-				: 0;
+			decision.AvailableBytes = (currentInFlightBytes < kMaxInFlightBytes) ? (kMaxInFlightBytes - currentInFlightBytes) : 0;
 			decision.bWarn = true;
 			return decision;
 		}
@@ -186,9 +194,7 @@ namespace NS::Depot
 		if (currentInFlightBytes + requestedBytes > kMaxInFlightBytes)
 		{
 			decision.bAllow = false;
-			decision.AvailableBytes = (currentInFlightBytes < kMaxInFlightBytes)
-				? (kMaxInFlightBytes - currentInFlightBytes)
-				: 0;
+			decision.AvailableBytes = (currentInFlightBytes < kMaxInFlightBytes) ? (kMaxInFlightBytes - currentInFlightBytes) : 0;
 			decision.bWarn = true;
 			return decision;
 		}
@@ -209,23 +215,23 @@ namespace NS::Depot
 	// Steam credential redaction helpers (platform-independent)
 	inline std::string RedactSteamCredential(std::string_view credential)
 	{
-		return credential.empty() ? std::string{"[missing]"} : std::string{"[redacted]"};
+		return credential.empty() ? std::string {"[missing]"} : std::string {"[redacted]"};
 	}
 
 	inline std::string RedactSteamAuthTicket(std::string_view ticket)
 	{
-		return ticket.empty() ? std::string{"[missing]"} : std::string{"[redacted]"};
+		return ticket.empty() ? std::string {"[missing]"} : std::string {"[redacted]"};
 	}
 
 	inline std::string RedactDepotKey(std::string_view key)
 	{
-		return key.empty() ? std::string{"[missing]"} : std::string{"[redacted]"};
+		return key.empty() ? std::string {"[missing]"} : std::string {"[redacted]"};
 	}
 
 	inline std::string RedactManifestEntry(std::string_view entry)
 	{
 		// Redact any field that could contain credential material
-		return entry.empty() ? std::string{"[missing]"} : std::string{"[redacted]"};
+		return entry.empty() ? std::string {"[missing]"} : std::string {"[redacted]"};
 	}
 
 	// Checked multiplication for chunk calculations
@@ -241,7 +247,8 @@ namespace NS::Depot
 	// Chunk count from total size and chunk size
 	inline uint64_t ComputeChunkCount(uint64_t totalSize, uint64_t chunkSize)
 	{
-		if (chunkSize == 0) return 0;
+		if (chunkSize == 0)
+			return 0;
 		return (totalSize + chunkSize - 1) / chunkSize;
 	}
 
