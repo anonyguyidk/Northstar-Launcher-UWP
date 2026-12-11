@@ -226,10 +226,10 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 			const auto region = kDiagnosticTargets[index];
 			const float expansion = pressed ? 0.012f : 0.006f;
 			const DiagnosticTargetRegion border{
-				std::max(0.0f, region.left - expansion),
-				std::max(0.0f, region.top - expansion),
-				std::min(1.0f, region.right + expansion),
-				std::min(1.0f, region.bottom + expansion)};
+				(std::max)(0.0f, region.left - expansion),
+				(std::max)(0.0f, region.top - expansion),
+				(std::min)(1.0f, region.right + expansion),
+				(std::min)(1.0f, region.bottom + expansion)};
 			HRESULT hr = DrawQuad(border, borderColor);
 			if (FAILED(hr))
 				return hr;
@@ -241,9 +241,9 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 				1.0f};
 			if (pressed || hovered)
 			{
-				fill[0] = std::min(1.0f, fill[0] * 1.35f);
-				fill[1] = std::min(1.0f, fill[1] * 1.35f);
-				fill[2] = std::min(1.0f, fill[2] * 1.35f);
+				fill[0] = (std::min)(1.0f, fill[0] * 1.35f);
+				fill[1] = (std::min)(1.0f, fill[1] * 1.35f);
+				fill[2] = (std::min)(1.0f, fill[2] * 1.35f);
 			}
 			hr = DrawQuad(region, fill);
 			if (FAILED(hr))
@@ -254,20 +254,20 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 		// mirrors the last successfully clicked target for a simple visual readout.
 		const float halfSize = 0.012f;
 		const DiagnosticTargetRegion cursorOuter{
-			std::max(0.0f, m_input.pointerX - halfSize),
-			std::max(0.0f, m_input.pointerY - halfSize),
-			std::min(1.0f, m_input.pointerX + halfSize),
-			std::min(1.0f, m_input.pointerY + halfSize)};
+			(std::max)(0.0f, m_input.pointerX - halfSize),
+			(std::max)(0.0f, m_input.pointerY - halfSize),
+			(std::min)(1.0f, m_input.pointerX + halfSize),
+			(std::min)(1.0f, m_input.pointerY + halfSize)};
 		const float dark[] = {0.0f, 0.0f, 0.0f, 1.0f};
 		HRESULT hr = DrawQuad(cursorOuter, dark);
 		if (FAILED(hr))
 			return hr;
 		const float innerSize = halfSize * 0.65f;
 		const DiagnosticTargetRegion cursorInner{
-			std::max(0.0f, m_input.pointerX - innerSize),
-			std::max(0.0f, m_input.pointerY - innerSize),
-			std::min(1.0f, m_input.pointerX + innerSize),
-			std::min(1.0f, m_input.pointerY + innerSize)};
+			(std::max)(0.0f, m_input.pointerX - innerSize),
+			(std::max)(0.0f, m_input.pointerY - innerSize),
+			(std::min)(1.0f, m_input.pointerX + innerSize),
+			(std::min)(1.0f, m_input.pointerY + innerSize)};
 		const float defaultCursor[] = {1.0f, 1.0f, 1.0f, 1.0f};
 		const float* cursorColor = m_input.lastClickedTarget >= 0 ? targetColors[m_input.lastClickedTarget] : defaultCursor;
 		hr = DrawQuad(cursorInner, cursorColor);
