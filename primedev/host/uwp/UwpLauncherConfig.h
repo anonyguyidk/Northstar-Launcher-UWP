@@ -1,0 +1,153 @@
+#pragma once
+
+#include "core/auth_token_policy.h"
+#include "core/depot_acquisition_policy.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace northstar::uwp
+{
+	struct SteamCredentials
+	{
+		std::string authTicket;
+		std::string depotKey;
+	};
+
+	enum class SteamReadiness
+	{
+		Missing,
+		Invalid,
+		Ready,
+	};
+
+	inline SteamReadiness ClassifySteamCredentials(SteamCredentials const& credentials)
+	{
+		if (credentials.authTicket.empty() && credentials.depotKey.empty())
+			return SteamReadiness::Missing;
+		constexpr std::size_t kMaxSteamFieldLength = 4096;
+		if (credentials.authTicket.empty() || credentials.authTicket.size() > kMaxSteamFieldLength ||
+			credentials.depotKey.size() > kMaxSteamFieldLength ||
+			contains_unsafe_character(credentials.authTicket) || contains_unsafe_character(credentials.depotKey))
+			return SteamReadiness::Invalid;
+		return SteamReadiness::Ready;
+	}
+
+	struct StorageSelection
+	{
+		std::string path;
+		std::string accessToken;
+		std::string source;
+	};
+
+	inline std::string NormalizeWindowsPath(std::string_view value)
+	{
+		std::string result(value);
+		std::replace(result.begin(), result.end(), '/', '\\');
+		while (result.size() > 3 && result.back() == '\\')
+			result.pop_back();
+		return result;
+	}
+
+	inline bool IsWindowsDrivePath(std::string_view value)
+	{
+		return value.size() >= 3 && std::isalpha(static_cast<unsigned char>(value[0])) != 0 && value[1] == ':' &&
+			(value[2] == '\\' || value[2] == '/');
+	}
+
+	inline bool IsSafeStoragePath(std::string_view value)
+	{
+		if (!IsWindowsDrivePath(value) || value.size() > 2048)
+			return false;
+		for (const unsigned char ch : value)
+		{
+			if (ch <= 0x1f || ch == 0x7f)
+				return false;
+		}
+		std::string normalised = NormalizeWindowsPath(value);
+		std::size_t offset = 3;
+		while (offset <= normalised.size())
+		{
+			const std::size_t end = normalised.find('\\', offset);
+			const std::string_view component(normalised.data() + offset,
+				(end == std::string::npos ? normalised.size() : end) - offset);
+			if (component == "..")
+				return false;
+			if (end == std::string::npos)
+				break;
+			offset = end + 1;
+		}
+		return true;
+	}
+
+	inline bool WindowsPathEqualOrChild(std::string_view candidate, std::string_view root)
+	{
+		std::string lhs = NormalizeWindowsPath(candidate);
+		std::string rhs = NormalizeWindowsPath(root);
+		std::transform(lhs.begin(), lhs.end(), lhs.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+		std::transform(rhs.begin(), rhs.end(), rhs.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+		if (lhs == rhs)
+			return true;
+		if (rhs.size() == 3 && rhs.back() == '\\')
+			return lhs.size() > rhs.size() && lhs.compare(0, rhs.size(), rhs) == 0;
+		return lhs.size() > rhs.size() && lhs.compare(0, rhs.size(), rhs) == 0 && lhs[rhs.size()] == '\\';
+	}
+
+	inline bool IsExternalStorageSelection(std::string_view candidate, std::string_view localStatePath)
+	{
+		return IsSafeStoragePath(candidate) && !WindowsPathEqualOrChild(candidate, localStatePath);
+	}
+
+	inline std::string DepotTargetFor(std::string_view selectedPath)
+	{
+		if (!IsSafeStoragePath(selectedPath))
+			return {};
+		std::string root = NormalizeWindowsPath(selectedPath);
+		if (root.size() == 3 && root.back() == '\\')
+			root.pop_back();
+		return root + "\\Northstar\\Titanfall2";
+	}
+
+	inline std::string SerializeStorageSelection(StorageSelection const& selection)
+	{
+		return "version=1\npath=" + selection.path + "\naccess=" + selection.accessToken + "\nsource=" + selection.source + "\n";
+	}
+
+	inline std::optional<StorageSelection> ParseStorageSelection(std::string_view text)
+	{
+		if (text.empty() || text.size() > 16384)
+			return std::nullopt;
+		StorageSelection selection;
+		bool versionOk = false;
+		std::size_t offset = 0;
+		while (offset < text.size())
+		{
+			const std::size_t end = text.find('\n', offset);
+			const std::string_view line = text.substr(offset, end == std::string_view::npos ? text.size() - offset : end - offset);
+			const std::size_t equals = line.find('=');
+			if (equals != std::string_view::npos)
+			{
+				const auto key = line.substr(0, equals);
+				const auto value = line.substr(equals + 1);
+				if (key == "version")
+					versionOk = value == "1";
+				else if (key == "path")
+					selection.path = value;
+				else if (key == "access")
+					selection.accessToken = value;
+				else if (key == "source")
+					selection.source = value;
+			}
+			if (end == std::string_view::npos)
+				break;
+			offset = end + 1;
+		}
+		if (!versionOk || !IsSafeStoragePath(selection.path))
+			return std::nullopt;
+		return selection;
+	}
+} // namespace northstar::uwp

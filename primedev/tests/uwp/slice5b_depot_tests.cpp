@@ -509,7 +509,7 @@ int main()
     }
     END_TEST();
 
-    TEST("TestDepotDownloader: Start from Idle fails (invalid transition)")
+    TEST("TestDepotDownloader: Start from Idle follows valid startup transitions")
     {
         auto downloader = CreateTestDepotDownloader(
             [](const DownloadProgress&) {},
@@ -526,13 +526,11 @@ int main()
         );
         ASSERT(!err.has_value());
 
-        // Start from Idle should fail because Idle -> Downloading is not a valid transition
         err = downloader->Start();
-        ASSERT(err.has_value());
-        ASSERT(std::string(err.value()).find("Invalid state transition") != std::string::npos);
+        ASSERT(!err.has_value());
 
         DownloadProgress p = downloader->GetProgress();
-        ASSERT_EQ(p.state, AcquisitionState::Idle); // State unchanged
+        ASSERT_EQ(p.state, AcquisitionState::Downloading);
     }
     END_TEST();
 

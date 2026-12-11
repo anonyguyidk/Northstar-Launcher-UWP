@@ -62,7 +62,15 @@ if(NORTHSTAR_UWP)
     target_link_libraries(NorthstarDLL PRIVATE windowsapp.lib runtimeobject.lib)
 
     # UWP host executable: the packaged app entry point that loads NorthstarDLL in-process.
-    add_executable(NorthstarUwpHost "host/uwp/UwpApp.cpp" "host/uwp/UwpFramePresenter.cpp")
+    add_executable(NorthstarUwpHost
+        "host/uwp/UwpApp.cpp"
+        "host/uwp/UwpFramePresenter.cpp"
+        "host/uwp/UwpCredentialStore.cpp"
+        "host/uwp/UwpStorageScanner.cpp"
+        "core/uwp_auth_loader.cpp"
+        "core/uwp_depot_downloader.cpp"
+        "config/profile.cpp"
+        )
     target_compile_definitions(NorthstarUwpHost PRIVATE NORTHSTAR_UWP_APPCONTAINER=1 WINAPI_FAMILY=WINAPI_FAMILY_PC_APP)
     if(NORTHSTAR_UWP_HOST_ONLY)
         target_compile_definitions(NorthstarUwpHost PRIVATE NORTHSTAR_UWP_HOST_ONLY=1)

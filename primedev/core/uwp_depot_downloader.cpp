@@ -314,6 +314,11 @@ public:
 		{
 			return std::nullopt; // Already running
 		}
+		if (m_progress.state == AcquisitionState::Idle)
+		{
+			m_progress.state = AcquisitionState::ValidatingDiskSpace;
+			m_progress.state = AcquisitionState::FetchingManifest;
+		}
 		if (!IsValidTransition(m_progress.state, AcquisitionState::Downloading))
 		{
 			return "Invalid state transition to Downloading";
@@ -481,30 +486,30 @@ public:
 	{
 		std::lock_guard<std::mutex> lock(m_mutex);
 		if (m_progress.state == AcquisitionState::Downloading)
-		{
 			return std::nullopt;
+		if (m_progress.state == AcquisitionState::Idle)
+		{
+			m_progress.state = AcquisitionState::ValidatingDiskSpace;
+			std::error_code error;
+			std::filesystem::create_directories(m_storageRoot, error);
+			if (error)
+			{
+				m_progress.state = AcquisitionState::Failed;
+				return "Depot target directory unavailable";
+			}
+			const auto space = std::filesystem::space(m_storageRoot, error);
+			if (error || !ValidateDiskSpace(space.available))
+			{
+				m_progress.state = AcquisitionState::Failed;
+				return "Insufficient external depot storage";
+			}
+			m_progress.state = AcquisitionState::FetchingManifest;
 		}
 		if (!IsValidTransition(m_progress.state, AcquisitionState::Downloading))
-		{
 			return "Invalid state transition to Downloading";
-		}
 
-		// Try to load existing manifest
-		if (LoadManifest())
-		{
-			m_progress.state = AcquisitionState::Downloading;
-			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
-			if (m_progressCb) m_progressCb(m_progress);
-			return std::nullopt;
-		}
-
-		// Fresh start
+		LoadManifest();
 		m_progress.state = AcquisitionState::Downloading;
-		m_progress.bytesDownloaded = 0;
-		m_progress.currentChunkIndex = 0;
-		m_progress.activeWorkers = std::min(m_maxWorkers, kMaxConcurrentWorkers);
-		m_progress.currentSpeedBps = 0;
-		m_progress.currentError.clear();
 		m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 		if (m_progressCb) m_progressCb(m_progress);
 		return std::nullopt;
@@ -535,9 +540,8 @@ public:
 		m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 		if (m_progressCb) m_progressCb(m_progress);
 		if (m_completionCb) m_completionCb(AcquisitionState::Cancelled, "Download cancelled");
-		// Clear manifest on cancel
-		ClearManifestFile();
-		return std::nullopt;
+		// Clear manifest on cancel and surface any stale-resume failure.
+		return ClearManifestFile();
 	}
 
 	DownloadProgress GetProgress() const override
@@ -631,7 +635,9 @@ private:
 
 	std::filesystem::path GetManifestFilePath() const
 	{
-		return GetManifestPath(m_storageRoot);
+		return std::filesystem::path(
+			winrt::to_string(winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path())) /
+			kManifestFilename;
 	}
 
 	std::optional<std::string> SaveManifest()
@@ -665,7 +671,8 @@ private:
 				CreationCollisionOption::ReplaceExisting).get();
 			auto stream = file.OpenAsync(FileAccessMode::ReadWrite).get();
 			auto writer = DataWriter(stream);
-			writer.WriteString(winrt::to_hstring(json));
+			const std::vector<uint8_t> bytes(json.begin(), json.end());
+			writer.WriteBytes(bytes);
 			writer.StoreAsync().get();
 			writer.FlushAsync().get();
 			writer.DetachStream();
@@ -708,8 +715,12 @@ private:
 			auto stream = file.OpenAsync(FileAccessMode::Read).get();
 			auto reader = DataReader(stream);
 			auto size = stream.Size();
+			if (size == 0 || size > 4U * 1024U * 1024U)
+				return false;
 			reader.LoadAsync(size).get();
-			json = winrt::to_string(reader.ReadString(size));
+			std::vector<uint8_t> bytes(size);
+			reader.ReadBytes(bytes);
+			json.assign(bytes.begin(), bytes.end());
 #else
 			std::ifstream ifs(manifestPath, std::ios::binary);
 			if (!ifs) return false;
@@ -730,11 +741,18 @@ private:
 		}
 
 		// Restore progress from manifest
-		m_progress.bytesDownloaded = manifest->chunksCompleted * m_chunkSize;
+		if (manifest->chunkSize < kMinChunkSize || manifest->chunkSize > kMaxChunkSize)
+			return false;
+		m_chunkSize = manifest->chunkSize;
+		uint64_t bytesDownloaded = 0;
+		if (!CheckedMultiply(manifest->chunksCompleted, m_chunkSize, bytesDownloaded))
+			return false;
+		m_progress.bytesDownloaded = bytesDownloaded;
 		m_progress.currentChunkIndex = manifest->chunksCompleted;
 		m_progress.totalBytes = manifest->totalDepotSize;
 		m_progress.totalChunks = ComputeChunkCount(manifest->totalDepotSize, manifest->chunkSize);
-		m_chunkSize = manifest->chunkSize;
+		if (manifest->chunksCompleted > m_progress.totalChunks)
+			return false;
 
 		return true;
 	}

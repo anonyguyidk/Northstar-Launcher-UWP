@@ -50,6 +50,10 @@
     <Capability Name="internetClient" />
     <Capability Name="internetClientServer" />
     <Capability Name="privateNetworkClientServer" />
+    <uap:Capability Name="removableStorage" />
+    <!-- FolderPicker grants persist through FutureAccessList. Direct
+         DevelopmentFiles/USB scanning uses the same Cemu-UWP brokered-access model. -->
+    <rescap:Capability Name="broadFileSystemAccess" />
     <DeviceCapability Name="microphone" />
     <DeviceCapability Name="webcam" />
   </Capabilities>

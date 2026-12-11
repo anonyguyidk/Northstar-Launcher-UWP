@@ -1,0 +1,118 @@
+#include "UwpCredentialStore.h"
+
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Security.Credentials.h>
+#include <winrt/Windows.Storage.h>
+#include <winrt/Windows.Storage.AccessCache.h>
+#include <winrt/Windows.Storage.Streams.h>
+
+#include <string_view>
+
+namespace northstar::uwp
+{
+	namespace
+	{
+		using winrt::Windows::Security::Credentials::PasswordCredential;
+		using winrt::Windows::Security::Credentials::PasswordVault;
+		constexpr std::wstring_view kEaResource = L"NorthstarLauncher.EA";
+		constexpr std::wstring_view kSteamResource = L"NorthstarLauncher.Steam.Depot1237970";
+
+		std::string ReadSecret(std::wstring_view resource, std::wstring_view name)
+		{
+			try
+			{
+				PasswordVault vault;
+				const auto credential = vault.Retrieve(winrt::to_hstring(resource), winrt::to_hstring(name));
+				return winrt::to_string(credential.Password());
+			}
+			catch (...)
+			{
+				return {};
+			}
+		}
+
+		void WriteSecret(std::wstring_view resource, std::wstring_view name, std::string_view value)
+		{
+			PasswordVault vault;
+			try
+			{
+				vault.Remove(vault.Retrieve(winrt::to_hstring(resource), winrt::to_hstring(name)));
+			}
+			catch (...)
+			{
+			}
+			if (!value.empty())
+				vault.Add(PasswordCredential(winrt::to_hstring(resource), winrt::to_hstring(name), winrt::to_hstring(value)));
+		}
+
+		std::string LocalFolderPath()
+		{
+			return winrt::to_string(winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path());
+		}
+	}
+
+	Credential CredentialStore::LoadEaCredential()
+	{
+		Credential credential;
+		credential.remid = ReadSecret(kEaResource, L"remid");
+		credential.sid = ReadSecret(kEaResource, L"sid");
+		credential.bearer_token = ReadSecret(kEaResource, L"bearer");
+		return credential;
+	}
+
+	SteamCredentials CredentialStore::LoadSteamCredentials()
+	{
+		return {ReadSecret(kSteamResource, L"ticket"), ReadSecret(kSteamResource, L"depot-key")};
+	}
+
+	void CredentialStore::SaveEaCredential(Credential const& credential)
+	{
+		WriteSecret(kEaResource, L"remid", credential.remid);
+		WriteSecret(kEaResource, L"sid", credential.sid);
+		WriteSecret(kEaResource, L"bearer", credential.bearer_token);
+	}
+
+	void CredentialStore::SaveSteamCredentials(SteamCredentials const& credentials)
+	{
+		WriteSecret(kSteamResource, L"ticket", credentials.authTicket);
+		WriteSecret(kSteamResource, L"depot-key", credentials.depotKey);
+	}
+
+	std::optional<StorageSelection> CredentialStore::LoadStorageSelection()
+	{
+		try
+		{
+			const auto local = winrt::Windows::Storage::ApplicationData::Current().LocalFolder();
+			const auto file = local.GetFileAsync(L"northstar-storage.selection").get();
+			auto selection = ParseStorageSelection(winrt::to_string(winrt::Windows::Storage::FileIO::ReadTextAsync(file).get()));
+			if (!selection)
+				return std::nullopt;
+			if (!selection->accessToken.empty())
+			{
+				// Rehydrate the brokered grant on every launch; do not assume the
+				// persisted path alone retains AppContainer access.
+				const auto folder = winrt::Windows::Storage::AccessCache::StorageApplicationPermissions::FutureAccessList()
+					.GetFolderAsync(winrt::to_hstring(selection->accessToken)).get();
+				selection->path = winrt::to_string(folder.Path());
+			}
+			return selection;
+		}
+		catch (...)
+		{
+			return std::nullopt;
+		}
+	}
+
+	void CredentialStore::SaveStorageSelection(StorageSelection const& selection)
+	{
+		const auto local = winrt::Windows::Storage::ApplicationData::Current().LocalFolder();
+		const auto file = local.CreateFileAsync(L"northstar-storage.selection",
+			winrt::Windows::Storage::CreationCollisionOption::ReplaceExisting).get();
+		winrt::Windows::Storage::FileIO::WriteTextAsync(file, winrt::to_hstring(SerializeStorageSelection(selection))).get();
+	}
+
+	std::string CredentialStore::LocalStatePath() const
+	{
+		return LocalFolderPath();
+	}
+} // namespace northstar::uwp

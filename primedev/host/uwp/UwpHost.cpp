@@ -110,6 +110,14 @@ extern "C" __declspec(dllexport) bool NorthstarUwpHostBootstrapStorage()
 	return true;
 }
 
+extern "C" __declspec(dllexport) bool NorthstarUwpHostSetGameRoot(const wchar_t* root)
+{
+	if (!root)
+		return false;
+	SetNorthstarGameRoot(std::filesystem::path(root));
+	return true;
+}
+
 extern "C" __declspec(dllexport) bool NorthstarUwpHostInitialise()
 {
 	northstar::uwp::WriteStartupTrace("Northstar: HostInitialise entered");

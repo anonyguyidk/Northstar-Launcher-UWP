@@ -41,6 +41,12 @@ std::string GetNorthstarPrefix();
 void SetNorthstarStorageRoot(const std::filesystem::path& root);
 std::filesystem::path GetNorthstarStorageRoot();
 
+// Separate external game/depot root. Profile, tokens, logs, and resume manifests
+// remain in ApplicationData LocalState; large game files are never redirected there.
+void SetNorthstarGameRoot(const std::filesystem::path& root);
+std::filesystem::path GetNorthstarGameRoot();
+std::filesystem::path ResolveNorthstarGamePath(const std::filesystem::path& relativePath);
+
 // Resolves a logical, relative Northstar path (for example "logs",
 // "save_data", or "enabledmods.json") to an absolute storage location. The
 // desktop fallback retains the old NORTHSTAR_FOLDER_PREFIX behaviour.

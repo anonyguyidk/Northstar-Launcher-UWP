@@ -17,6 +17,7 @@ std::string NORTHSTAR_FOLDER_PREFIX;
 namespace
 {
 std::filesystem::path g_NorthstarStorageRoot;
+std::filesystem::path g_NorthstarGameRoot;
 
 #ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 std::filesystem::path PathFromWinrtString(winrt::hstring value)
@@ -73,6 +74,29 @@ std::filesystem::path GetNorthstarStorageRoot()
 #else
 	return std::filesystem::path(NORTHSTAR_FOLDER_PREFIX);
 #endif
+}
+
+void SetNorthstarGameRoot(const std::filesystem::path& root)
+{
+	g_NorthstarGameRoot = root;
+}
+
+std::filesystem::path GetNorthstarGameRoot()
+{
+	return g_NorthstarGameRoot.empty() ? GetNorthstarStorageRoot() : g_NorthstarGameRoot;
+}
+
+std::filesystem::path ResolveNorthstarGamePath(const std::filesystem::path& relativePath)
+{
+	if (relativePath.is_absolute())
+		throw std::invalid_argument("Northstar game paths must be relative");
+	const std::filesystem::path normalised = relativePath.lexically_normal();
+	for (const auto& part : normalised)
+	{
+		if (part == "..")
+			throw std::invalid_argument("Northstar game paths must not escape the game root");
+	}
+	return GetNorthstarGameRoot() / normalised;
 }
 
 std::filesystem::path ResolveNorthstarPath(const std::filesystem::path& relativePath, NorthstarStorageArea area)
