@@ -49,6 +49,12 @@ jobs:
           chmod +x run_slice5b_depot_tests.sh
           ./run_slice5b_depot_tests.sh
 
+      - name: Run Slice 6 tests (Native Mouse + Frame Input)
+        run: |
+          cd primedev/tests/uwp
+          chmod +x run_slice6_input_tests.sh
+          ./run_slice6_input_tests.sh
+
   # ------------------------------------------------------------------
   # UWP Build (Windows with MSVC + Windows SDK)
   # ------------------------------------------------------------------

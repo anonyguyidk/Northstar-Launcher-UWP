@@ -5,43 +5,17 @@
 #include <wrl.h>
 #include <winrt/Windows.UI.Core.h>
 
+#include "UwpInput.h"
+
 namespace northstar::uwp
 {
-	struct DiagnosticTargetRegion
-	{
-		float left;
-		float top;
-		float right;
-		float bottom;
-	};
-
-	inline constexpr DiagnosticTargetRegion kDiagnosticTargets[] = {
-		{0.05f, 0.35f, 0.31f, 0.65f},
-		{0.37f, 0.35f, 0.63f, 0.65f},
-		{0.69f, 0.35f, 0.95f, 0.65f},
-	};
-
-	struct DiagnosticInputState
-	{
-		bool northstarReady = false;
-		bool controllerConnected = false;
-		bool keyboardActive = false;
-		uint32_t mouseButtons = 0;
-		float pointerX = 0.5f;
-		float pointerY = 0.5f;
-		int hoverTarget = -1;
-		int pressedTarget = -1;
-		int lastClickedTarget = -1;
-	};
-
 	// Minimal CoreWindow presenter used to prove that the UWP shell reaches
 	// visible frame presentation independently of Northstar/game rendering.
 	class FramePresenter
 	{
 	public:
 		HRESULT Initialise(winrt::Windows::UI::Core::CoreWindow const& window);
-		HRESULT Present();
-		void SetDiagnosticInput(DiagnosticInputState const& state) { m_input = state; }
+		HRESULT Present(DiagnosticInputState const& state);
 
 	private:
 		struct ColorVertex

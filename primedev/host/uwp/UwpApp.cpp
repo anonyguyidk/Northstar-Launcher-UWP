@@ -132,30 +132,46 @@ namespace
             northstar::uwp::WriteStartupTrace("CoreApplication: Load");
         }
 
-        int TargetAt(float x, float y) const
-        {
-            for (int index = 0; index < 3; ++index)
-            {
-                const auto& region = northstar::uwp::kDiagnosticTargets[index];
-                if (x >= region.left && x <= region.right && y >= region.top && y <= region.bottom)
-                    return index;
-            }
-            return -1;
-        }
-
-        void RefreshDiagnosticInput()
+        northstar::uwp::DiagnosticInputState CurrentDiagnosticInput() const
         {
             northstar::uwp::DiagnosticInputState state;
             state.northstarReady = m_northstarReady;
             state.controllerConnected = m_controllerConnected;
             state.keyboardActive = !m_keys.empty();
-            state.mouseButtons = m_mouseButtons;
-            state.pointerX = m_pointerX;
-            state.pointerY = m_pointerY;
-            state.hoverTarget = m_hoverTarget;
-            state.pressedTarget = m_pressedTarget;
-            state.lastClickedTarget = m_lastClickedTarget;
-            m_presenter.SetDiagnosticInput(state);
+            state.mouseButtons = m_mouseState.buttons;
+            state.pointerX = m_mouseState.pointerX;
+            state.pointerY = m_mouseState.pointerY;
+            state.hoverTarget = m_mouseState.hoverTarget;
+            state.pressedTarget = m_mouseState.pressedTarget;
+            state.lastClickedTarget = m_mouseState.lastClickedTarget;
+            return state;
+        }
+
+        void ConsumeMouseFrame()
+        {
+            m_mouseState = m_mouseInput.ConsumeFrame();
+            if (m_mouseState.leftPressed && m_mouseState.pressedTarget >= 0)
+            {
+                char text[160];
+                std::snprintf(
+                    text,
+                    sizeof(text),
+                    "UI: target %d pressed at %.3f,%.3f",
+                    m_mouseState.pressedTarget + 1,
+                    m_mouseState.pointerX,
+                    m_mouseState.pointerY);
+                northstar::uwp::WriteStartupTrace(text);
+            }
+            if (m_mouseState.clickedTarget >= 0)
+            {
+                northstar::uwp::WriteStartupTrace(
+                    "UI: target " + std::to_string(m_mouseState.clickedTarget + 1) + " clicked");
+            }
+            if (m_mouseState.cancelledTarget >= 0)
+            {
+                northstar::uwp::WriteStartupTrace(
+                    "UI: target " + std::to_string(m_mouseState.cancelledTarget + 1) + " click cancelled outside target");
+            }
         }
 
         void PollController()
@@ -190,37 +206,10 @@ namespace
             }
         }
 
-        void UpdateMouseButton(uint32_t mask, bool pressed)
-        {
-            if (pressed)
-                m_mouseButtons |= mask;
-            else
-                m_mouseButtons &= ~mask;
-        }
-
         void HandleMouseDelta(int deltaX, int deltaY)
         {
             const auto bounds = m_window.Bounds();
-            if (bounds.Width > 0 && bounds.Height > 0)
-            {
-                m_pointerX = std::clamp(m_pointerX + static_cast<float>(deltaX / bounds.Width), 0.0f, 1.0f);
-                m_pointerY = std::clamp(m_pointerY + static_cast<float>(deltaY / bounds.Height), 0.0f, 1.0f);
-            }
-            m_hoverTarget = TargetAt(m_pointerX, m_pointerY);
-            if (m_rawMouseLogCount++ < 40)
-            {
-                char text[192];
-                std::snprintf(
-                    text,
-                    sizeof(text),
-                    "Input: MouseDevice delta=%d,%d normalized=%.3f,%.3f hover=%d",
-                    deltaX,
-                    deltaY,
-                    m_pointerX,
-                    m_pointerY,
-                    m_hoverTarget);
-                northstar::uwp::WriteStartupTrace(text);
-            }
+            m_mouseInput.RelativeDelta(deltaX, deltaY, bounds.Width, bounds.Height);
         }
 
         void HandlePointer(PointerEventArgs const& args, bool capture, bool release)
@@ -228,82 +217,35 @@ namespace
             const auto point = args.CurrentPoint();
             const auto position = point.Position();
             const auto bounds = m_window.Bounds();
-            if (bounds.Width > 0 && bounds.Height > 0)
-            {
-                m_pointerX = std::clamp(static_cast<float>(position.X / bounds.Width), 0.0f, 1.0f);
-                m_pointerY = std::clamp(static_cast<float>(position.Y / bounds.Height), 0.0f, 1.0f);
-            }
+            m_mouseInput.AbsolutePosition(position.X, position.Y, bounds.Width, bounds.Height);
 
             const auto properties = point.Properties();
-            UpdateMouseButton(0x01, properties.IsLeftButtonPressed());
-            UpdateMouseButton(0x02, properties.IsRightButtonPressed());
-            UpdateMouseButton(0x04, properties.IsMiddleButtonPressed());
-            UpdateMouseButton(0x08, properties.IsXButton1Pressed());
-            UpdateMouseButton(0x10, properties.IsXButton2Pressed());
+            m_mouseInput.SetButton(0x01, properties.IsLeftButtonPressed());
+            m_mouseInput.SetButton(0x02, properties.IsRightButtonPressed());
+            m_mouseInput.SetButton(0x04, properties.IsMiddleButtonPressed());
+            m_mouseInput.SetButton(0x08, properties.IsXButton1Pressed());
+            m_mouseInput.SetButton(0x10, properties.IsXButton2Pressed());
 
             // Some Xbox pointer events expose the transition only through PointerUpdateKind.
             switch (properties.PointerUpdateKind())
             {
-            case PointerUpdateKind::LeftButtonPressed: UpdateMouseButton(0x01, true); break;
-            case PointerUpdateKind::LeftButtonReleased: UpdateMouseButton(0x01, false); break;
-            case PointerUpdateKind::RightButtonPressed: UpdateMouseButton(0x02, true); break;
-            case PointerUpdateKind::RightButtonReleased: UpdateMouseButton(0x02, false); break;
-            case PointerUpdateKind::MiddleButtonPressed: UpdateMouseButton(0x04, true); break;
-            case PointerUpdateKind::MiddleButtonReleased: UpdateMouseButton(0x04, false); break;
-            case PointerUpdateKind::XButton1Pressed: UpdateMouseButton(0x08, true); break;
-            case PointerUpdateKind::XButton1Released: UpdateMouseButton(0x08, false); break;
-            case PointerUpdateKind::XButton2Pressed: UpdateMouseButton(0x10, true); break;
-            case PointerUpdateKind::XButton2Released: UpdateMouseButton(0x10, false); break;
+            case PointerUpdateKind::LeftButtonPressed: m_mouseInput.SetButton(0x01, true); break;
+            case PointerUpdateKind::LeftButtonReleased: m_mouseInput.SetButton(0x01, false); break;
+            case PointerUpdateKind::RightButtonPressed: m_mouseInput.SetButton(0x02, true); break;
+            case PointerUpdateKind::RightButtonReleased: m_mouseInput.SetButton(0x02, false); break;
+            case PointerUpdateKind::MiddleButtonPressed: m_mouseInput.SetButton(0x04, true); break;
+            case PointerUpdateKind::MiddleButtonReleased: m_mouseInput.SetButton(0x04, false); break;
+            case PointerUpdateKind::XButton1Pressed: m_mouseInput.SetButton(0x08, true); break;
+            case PointerUpdateKind::XButton1Released: m_mouseInput.SetButton(0x08, false); break;
+            case PointerUpdateKind::XButton2Pressed: m_mouseInput.SetButton(0x10, true); break;
+            case PointerUpdateKind::XButton2Released: m_mouseInput.SetButton(0x10, false); break;
             default: break;
-            }
-
-            m_hoverTarget = TargetAt(m_pointerX, m_pointerY);
-            if (capture && (m_mouseButtons & 0x01))
-            {
-                m_pressedTarget = m_hoverTarget;
-                if (m_pressedTarget >= 0)
-                {
-                    char text[160];
-                    std::snprintf(text, sizeof(text), "UI: target %d pressed at %.3f,%.3f", m_pressedTarget + 1, m_pointerX, m_pointerY);
-                    northstar::uwp::WriteStartupTrace(text);
-                }
-            }
-            if (release && properties.PointerUpdateKind() == PointerUpdateKind::LeftButtonReleased && m_pressedTarget >= 0)
-            {
-                if (m_hoverTarget == m_pressedTarget)
-                {
-                    m_lastClickedTarget = m_pressedTarget;
-                    northstar::uwp::WriteStartupTrace("UI: target " + std::to_string(m_lastClickedTarget + 1) + " clicked");
-                }
-                else
-                {
-                    northstar::uwp::WriteStartupTrace("UI: target " + std::to_string(m_pressedTarget + 1) + " click cancelled outside target");
-                }
-                m_pressedTarget = -1;
             }
 
             if (capture)
                 m_window.SetPointerCapture();
-            else if (release && m_mouseButtons == 0)
+            else if (release && m_mouseInput.Buttons() == 0)
                 m_window.ReleasePointerCapture();
-
-            if (m_pointerLogCount++ < 40)
-            {
-                char text[256];
-                std::snprintf(
-                    text,
-                    sizeof(text),
-                    "Input: pointer x=%.1f y=%.1f normalized=%.3f,%.3f buttons=0x%02X hover=%d pressed=%d last=%d",
-                    position.X,
-                    position.Y,
-                    m_pointerX,
-                    m_pointerY,
-                    m_mouseButtons,
-                    m_hoverTarget,
-                    m_pressedTarget,
-                    m_lastClickedTarget);
-                northstar::uwp::WriteStartupTrace(text);
-            }
         }
 
         void HandleKey(VirtualKey key, CorePhysicalKeyStatus const& status, bool down)
@@ -334,6 +276,19 @@ namespace
         {
             northstar::uwp::WriteStartupTrace("CoreApplication: Run entered");
             CoreWindow window = CoreWindow::GetForCurrentThread();
+
+            try
+            {
+                // Bandit Launcher UWP uses the same CoreWindow opt-out; the
+                // diagnostic cursor below is rendered by FramePresenter instead.
+                window.PointerCursor(nullptr);
+                northstar::uwp::WriteStartupTrace("Input: CoreWindow system pointer cursor hidden");
+            }
+            catch (const winrt::hresult_error& error)
+            {
+                northstar::uwp::WriteStartupTrace(
+                    "Input: hiding CoreWindow system pointer cursor failed, hr=" + HResultText(error.code()));
+            }
 
             northstar::uwp::WriteStartupTrace("Window: before Activate");
             window.Activate();
@@ -384,8 +339,10 @@ namespace
                     break;
 
                 PollController();
-                RefreshDiagnosticInput();
-                graphicsResult = m_presenter.Present();
+                // Drain each raw delta once and use this same snapshot for cursor
+                // coordinates, click hit-testing, and every drawn target.
+                ConsumeMouseFrame();
+                graphicsResult = m_presenter.Present(CurrentDiagnosticInput());
                 if (FAILED(graphicsResult))
                 {
                     northstar::uwp::WriteStartupTrace("Graphics: Present failed, hr=" + HResultText(graphicsResult));
@@ -427,7 +384,13 @@ namespace
                         const auto delta = args.MouseDelta();
                         HandleMouseDelta(delta.X, delta.Y);
                     });
-                    northstar::uwp::WriteStartupTrace("Input: MouseDevice raw delta hooks installed");
+                    northstar::uwp::WriteStartupTrace(
+                        "Input: MNK ready; relative MouseDevice deltas preferred, absolute pointer fallback enabled");
+                }
+                else
+                {
+                    northstar::uwp::WriteStartupTrace(
+                        "Input: MouseDevice unavailable; absolute CoreWindow pointer fallback enabled");
                 }
             }
             catch (const winrt::hresult_error& error)
@@ -460,23 +423,30 @@ namespace
                     "Input: wheel delta=" + std::to_string(properties.MouseWheelDelta()) +
                     (properties.IsHorizontalMouseWheel() ? " horizontal" : " vertical"));
             });
-            window.PointerCaptureLost([this](CoreWindow const&, PointerEventArgs const&) { m_mouseButtons = 0; m_pressedTarget = -1; m_hoverTarget = -1; });
+            window.PointerCaptureLost([this](CoreWindow const&, PointerEventArgs const&) {
+                m_mouseInput.ResetButtons();
+                m_mouseState.buttons = 0;
+                m_mouseState.pressedTarget = -1;
+                m_mouseState.hoverTarget = -1;
+            });
             window.Activated([this](CoreWindow const&, WindowActivatedEventArgs const& args) {
                 if (args.WindowActivationState() == CoreWindowActivationState::Deactivated)
                 {
                     m_keys.clear();
-                    m_mouseButtons = 0;
-                    m_pressedTarget = -1;
-                    m_hoverTarget = -1;
+                    m_mouseInput.ResetButtons();
+                    m_mouseState.buttons = 0;
+                    m_mouseState.pressedTarget = -1;
+                    m_mouseState.hoverTarget = -1;
                 }
             });
             window.VisibilityChanged([this](CoreWindow const&, VisibilityChangedEventArgs const& args) {
                 if (!args.Visible())
                 {
                     m_keys.clear();
-                    m_mouseButtons = 0;
-                    m_pressedTarget = -1;
-                    m_hoverTarget = -1;
+                    m_mouseInput.ResetButtons();
+                    m_mouseState.buttons = 0;
+                    m_mouseState.pressedTarget = -1;
+                    m_mouseState.hoverTarget = -1;
                 }
             });
             window.Closed([this](CoreWindow const&, CoreWindowEventArgs const&) { m_quit = true; });
@@ -486,19 +456,14 @@ namespace
         northstar::uwp::FramePresenter m_presenter;
         CoreWindow m_window{nullptr};
         MouseDevice m_mouseDevice{nullptr};
+        northstar::uwp::MouseInput m_mouseInput;
+        northstar::uwp::MouseFrameState m_mouseState;
         std::set<int> m_keys;
-        uint32_t m_mouseButtons = 0;
-        float m_pointerX = 0.5f;
-        float m_pointerY = 0.5f;
-        int m_hoverTarget = -1;
-        int m_pressedTarget = -1;
-        int m_lastClickedTarget = -1;
         bool m_controllerConnected = false;
         bool m_northstarReady = false;
         uint32_t m_controllerPacket = 0;
         int m_controllerLogCount = 0;
         int m_pointerLogCount = 0;
-        int m_rawMouseLogCount = 0;
         int m_keyboardLogCount = 0;
         bool m_quit = false;
     };

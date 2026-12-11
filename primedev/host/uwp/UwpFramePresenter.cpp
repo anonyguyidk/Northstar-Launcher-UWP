@@ -215,8 +215,12 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 		return S_OK;
 	}
 
-	HRESULT FramePresenter::Present()
+	HRESULT FramePresenter::Present(DiagnosticInputState const& state)
 	{
+		// Take one immutable input snapshot for the complete draw/present cycle.
+		// Cursor rendering and target hover/press/click visuals therefore cannot
+		// observe different native pointer samples within the same frame.
+		m_input = state;
 		if (!m_context || !m_swapChain || !m_renderTarget || !m_vertexBuffer)
 			return E_FAIL;
 
