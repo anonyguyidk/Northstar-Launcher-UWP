@@ -9,10 +9,12 @@
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap uap3 uap4 uap5 uap10 rescap">
 
+  <!-- Xbox Dev Mode routes native USB mouse input to Microsoft.MicrosoftEdge.*
+       package identities, matching JavaUWP's tested native-mouse package. -->
   <Identity
-    Name="NorthstarLauncher"
+    Name="Microsoft.MicrosoftEdge.NorthstarLauncher"
     Version="__PACKAGE_VERSION__"
-    Publisher="CN=NorthstarUwpDev"
+    Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
     ProcessorArchitecture="x64" />
 
   <Properties>

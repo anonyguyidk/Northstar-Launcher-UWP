@@ -129,6 +129,8 @@ jobs:
           $manifest = Get-Content "primedev/uwp/AppxManifest.xml" -Raw
           $manifest = $manifest -replace '__PACKAGE_VERSION__', $pkgVersion
           $manifest | Set-Content "$layoutDir/AppxManifest.xml" -Encoding UTF8
+          $packagePublisher = ([xml]$manifest).Package.Identity.Publisher
+          if (-not $packagePublisher) { throw "Package publisher is missing from AppxManifest.xml" }
 
           # Generate minimal placeholder assets (required by manifest)
           $pngBytes = [Convert]::FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
@@ -153,7 +155,7 @@ jobs:
           $securePassword = ConvertTo-SecureString -String $certPassword -Force -AsPlainText
           $cert = New-SelfSignedCertificate `
             -Type Custom `
-            -Subject "CN=NorthstarUwpDev" `
+            -Subject $packagePublisher `
             -KeyUsage DigitalSignature `
             -KeyAlgorithm RSA `
             -KeyLength 2048 `

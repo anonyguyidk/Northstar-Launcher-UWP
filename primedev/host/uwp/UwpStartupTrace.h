@@ -4,6 +4,7 @@
 #include <winrt/Windows.Storage.h>
 
 #include <cstdio>
+#include <ctime>
 #include <cwchar>
 #include <filesystem>
 #include <fstream>
@@ -24,8 +25,14 @@ namespace northstar::uwp
 	{
 		try
 		{
+			const std::time_t now = std::time(nullptr);
+			std::tm utc{};
+			gmtime_s(&utc, &now);
+			char timestamp[32]{};
+			std::strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%SZ", &utc);
+
 			std::ofstream trace(GetStartupTracePath(), std::ios::app);
-			trace << milestone << '\n';
+			trace << '[' << timestamp << "] " << milestone << '\n';
 			trace.flush();
 			trace.close();
 		}
