@@ -18,6 +18,7 @@
 #if defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Storage.h>
+#include <winrt/Windows.Storage.FileProperties.h>
 #include <winrt/Windows.Storage.Streams.h>
 #endif
 
