@@ -75,6 +75,8 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+          # Select the Store CRT and UWP SDK library paths (vcvarsall x64 uwp), not desktop VCRUNTIME/MSVCP.
+          uwp: true
 
       - name: Configure UWP Build (CMake)
         shell: cmd
@@ -169,6 +171,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "SignTool failed with exit code $LASTEXITCODE" }
           Write-Host "Signed MSIX: $msixOut"
 
+          # Xbox Dev Mode needs the matching Store CRT framework installed as a dependency alongside our package.
+          $vcLibsSource = "C:\Program Files (x86)\Microsoft SDKs\Windows Kits\10\ExtensionSDKs\Microsoft.VCLibs\14.0\Appx\Retail\x64\Microsoft.VCLibs.x64.14.00.appx"
+          if (-not (Test-Path $vcLibsSource)) { throw "Store CRT dependency not found: $vcLibsSource" }
+          Copy-Item $vcLibsSource "primedev/build-uwp/Microsoft.VCLibs.x64.14.00.appx" -Force
+          Write-Host "Included Store CRT dependency: Microsoft.VCLibs.x64.14.00.appx"
+
       - name: Upload UWP Build Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -188,6 +196,7 @@ jobs:
           path: |
             primedev/build-uwp/*.msix
             primedev/build-uwp/*_DevCert.cer
+            primedev/build-uwp/Microsoft.VCLibs.x64.14.00.appx
           retention-days: 14
           if-no-files-found: error
 

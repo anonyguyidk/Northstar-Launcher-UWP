@@ -60,6 +60,9 @@ if(NORTHSTAR_UWP)
     add_executable(NorthstarUwpHost "host/uwp/UwpApp.cpp")
     target_compile_definitions(NorthstarUwpHost PRIVATE NORTHSTAR_UWP_APPCONTAINER=1 WINAPI_FAMILY=WINAPI_FAMILY_PC_APP)
     target_link_libraries(NorthstarUwpHost PRIVATE NorthstarDLL windowsapp.lib runtimeobject.lib)
+    # Required for Xbox Dev Mode UWP activation: stamp the PE as an AppContainer executable, matching a Visual Studio
+    # UWP build. Without this the shell can fail before wWinMain and before the LocalFolder entry trace is created.
+    target_link_options(NorthstarUwpHost PRIVATE /APPCONTAINER)
     # Ensure the EXE is placed alongside the DLL in the build output
     set_target_properties(NorthstarUwpHost PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/game"
