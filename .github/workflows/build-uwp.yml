@@ -55,6 +55,12 @@ jobs:
           chmod +x run_slice6_input_tests.sh
           ./run_slice6_input_tests.sh
 
+      - name: Run Slice 7 tests (Launcher UI + Navigation)
+        run: |
+          cd primedev/tests/uwp
+          chmod +x run_slice7_launcher_ui_tests.sh
+          ./run_slice7_launcher_ui_tests.sh
+
   # ------------------------------------------------------------------
   # UWP Build (Windows with MSVC + Windows SDK)
   # ------------------------------------------------------------------

@@ -6,56 +6,13 @@
 
 namespace northstar::uwp
 {
-	struct DiagnosticTargetRegion
-	{
-		float left;
-		float top;
-		float right;
-		float bottom;
-	};
-
-	inline constexpr DiagnosticTargetRegion kDiagnosticTargets[] = {
-		{0.05f, 0.35f, 0.31f, 0.65f},
-		{0.37f, 0.35f, 0.63f, 0.65f},
-		{0.69f, 0.35f, 0.95f, 0.65f},
-	};
-
-	struct DiagnosticInputState
-	{
-		bool northstarReady = false;
-		bool controllerConnected = false;
-		bool keyboardActive = false;
-		uint32_t mouseButtons = 0;
-		float pointerX = 0.5f;
-		float pointerY = 0.5f;
-		int hoverTarget = -1;
-		int pressedTarget = -1;
-		int lastClickedTarget = -1;
-	};
-
-	inline int DiagnosticTargetAt(float x, float y)
-	{
-		for (int index = 0; index < 3; ++index)
-		{
-			const auto& region = kDiagnosticTargets[index];
-			if (x >= region.left && x <= region.right && y >= region.top && y <= region.bottom)
-				return index;
-		}
-		return -1;
-	}
-
 	struct MouseFrameState
 	{
 		uint32_t buttons = 0;
 		float pointerX = 0.5f;
 		float pointerY = 0.5f;
-		int hoverTarget = -1;
-		int pressedTarget = -1;
-		int lastClickedTarget = -1;
 		bool leftPressed = false;
 		bool leftReleased = false;
-		int clickedTarget = -1;
-		int cancelledTarget = -1;
 	};
 
 	// Native MouseDevice callbacks can arrive independently of CoreWindow pointer
@@ -107,8 +64,6 @@ namespace northstar::uwp
 			m_buttons = 0;
 			m_leftPressed = false;
 			m_leftReleased = false;
-			m_pressedTarget = -1;
-			m_hoverTarget = -1;
 		}
 
 		MouseFrameState ConsumeFrame()
@@ -118,33 +73,13 @@ namespace northstar::uwp
 			m_pointerY = std::clamp(m_pointerY + m_pendingY, 0.0f, 1.0f);
 			m_pendingX = 0.0f;
 			m_pendingY = 0.0f;
-			m_hoverTarget = DiagnosticTargetAt(m_pointerX, m_pointerY);
 
 			MouseFrameState frame;
-			frame.leftPressed = m_leftPressed;
-			frame.leftReleased = m_leftReleased;
-			if (m_leftPressed)
-				m_pressedTarget = m_hoverTarget;
-			if (m_leftReleased && m_pressedTarget >= 0)
-			{
-				if (m_hoverTarget == m_pressedTarget)
-				{
-					m_lastClickedTarget = m_pressedTarget;
-					frame.clickedTarget = m_pressedTarget;
-				}
-				else
-				{
-					frame.cancelledTarget = m_pressedTarget;
-				}
-				m_pressedTarget = -1;
-			}
-
 			frame.buttons = m_buttons;
 			frame.pointerX = m_pointerX;
 			frame.pointerY = m_pointerY;
-			frame.hoverTarget = m_hoverTarget;
-			frame.pressedTarget = m_pressedTarget;
-			frame.lastClickedTarget = m_lastClickedTarget;
+			frame.leftPressed = m_leftPressed;
+			frame.leftReleased = m_leftReleased;
 			m_leftPressed = false;
 			m_leftReleased = false;
 			return frame;
@@ -178,8 +113,5 @@ namespace northstar::uwp
 		uint32_t m_buttons = 0;
 		bool m_leftPressed = false;
 		bool m_leftReleased = false;
-		int m_hoverTarget = -1;
-		int m_pressedTarget = -1;
-		int m_lastClickedTarget = -1;
 	};
 } // namespace northstar::uwp

@@ -5,7 +5,6 @@
 #include <cstdio>
 #include <cstdint>
 
-using northstar::uwp::DiagnosticTargetAt;
 using northstar::uwp::MouseInput;
 
 namespace
@@ -50,15 +49,13 @@ namespace
 
 int main()
 {
-	TEST("cursor starts centered with coherent empty hit-test state")
+	TEST("cursor starts centered with no buttons held")
 	{
 		MouseInput input;
 		const auto frame = input.ConsumeFrame();
 		ASSERT(NearlyEqual(frame.pointerX, 0.5f));
 		ASSERT(NearlyEqual(frame.pointerY, 0.5f));
-		ASSERT(frame.hoverTarget == DiagnosticTargetAt(frame.pointerX, frame.pointerY));
 		ASSERT(frame.buttons == 0);
-		ASSERT(frame.pressedTarget == -1);
 	}
 	END_TEST();
 
@@ -124,7 +121,7 @@ int main()
 	}
 	END_TEST();
 
-	TEST("press and release use the same frame coordinates as hover")
+	TEST("press and release edges survive a shared frame")
 	{
 		MouseInput input;
 		input.AbsolutePosition(180.0f, 400.0f, 1000.0f, 800.0f);
@@ -134,32 +131,26 @@ int main()
 		ASSERT(frame.leftPressed);
 		ASSERT(frame.leftReleased);
 		ASSERT(frame.buttons == 0);
-		ASSERT(frame.hoverTarget == 0);
-		ASSERT(frame.clickedTarget == frame.hoverTarget);
-		ASSERT(frame.lastClickedTarget == 0);
-		ASSERT(frame.pressedTarget == -1);
 	}
 	END_TEST();
 
-	TEST("release outside cancels against the presented frame hit-test")
+	TEST("release uses raw coordinates instead of a stale absolute sample")
 	{
 		MouseInput input;
 		input.AbsolutePosition(180.0f, 400.0f, 1000.0f, 800.0f);
 		input.SetButton(0x01, true);
-		auto frame = input.ConsumeFrame();
-		ASSERT(frame.pressedTarget == 0);
+		input.ConsumeFrame();
 		input.RelativeDelta(620, 0, 1000.0f, 800.0f);
 		input.AbsolutePosition(180.0f, 400.0f, 1000.0f, 800.0f); // stale coalesced sample
 		input.SetButton(0x01, false);
-		frame = input.ConsumeFrame();
-		ASSERT(frame.hoverTarget == 2);
-		ASSERT(frame.cancelledTarget == 0);
-		ASSERT(frame.clickedTarget == -1);
-		ASSERT(frame.pressedTarget == -1);
+		const auto frame = input.ConsumeFrame();
+		ASSERT(NearlyEqual(frame.pointerX, 0.8f));
+		ASSERT(NearlyEqual(frame.pointerY, 0.5f));
+		ASSERT(frame.leftReleased);
 	}
 	END_TEST();
 
-	TEST("button edges are consumed once while non-left buttons persist")
+	TEST("button edges drain once while non-left buttons persist")
 	{
 		MouseInput input;
 		input.SetButton(0x01, true);
@@ -172,11 +163,10 @@ int main()
 		ASSERT(!frame.leftPressed);
 		ASSERT(!frame.leftReleased);
 		ASSERT(frame.buttons == 0x03);
-		ASSERT(frame.pressedTarget == frame.hoverTarget);
 	}
 	END_TEST();
 
-	TEST("capture loss clears buttons and pressed hover state")
+	TEST("capture loss clears buttons and pending edges")
 	{
 		MouseInput input;
 		input.AbsolutePosition(180.0f, 400.0f, 1000.0f, 800.0f);
@@ -185,8 +175,6 @@ int main()
 		input.ResetButtons();
 		const auto frame = input.ConsumeFrame();
 		ASSERT(frame.buttons == 0);
-		ASSERT(frame.pressedTarget == -1);
-		ASSERT(frame.hoverTarget == 0);
 		ASSERT(!frame.leftPressed);
 		ASSERT(!frame.leftReleased);
 	}

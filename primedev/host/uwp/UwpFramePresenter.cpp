@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <iterator>
 
 namespace northstar::uwp
@@ -31,6 +33,90 @@ float4 PSMain(VertexOutput input) : SV_TARGET
     return input.color;
 }
 )";
+
+		struct Glyph
+		{
+			char character;
+			uint8_t rows[7];
+		};
+
+		// Compact 5x7 uppercase font. Text is batched into the same vertex buffer
+		// as panels and controls, so no texture framework or per-glyph draw is needed.
+		constexpr Glyph kGlyphs[] = {
+			{'A', {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}},
+			{'B', {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E}},
+			{'C', {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E}},
+			{'D', {0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E}},
+			{'E', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F}},
+			{'F', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10}},
+			{'G', {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F}},
+			{'H', {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}},
+			{'I', {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E}},
+			{'J', {0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C}},
+			{'K', {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11}},
+			{'L', {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F}},
+			{'M', {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11}},
+			{'N', {0x11, 0x19, 0x19, 0x15, 0x13, 0x13, 0x11}},
+			{'O', {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}},
+			{'P', {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10}},
+			{'Q', {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D}},
+			{'R', {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11}},
+			{'S', {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E}},
+			{'T', {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}},
+			{'U', {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}},
+			{'V', {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04}},
+			{'W', {0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A}},
+			{'X', {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11}},
+			{'Y', {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04}},
+			{'Z', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F}},
+			{'0', {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}},
+			{'1', {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E}},
+			{'2', {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F}},
+			{'3', {0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E}},
+			{'4', {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}},
+			{'5', {0x1F, 0x10, 0x10, 0x1E, 0x01, 0x01, 0x1E}},
+			{'6', {0x0E, 0x10, 0x10, 0x1E, 0x11, 0x11, 0x0E}},
+			{'7', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08}},
+			{'8', {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}},
+			{'9', {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x01, 0x0E}},
+			{':', {0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00}},
+			{'.', {0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C}},
+			{',', {0x00, 0x00, 0x00, 0x00, 0x0C, 0x04, 0x08}},
+			{'-', {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00}},
+			{'_', {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F}},
+			{'/', {0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10}},
+			{'\\', {0x10, 0x08, 0x08, 0x04, 0x02, 0x02, 0x01}},
+			{'+', {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00}},
+			{'[', {0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E}},
+			{']', {0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E}},
+			{'(', {0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02}},
+			{')', {0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08}},
+			{'<', {0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02}},
+			{'>', {0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08}},
+			{'=', {0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00}},
+			{'!', {0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04}},
+			{'?', {0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04}},
+		};
+		constexpr uint8_t kUnknownGlyph[7] = {0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04};
+
+		const uint8_t* GlyphRows(char character)
+		{
+			for (const auto& glyph : kGlyphs)
+			{
+				if (glyph.character == character)
+					return glyph.rows;
+			}
+			return kUnknownGlyph;
+		}
+
+		constexpr float kWhite[] = {0.92f, 0.96f, 1.0f, 1.0f};
+		constexpr float kMuted[] = {0.48f, 0.60f, 0.72f, 1.0f};
+		constexpr float kAccent[] = {0.20f, 0.88f, 0.62f, 1.0f};
+		constexpr float kBlue[] = {0.20f, 0.55f, 0.95f, 1.0f};
+		constexpr float kPanel[] = {0.045f, 0.085f, 0.14f, 1.0f};
+		constexpr float kPanelBorder[] = {0.10f, 0.19f, 0.29f, 1.0f};
+		constexpr float kButton[] = {0.075f, 0.14f, 0.22f, 1.0f};
+		constexpr float kDark[] = {0.01f, 0.02f, 0.035f, 1.0f};
 	}
 
 	HRESULT FramePresenter::Initialise(winrt::Windows::UI::Core::CoreWindow const& window)
@@ -70,8 +156,6 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 		description.Height = static_cast<UINT>(window.Bounds().Height);
 		try
 		{
-			// Xbox CoreWindow uses view pixels, not necessarily the TV's physical
-			// output size. Render at the actual HDMI mode to avoid upscale blur.
 			auto hdmi = winrt::Windows::Graphics::Display::Core::HdmiDisplayInformation::GetForCurrentView();
 			if (hdmi)
 			{
@@ -85,7 +169,6 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 		}
 		catch (...)
 		{
-			// Non-Xbox fallback uses the CoreWindow's raw-pixel scale.
 			const double scale = winrt::Windows::Graphics::Display::DisplayInformation::GetForCurrentView().RawPixelsPerViewPixel();
 			description.Width = static_cast<UINT>(std::lround(window.Bounds().Width * scale));
 			description.Height = static_cast<UINT>(std::lround(window.Bounds().Height * scale));
@@ -133,7 +216,7 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 		HRESULT hr = D3DCompile(
 			kShaderSource,
 			sizeof(kShaderSource),
-			"NorthstarDiagnosticUI",
+			"NorthstarLauncherUI",
 			nullptr,
 			nullptr,
 			"VSMain",
@@ -166,7 +249,7 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 		hr = D3DCompile(
 			kShaderSource,
 			sizeof(kShaderSource),
-			"NorthstarDiagnosticUI",
+			"NorthstarLauncherUI",
 			nullptr,
 			nullptr,
 			"PSMain",
@@ -177,65 +260,121 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 			errors.GetAddressOf());
 		if (FAILED(hr))
 			return hr;
-		hr = m_device->CreatePixelShader(
-			pixelBytecode->GetBufferPointer(), pixelBytecode->GetBufferSize(), nullptr, m_pixelShader.GetAddressOf());
+		hr = m_device->CreatePixelShader(pixelBytecode->GetBufferPointer(), pixelBytecode->GetBufferSize(), nullptr, m_pixelShader.GetAddressOf());
 		if (FAILED(hr))
 			return hr;
 
+		m_vertexCapacity = 32768;
+		m_vertices.reserve(m_vertexCapacity);
 		D3D11_BUFFER_DESC bufferDescription{};
-		bufferDescription.ByteWidth = sizeof(ColorVertex) * 6;
+		bufferDescription.ByteWidth = sizeof(ColorVertex) * m_vertexCapacity;
 		bufferDescription.Usage = D3D11_USAGE_DYNAMIC;
 		bufferDescription.BindFlags = D3D11_BIND_VERTEX_BUFFER;
 		bufferDescription.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
 		return m_device->CreateBuffer(&bufferDescription, nullptr, m_vertexBuffer.GetAddressOf());
 	}
 
-	HRESULT FramePresenter::DrawQuad(DiagnosticTargetRegion const& region, const float color[4])
+	void FramePresenter::DrawQuad(LauncherRegion const& region, const float color[4])
 	{
 		const float left = region.left * 2.0f - 1.0f;
 		const float right = region.right * 2.0f - 1.0f;
 		const float top = 1.0f - region.top * 2.0f;
 		const float bottom = 1.0f - region.bottom * 2.0f;
-		const ColorVertex vertices[] = {
-			{left, top, color[0], color[1], color[2], color[3]},
-			{right, top, color[0], color[1], color[2], color[3]},
-			{left, bottom, color[0], color[1], color[2], color[3]},
-			{left, bottom, color[0], color[1], color[2], color[3]},
-			{right, top, color[0], color[1], color[2], color[3]},
-			{right, bottom, color[0], color[1], color[2], color[3]},
-		};
+		m_vertices.insert(
+			m_vertices.end(),
+			{
+				{left, top, color[0], color[1], color[2], color[3]},
+				{right, top, color[0], color[1], color[2], color[3]},
+				{left, bottom, color[0], color[1], color[2], color[3]},
+				{left, bottom, color[0], color[1], color[2], color[3]},
+				{right, top, color[0], color[1], color[2], color[3]},
+				{right, bottom, color[0], color[1], color[2], color[3]},
+			});
+	}
+
+	float FramePresenter::TextWidth(std::string_view text, float height) const
+	{
+		if (text.empty() || m_viewport.Width <= 0.0f || m_viewport.Height <= 0.0f)
+			return 0.0f;
+		const float pixelWidth = (height / 7.0f) * (m_viewport.Height / m_viewport.Width);
+		return (text.size() * 6 - 1) * pixelWidth;
+	}
+
+	void FramePresenter::DrawText(std::string_view text, float x, float y, float height, const float color[4])
+	{
+		if (m_viewport.Width <= 0.0f || m_viewport.Height <= 0.0f)
+			return;
+		const float pixelHeight = height / 7.0f;
+		const float pixelWidth = pixelHeight * (m_viewport.Height / m_viewport.Width);
+		for (const char character : text)
+		{
+			if (character != ' ')
+			{
+				const uint8_t* rows = GlyphRows(character);
+				for (uint32_t row = 0; row < 7; ++row)
+				{
+					for (uint32_t column = 0; column < 5; ++column)
+					{
+						if ((rows[row] & (0x10U >> column)) == 0)
+							continue;
+						DrawQuad(
+							{x + column * pixelWidth,
+							 y + row * pixelHeight,
+							 x + (column + 1) * pixelWidth,
+							 y + (row + 1) * pixelHeight},
+							color);
+					}
+				}
+			}
+			x += pixelWidth * 6.0f;
+		}
+	}
+
+	void FramePresenter::DrawTextCentered(std::string_view text, float centerX, float y, float height, const float color[4])
+	{
+		DrawText(text, centerX - TextWidth(text, height) * 0.5f, y, height, color);
+	}
+
+	HRESULT FramePresenter::FlushVertices()
+	{
+		if (m_vertices.empty())
+			return S_OK;
+		if (m_vertices.size() > m_vertexCapacity)
+		{
+			m_vertexCapacity = static_cast<UINT>((m_vertices.size() + 32767) / 32768 * 32768);
+			D3D11_BUFFER_DESC description{};
+			description.ByteWidth = sizeof(ColorVertex) * m_vertexCapacity;
+			description.Usage = D3D11_USAGE_DYNAMIC;
+			description.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+			description.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+			Microsoft::WRL::ComPtr<ID3D11Buffer> expandedBuffer;
+			const HRESULT createResult = m_device->CreateBuffer(&description, nullptr, expandedBuffer.GetAddressOf());
+			if (FAILED(createResult))
+				return createResult;
+			m_vertexBuffer = expandedBuffer;
+		}
 
 		D3D11_MAPPED_SUBRESOURCE mapped{};
 		const HRESULT hr = m_context->Map(m_vertexBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
 		if (FAILED(hr))
 			return hr;
-		memcpy(mapped.pData, vertices, sizeof(vertices));
+		memcpy(mapped.pData, m_vertices.data(), m_vertices.size() * sizeof(ColorVertex));
 		m_context->Unmap(m_vertexBuffer.Get(), 0);
-		m_context->Draw(6, 0);
+		const UINT stride = sizeof(ColorVertex);
+		const UINT offset = 0;
+		m_context->IASetVertexBuffers(0, 1, m_vertexBuffer.GetAddressOf(), &stride, &offset);
+		m_context->Draw(static_cast<UINT>(m_vertices.size()), 0);
 		return S_OK;
 	}
 
-	HRESULT FramePresenter::Present(DiagnosticInputState const& state)
+	HRESULT FramePresenter::Present(LauncherUiState const& state)
 	{
-		// Take one immutable input snapshot for the complete draw/present cycle.
-		// Cursor rendering and target hover/press/click visuals therefore cannot
-		// observe different native pointer samples within the same frame.
 		m_input = state;
 		if (!m_context || !m_swapChain || !m_renderTarget || !m_vertexBuffer)
 			return E_FAIL;
+		m_vertices.clear();
 
-		float clearColor[] = {0.025f, 0.075f, 0.16f, 1.0f};
-		if (m_input.northstarReady)
-			clearColor[1] += 0.025f;
-		if (m_input.controllerConnected)
-			clearColor[1] += 0.04f;
-		if (m_input.keyboardActive)
-		{
-			clearColor[0] = 0.12f;
-			clearColor[1] = 0.11f;
-			clearColor[2] = 0.025f;
-		}
-
+		float clearColor[] = {0.018f, 0.035f, 0.065f, 1.0f};
 		m_context->OMSetRenderTargets(1, m_renderTarget.GetAddressOf(), nullptr);
 		m_context->ClearRenderTargetView(m_renderTarget.Get(), clearColor);
 		m_context->RSSetViewports(1, &m_viewport);
@@ -243,75 +382,78 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 		m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 		m_context->VSSetShader(m_vertexShader.Get(), nullptr, 0);
 		m_context->PSSetShader(m_pixelShader.Get(), nullptr, 0);
-		const UINT stride = sizeof(ColorVertex);
-		const UINT offset = 0;
-		m_context->IASetVertexBuffers(0, 1, m_vertexBuffer.GetAddressOf(), &stride, &offset);
 
-		const float targetColors[3][4] = {
-			{0.08f, 0.48f, 0.18f, 1.0f},
-			{0.08f, 0.24f, 0.62f, 1.0f},
-			{0.72f, 0.32f, 0.06f, 1.0f},
+		auto panel = [this](LauncherRegion const& region) {
+			DrawQuad({region.left - 0.002f, region.top - 0.003f, region.right + 0.002f, region.bottom + 0.003f}, kPanelBorder);
+			DrawQuad(region, kPanel);
 		};
-		for (int index = 0; index < 3; ++index)
-		{
-			const bool hovered = m_input.hoverTarget == index;
-			const bool pressed = m_input.pressedTarget == index;
-			const bool clicked = m_input.lastClickedTarget == index;
-			const float borderColor[] = {
-				clicked ? 1.0f : hovered ? 0.85f : 0.16f,
-				clicked ? 0.85f : hovered ? 0.85f : 0.16f,
-				clicked ? 0.05f : hovered ? 0.85f : 0.16f,
-				1.0f};
-			const auto region = kDiagnosticTargets[index];
-			const float expansion = pressed ? 0.012f : 0.006f;
-			const DiagnosticTargetRegion border{
-				(std::max)(0.0f, region.left - expansion),
-				(std::max)(0.0f, region.top - expansion),
-				(std::min)(1.0f, region.right + expansion),
-				(std::min)(1.0f, region.bottom + expansion)};
-			HRESULT hr = DrawQuad(border, borderColor);
-			if (FAILED(hr))
-				return hr;
 
-			float fill[4] = {
-				targetColors[index][0],
-				targetColors[index][1],
-				targetColors[index][2],
-				1.0f};
-			if (pressed || hovered)
-			{
-				fill[0] = (std::min)(1.0f, fill[0] * 1.35f);
-				fill[1] = (std::min)(1.0f, fill[1] * 1.35f);
-				fill[2] = (std::min)(1.0f, fill[2] * 1.35f);
-			}
-			hr = DrawQuad(region, fill);
-			if (FAILED(hr))
-				return hr;
+		DrawText("NORTHSTAR LAUNCHER", 0.05f, 0.055f, 0.048f, kWhite);
+		DrawText("XBOX DEV MODE // CONTROLLER + KEYBOARD + MOUSE", 0.052f, 0.125f, 0.018f, kMuted);
+		DrawText("SLICE 7", 0.855f, 0.065f, 0.026f, kAccent);
+		DrawText(m_input.controllerConnected ? "GAMEPAD READY" : "GAMEPAD --", 0.79f, 0.115f, 0.018f,
+			m_input.controllerConnected ? kAccent : kMuted);
+
+		panel({0.05f, 0.19f, 0.48f, 0.44f});
+		DrawText("GAME STORAGE", 0.075f, 0.22f, 0.024f, kMuted);
+		DrawText(m_input.storageReady ? "READY" : "NOT CONFIGURED", 0.075f, 0.285f, 0.034f,
+			m_input.storageReady ? kAccent : kWhite);
+		DrawText("DIRECTORY PICKER + DRIVE SCAN", 0.075f, 0.36f, 0.017f, kMuted);
+		DrawText("CEMU-UWP ROUTE // SLICE 8", 0.075f, 0.395f, 0.017f, kBlue);
+
+		panel({0.05f, 0.47f, 0.48f, 0.72f});
+		DrawText("NORTHSTAR RUNTIME", 0.075f, 0.50f, 0.024f, kMuted);
+		DrawText(m_input.northstarReady ? "DLL READY" : (m_input.hostOnly ? "HOST ONLY" : "DLL NOT READY"),
+			0.075f, 0.565f, 0.034f, m_input.northstarReady ? kAccent : kWhite);
+		DrawText("LAUNCH REQUIRES STORAGE + DLL", 0.075f, 0.64f, 0.017f, kMuted);
+		DrawText(m_input.LaunchAvailable() ? "LAUNCH GATE: READY" : "LAUNCH GATE: LOCKED",
+			0.075f, 0.675f, 0.017f, m_input.LaunchAvailable() ? kAccent : kBlue);
+
+		DrawText("LAUNCHER CONTROLS", 0.575f, 0.21f, 0.024f, kMuted);
+		const char* labels[] = {"CONFIGURE STORAGE", "LAUNCH NORTHSTAR", "RUN DIAGNOSTICS"};
+		const char* hints[] = {"SLICE 8", m_input.LaunchAvailable() ? "READY" : "LOCKED", "LOCALSTATE"};
+		for (uint32_t index = 0; index < kLauncherControlCount; ++index)
+		{
+			const bool focused = m_input.focusedControl == static_cast<int>(index);
+			const bool hovered = m_input.hoverControl == static_cast<int>(index);
+			const bool pressed = m_input.pressedControl == static_cast<int>(index);
+			const bool available = index != 1 || m_input.LaunchAvailable();
+			const float expansion = pressed ? 0.006f : 0.003f;
+			auto region = kLauncherControls[index];
+			const LauncherRegion border{region.left - expansion, region.top - expansion, region.right + expansion, region.bottom + expansion};
+			DrawQuad(border, focused ? kAccent : (hovered ? kBlue : kPanelBorder));
+			DrawQuad(region, pressed ? kPanelBorder : kButton);
+			DrawText(labels[index], region.left + 0.025f, region.top + 0.023f, 0.024f, available ? kWhite : kMuted);
+			DrawText(hints[index], region.left + 0.025f, region.top + 0.065f, 0.015f,
+				focused ? kAccent : (available ? kMuted : kBlue));
+			if (focused)
+				DrawText(">", region.right - 0.035f, region.top + 0.035f, 0.027f, kAccent);
 		}
 
-		// Cursor marker: outer dark edge plus a bright center. Its center color
-		// mirrors the last successfully clicked target for a simple visual readout.
-		const float halfSize = 0.020f;
-		const DiagnosticTargetRegion cursorOuter{
-			(std::max)(0.0f, m_input.pointerX - halfSize),
-			(std::max)(0.0f, m_input.pointerY - halfSize),
-			(std::min)(1.0f, m_input.pointerX + halfSize),
-			(std::min)(1.0f, m_input.pointerY + halfSize)};
-		const float dark[] = {0.0f, 0.0f, 0.0f, 1.0f};
-		HRESULT hr = DrawQuad(cursorOuter, dark);
-		if (FAILED(hr))
-			return hr;
-		const float innerSize = halfSize * 0.65f;
-		const DiagnosticTargetRegion cursorInner{
-			(std::max)(0.0f, m_input.pointerX - innerSize),
-			(std::max)(0.0f, m_input.pointerY - innerSize),
-			(std::min)(1.0f, m_input.pointerX + innerSize),
-			(std::min)(1.0f, m_input.pointerY + innerSize)};
-		const float defaultCursor[] = {1.0f, 1.0f, 1.0f, 1.0f};
-		const float* cursorColor = m_input.lastClickedTarget >= 0 ? targetColors[m_input.lastClickedTarget] : defaultCursor;
-		hr = DrawQuad(cursorInner, cursorColor);
-		if (FAILED(hr))
-			return hr;
+		panel({0.05f, 0.755f, 0.95f, 0.895f});
+		DrawText("STATUS / LOCALSTATE", 0.075f, 0.78f, 0.018f, kMuted);
+		DrawText(m_input.statusMessage, 0.075f, 0.818f, 0.019f, kWhite);
+		DrawText("LOCALSTATE\\NORTHSTARUWPHOST-ENTRY.LOG", 0.075f, 0.856f, 0.015f, kBlue);
+		DrawText("D-PAD / STICK / ARROWS: NAVIGATE    A / ENTER: CONFIRM    MOUSE: HOVER + CLICK    B: NO SUSPEND",
+			0.05f, 0.935f, 0.015f, kMuted);
+
+		const float halfSize = 0.012f;
+		DrawQuad(
+			{(std::max)(0.0f, m_input.mouse.pointerX - halfSize),
+			 (std::max)(0.0f, m_input.mouse.pointerY - halfSize),
+			 (std::min)(1.0f, m_input.mouse.pointerX + halfSize),
+			 (std::min)(1.0f, m_input.mouse.pointerY + halfSize)},
+			kDark);
+		DrawQuad(
+			{(std::max)(0.0f, m_input.mouse.pointerX - halfSize * 0.55f),
+			 (std::max)(0.0f, m_input.mouse.pointerY - halfSize * 0.55f),
+			 (std::min)(1.0f, m_input.mouse.pointerX + halfSize * 0.55f),
+			 (std::min)(1.0f, m_input.mouse.pointerY + halfSize * 0.55f)},
+			kWhite);
+
+		const HRESULT flushResult = FlushVertices();
+		if (FAILED(flushResult))
+			return flushResult;
 		return m_swapChain->Present(1, 0);
 	}
 } // namespace northstar::uwp

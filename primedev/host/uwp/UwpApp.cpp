@@ -42,6 +42,8 @@ using winrt::Windows::UI::Core::VisibilityChangedEventArgs;
 using winrt::Windows::UI::Core::WindowActivatedEventArgs;
 using winrt::Windows::UI::Core::CorePhysicalKeyStatus;
 using winrt::Windows::UI::Core::CoreWindowActivationState;
+using winrt::Windows::UI::Core::SystemNavigationManager;
+using winrt::Windows::UI::Core::BackRequestedEventArgs;
 using winrt::Windows::UI::Input::PointerPointProperties;
 using winrt::Windows::UI::Input::PointerUpdateKind;
 using winrt::Windows::Devices::Input::MouseDevice;
@@ -132,46 +134,66 @@ namespace
             northstar::uwp::WriteStartupTrace("CoreApplication: Load");
         }
 
-        northstar::uwp::DiagnosticInputState CurrentDiagnosticInput() const
+        void HandleAction(northstar::uwp::LauncherAction action)
         {
-            northstar::uwp::DiagnosticInputState state;
-            state.northstarReady = m_northstarReady;
-            state.controllerConnected = m_controllerConnected;
-            state.keyboardActive = !m_keys.empty();
-            state.mouseButtons = m_mouseState.buttons;
-            state.pointerX = m_mouseState.pointerX;
-            state.pointerY = m_mouseState.pointerY;
-            state.hoverTarget = m_mouseState.hoverTarget;
-            state.pressedTarget = m_mouseState.pressedTarget;
-            state.lastClickedTarget = m_mouseState.lastClickedTarget;
-            return state;
+            using northstar::uwp::LauncherAction;
+            switch (action)
+            {
+            case LauncherAction::ConfigureStorage:
+                m_ui.SetStatus("STORAGE PICKER ARRIVES IN SLICE 8. NO DIRECTORY SELECTED.");
+                northstar::uwp::WriteStartupTrace("UI: storage configuration requested; Slice 8 picker/drive scanner pending");
+                break;
+            case LauncherAction::LaunchNorthstar:
+                if (!m_storageReady)
+                {
+                    m_ui.SetStatus("LAUNCH LOCKED: CONFIGURE GAME STORAGE FIRST.");
+                    northstar::uwp::WriteStartupTrace("UI: Northstar launch blocked; game storage is not configured");
+                }
+                else if (!m_northstarReady)
+                {
+                    m_ui.SetStatus("LAUNCH LOCKED: NORTHSTARDLL.DLL IS NOT READY.");
+                    northstar::uwp::WriteStartupTrace("UI: Northstar launch blocked; NorthstarDLL.dll is not ready");
+                }
+                else
+                {
+                    m_ui.SetStatus("NORTHSTAR RUNTIME READY. LAUNCH REQUEST RECORDED.");
+                    northstar::uwp::WriteStartupTrace("UI: gated Northstar launch requested; storage and DLL ready");
+                }
+                break;
+            case LauncherAction::RunDiagnostics:
+            {
+                m_ui.SetStatus("DIAGNOSTICS WRITTEN TO LOCALSTATE. INPUT ROUTES ACTIVE.");
+                char text[320];
+                std::snprintf(
+                    text,
+                    sizeof(text),
+                    "UI: diagnostic trigger storage=%s northstar=%s controller=%s keyboard=%s cursor=%.3f,%.3f",
+                    m_storageReady ? "ready" : "not-configured",
+                    m_northstarReady ? "ready" : "not-ready",
+                    m_controllerConnected ? "connected" : "disconnected",
+                    !m_keys.empty() ? "active" : "idle",
+                    m_ui.State().mouse.pointerX,
+                    m_ui.State().mouse.pointerY);
+                northstar::uwp::WriteStartupTrace(text);
+                break;
+            }
+            case LauncherAction::None:
+            default: break;
+            }
         }
 
         void ConsumeMouseFrame()
         {
-            m_mouseState = m_mouseInput.ConsumeFrame();
-            if (m_mouseState.leftPressed && m_mouseState.pressedTarget >= 0)
-            {
-                char text[160];
-                std::snprintf(
-                    text,
-                    sizeof(text),
-                    "UI: target %d pressed at %.3f,%.3f",
-                    m_mouseState.pressedTarget + 1,
-                    m_mouseState.pointerX,
-                    m_mouseState.pointerY);
-                northstar::uwp::WriteStartupTrace(text);
-            }
-            if (m_mouseState.clickedTarget >= 0)
-            {
-                northstar::uwp::WriteStartupTrace(
-                    "UI: target " + std::to_string(m_mouseState.clickedTarget + 1) + " clicked");
-            }
-            if (m_mouseState.cancelledTarget >= 0)
-            {
-                northstar::uwp::WriteStartupTrace(
-                    "UI: target " + std::to_string(m_mouseState.cancelledTarget + 1) + " click cancelled outside target");
-            }
+            m_ui.ApplyMouse(m_mouseInput.ConsumeFrame());
+            const auto action = m_ui.TakeAction();
+            if (action != northstar::uwp::LauncherAction::None)
+                HandleAction(action);
+        }
+
+        void SyncLauncherState()
+        {
+            m_ui.SetHostStatus(m_storageReady, m_northstarReady, !m_northstarReady);
+            m_ui.SetInputStatus(m_controllerConnected, !m_keys.empty());
         }
 
         void PollController()
@@ -184,26 +206,61 @@ namespace
                 northstar::uwp::WriteStartupTrace(
                     std::string("Input: controller ") + (connected ? "connected" : "disconnected"));
             }
-            if (!connected || state.dwPacketNumber == m_controllerPacket)
-                return;
-
-            m_controllerPacket = state.dwPacketNumber;
-            if (m_controllerLogCount++ < 24)
+            if (!connected)
             {
-                char text[256];
-                std::snprintf(
-                    text,
-                    sizeof(text),
-                    "Input: controller buttons=0x%04X lx=%.2f ly=%.2f rx=%.2f ry=%.2f lt=%.2f rt=%.2f",
-                    state.Gamepad.wButtons,
-                    state.Gamepad.sThumbLX / 32767.0,
-                    state.Gamepad.sThumbLY / 32767.0,
-                    state.Gamepad.sThumbRX / 32767.0,
-                    state.Gamepad.sThumbRY / 32767.0,
-                    state.Gamepad.bLeftTrigger / 255.0,
-                    state.Gamepad.bRightTrigger / 255.0);
-                northstar::uwp::WriteStartupTrace(text);
+                m_controllerDirection = 0;
+                m_controllerA = false;
+                return;
             }
+
+            if (state.dwPacketNumber != m_controllerPacket)
+            {
+                m_controllerPacket = state.dwPacketNumber;
+                if (m_controllerLogCount++ < 24)
+                {
+                    char text[256];
+                    std::snprintf(
+                        text,
+                        sizeof(text),
+                        "Input: controller buttons=0x%04X lx=%.2f ly=%.2f rx=%.2f ry=%.2f lt=%.2f rt=%.2f",
+                        state.Gamepad.wButtons,
+                        state.Gamepad.sThumbLX / 32767.0,
+                        state.Gamepad.sThumbLY / 32767.0,
+                        state.Gamepad.sThumbRX / 32767.0,
+                        state.Gamepad.sThumbRY / 32767.0,
+                        state.Gamepad.bLeftTrigger / 255.0,
+                        state.Gamepad.bRightTrigger / 255.0);
+                    northstar::uwp::WriteStartupTrace(text);
+                }
+            }
+
+            const auto& gamepad = state.Gamepad;
+            const bool aDown = (gamepad.wButtons & XINPUT_GAMEPAD_A) != 0;
+            if (aDown && !m_controllerA)
+                HandleAction(m_ui.ConfirmFocused());
+            m_controllerA = aDown;
+
+            const bool up = (gamepad.wButtons & XINPUT_GAMEPAD_DPAD_UP) != 0 || gamepad.sThumbLY > 24576;
+            const bool down = (gamepad.wButtons & XINPUT_GAMEPAD_DPAD_DOWN) != 0 || gamepad.sThumbLY < -24576;
+            const bool left = (gamepad.wButtons & XINPUT_GAMEPAD_DPAD_LEFT) != 0 || gamepad.sThumbLX < -24576;
+            const bool right = (gamepad.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) != 0 || gamepad.sThumbLX > 24576;
+            const int direction = up ? -1 : (down ? 1 : (left ? -1 : (right ? 1 : 0)));
+            const ULONGLONG now = GetTickCount64();
+            if (direction != m_controllerDirection)
+            {
+                m_controllerDirection = direction;
+                if (direction != 0)
+                    m_ui.Navigate(direction);
+                m_controllerNextRepeat = now + 350;
+            }
+            else if (direction != 0 && now >= m_controllerNextRepeat)
+            {
+                m_ui.Navigate(direction);
+                m_controllerNextRepeat = now + 100;
+            }
+
+            // B is handled through SystemNavigationManager below, matching
+            // Cemu-UWP: do not let the Xbox shell navigate away and suspend us.
         }
 
         void HandleMouseDelta(int deltaX, int deltaY)
@@ -326,7 +383,7 @@ namespace
             }
             northstar::uwp::WriteStartupTrace("Graphics: D3D11 device and CoreWindow swapchain created");
             northstar::uwp::WriteStartupTrace(
-                std::string("Launcher: storage=ready northstar=") + (m_northstarReady ? "ready" : "host-only") +
+                std::string("Launcher: storage=not-configured northstar=") + (m_northstarReady ? "ready" : "host-only") +
                 " auth=not-checked graphics=ready");
 
             CoreDispatcher dispatcher = window.Dispatcher();
@@ -342,7 +399,8 @@ namespace
                 // Drain each raw delta once and use this same snapshot for cursor
                 // coordinates, click hit-testing, and every drawn target.
                 ConsumeMouseFrame();
-                graphicsResult = m_presenter.Present(CurrentDiagnosticInput());
+                SyncLauncherState();
+                graphicsResult = m_presenter.Present(m_ui.State());
                 if (FAILED(graphicsResult))
                 {
                     northstar::uwp::WriteStartupTrace("Graphics: Present failed, hr=" + HResultText(graphicsResult));
@@ -397,12 +455,30 @@ namespace
             {
                 northstar::uwp::WriteStartupTrace("Input: MouseDevice initialization failed, hr=" + HResultText(error.code()));
             }
+            // Match Cemu-UWP's Xbox host: B/Back belongs to the launcher, not
+            // to shell navigation that would suspend the running application.
+            SystemNavigationManager::GetForCurrentView().BackRequested(
+                [](IInspectable const&, BackRequestedEventArgs const& args) {
+                    args.Handled(true);
+                    northstar::uwp::WriteStartupTrace("Input: B/Back handled by launcher; shell suspension prevented");
+                });
             window.KeyDown([this](CoreWindow const&, KeyEventArgs const& args) {
                 HandleKey(args.VirtualKey(), args.KeyStatus(), true);
-                if (args.VirtualKey() == VirtualKey::Escape)
+                switch (args.VirtualKey())
                 {
+                case VirtualKey::Up:
+                case VirtualKey::Left: m_ui.Navigate(-1); break;
+                case VirtualKey::Down:
+                case VirtualKey::Right: m_ui.Navigate(1); break;
+                case VirtualKey::Enter:
+                    if (args.KeyStatus().RepeatCount == 1)
+                        HandleAction(m_ui.ConfirmFocused());
+                    break;
+                case VirtualKey::Escape:
                     m_quit = true;
                     CoreApplication::Exit();
+                    break;
+                default: break;
                 }
             });
             window.KeyUp([this](CoreWindow const&, KeyEventArgs const& args) {
@@ -425,18 +501,16 @@ namespace
             });
             window.PointerCaptureLost([this](CoreWindow const&, PointerEventArgs const&) {
                 m_mouseInput.ResetButtons();
-                m_mouseState.buttons = 0;
-                m_mouseState.pressedTarget = -1;
-                m_mouseState.hoverTarget = -1;
+                m_ui.ResetMouseButtons();
             });
             window.Activated([this](CoreWindow const&, WindowActivatedEventArgs const& args) {
                 if (args.WindowActivationState() == CoreWindowActivationState::Deactivated)
                 {
                     m_keys.clear();
                     m_mouseInput.ResetButtons();
-                    m_mouseState.buttons = 0;
-                    m_mouseState.pressedTarget = -1;
-                    m_mouseState.hoverTarget = -1;
+                    m_ui.ResetMouseButtons();
+                    m_controllerDirection = 0;
+                    m_controllerA = false;
                 }
             });
             window.VisibilityChanged([this](CoreWindow const&, VisibilityChangedEventArgs const& args) {
@@ -444,24 +518,29 @@ namespace
                 {
                     m_keys.clear();
                     m_mouseInput.ResetButtons();
-                    m_mouseState.buttons = 0;
-                    m_mouseState.pressedTarget = -1;
-                    m_mouseState.hoverTarget = -1;
+                    m_ui.ResetMouseButtons();
+                    m_controllerDirection = 0;
+                    m_controllerA = false;
                 }
             });
             window.Closed([this](CoreWindow const&, CoreWindowEventArgs const&) { m_quit = true; });
-            northstar::uwp::WriteStartupTrace("Input: CoreWindow keyboard and native pointer hooks installed");
+            northstar::uwp::WriteStartupTrace(
+                "Input: launcher navigation ready; D-pad/stick/arrows navigate, A/Enter confirm, B/Back handled without suspension");
         }
 
         northstar::uwp::FramePresenter m_presenter;
         CoreWindow m_window{nullptr};
         MouseDevice m_mouseDevice{nullptr};
         northstar::uwp::MouseInput m_mouseInput;
-        northstar::uwp::MouseFrameState m_mouseState;
+        northstar::uwp::LauncherUiModel m_ui;
         std::set<int> m_keys;
         bool m_controllerConnected = false;
         bool m_northstarReady = false;
+        bool m_storageReady = false;
         uint32_t m_controllerPacket = 0;
+        int m_controllerDirection = 0;
+        bool m_controllerA = false;
+        ULONGLONG m_controllerNextRepeat = 0;
         int m_controllerLogCount = 0;
         int m_pointerLogCount = 0;
         int m_keyboardLogCount = 0;
