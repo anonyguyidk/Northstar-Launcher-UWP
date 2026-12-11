@@ -15,7 +15,9 @@
 #ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 
 #include "UwpStartupTrace.h"
+#include "UwpFramePresenter.h"
 
+#include <cstdio>
 #include <string>
 
 using namespace winrt;
@@ -34,6 +36,13 @@ namespace
     InitialiseFn s_initialise = nullptr;
     ClearDeviceFn s_clearDevice = nullptr;
     ClearDeviceFn s_clearContext = nullptr;
+
+    std::string HResultText(HRESULT value)
+    {
+        char text[16]{};
+        std::snprintf(text, sizeof(text), "0x%08lX", static_cast<unsigned long>(value));
+        return text;
+    }
 
     HMODULE LoadNorthstarModule()
     {
@@ -131,10 +140,39 @@ namespace
             northstar::uwp::WriteStartupTrace("Host-only: NorthstarDLL loading and game hooks skipped");
 #endif
 
+            northstar::uwp::WriteStartupTrace("Graphics: before D3D11 device and CoreWindow swapchain creation");
+            HRESULT graphicsResult = m_presenter.Initialise(window);
+            if (FAILED(graphicsResult))
+            {
+                northstar::uwp::WriteStartupTrace("Graphics: initialization failed, hr=" + HResultText(graphicsResult));
+                CoreApplication::Exit();
+                return;
+            }
+            northstar::uwp::WriteStartupTrace("Graphics: D3D11 device and CoreWindow swapchain created");
+
             CoreDispatcher dispatcher = window.Dispatcher();
-            northstar::uwp::WriteStartupTrace("Window: before ProcessEvents(ProcessUntilQuit)");
-            dispatcher.ProcessEvents(CoreProcessEventsOption::ProcessUntilQuit);
-            northstar::uwp::WriteStartupTrace("Window: after ProcessEvents(ProcessUntilQuit)");
+            northstar::uwp::WriteStartupTrace("Window: entering frame presentation loop");
+            bool firstFrame = true;
+            while (!m_quit)
+            {
+                dispatcher.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
+                if (m_quit)
+                    break;
+
+                graphicsResult = m_presenter.Present();
+                if (FAILED(graphicsResult))
+                {
+                    northstar::uwp::WriteStartupTrace("Graphics: Present failed, hr=" + HResultText(graphicsResult));
+                    CoreApplication::Exit();
+                    return;
+                }
+                if (firstFrame)
+                {
+                    firstFrame = false;
+                    northstar::uwp::WriteStartupTrace("Graphics: first frame presented");
+                }
+            }
+            northstar::uwp::WriteStartupTrace("Window: frame presentation loop exited");
         }
 
         void Uninitialize()
@@ -147,24 +185,24 @@ namespace
             northstar::uwp::WriteStartupTrace("Northstar: D3D cleanup completed");
         }
 
-        void OnWindowCreated(CoreWindow const& window)
-        {
-            northstar::uwp::WriteStartupTrace("Window: OnWindowCreated");
-            window.KeyDown([](CoreWindow const&, KeyEventArgs const& args) {
-                if (args.VirtualKey() == VirtualKey::Escape)
-                {
-                    CoreApplication::Exit();
-                }
-            });
-        }
-
         void OnDisplayInformationChanged(DisplayInformation const&, IInspectable const&) {}
 
         // Required by IFrameworkView
-        void SetWindow(CoreWindow const&)
+        void SetWindow(CoreWindow const& window)
         {
             northstar::uwp::WriteStartupTrace("Window: SetWindow");
+            window.KeyDown([this](CoreWindow const&, KeyEventArgs const& args) {
+                if (args.VirtualKey() == VirtualKey::Escape)
+                {
+                    m_quit = true;
+                    CoreApplication::Exit();
+                }
+            });
+            window.Closed([this](CoreWindow const&, CoreWindowEventArgs const&) { m_quit = true; });
         }
+
+        northstar::uwp::FramePresenter m_presenter;
+        bool m_quit = false;
     };
 }
 
