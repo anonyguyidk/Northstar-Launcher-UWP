@@ -129,6 +129,17 @@ namespace
             northstar::uwp::WriteStartupTrace("CoreApplication: Load");
         }
 
+        int TargetAt(float x, float y) const
+        {
+            for (int index = 0; index < 3; ++index)
+            {
+                const auto& region = northstar::uwp::kDiagnosticTargets[index];
+                if (x >= region.left && x <= region.right && y >= region.top && y <= region.bottom)
+                    return index;
+            }
+            return -1;
+        }
+
         void RefreshDiagnosticInput()
         {
             northstar::uwp::DiagnosticInputState state;
@@ -138,6 +149,9 @@ namespace
             state.mouseButtons = m_mouseButtons;
             state.pointerX = m_pointerX;
             state.pointerY = m_pointerY;
+            state.hoverTarget = m_hoverTarget;
+            state.pressedTarget = m_pressedTarget;
+            state.lastClickedTarget = m_lastClickedTarget;
             m_presenter.SetDiagnosticInput(state);
         }
 
@@ -182,6 +196,7 @@ namespace
                 m_pointerX = std::clamp(static_cast<float>(position.X / bounds.Width), 0.0f, 1.0f);
                 m_pointerY = std::clamp(static_cast<float>(position.Y / bounds.Height), 0.0f, 1.0f);
             }
+            m_hoverTarget = TargetAt(m_pointerX, m_pointerY);
         }
 
         void UpdateMouseButton(uint32_t mask, bool pressed)
@@ -226,6 +241,31 @@ namespace
             default: break;
             }
 
+            m_hoverTarget = TargetAt(m_pointerX, m_pointerY);
+            if (capture && (m_mouseButtons & 0x01))
+            {
+                m_pressedTarget = m_hoverTarget;
+                if (m_pressedTarget >= 0)
+                {
+                    char text[160];
+                    std::snprintf(text, sizeof(text), "UI: target %d pressed at %.3f,%.3f", m_pressedTarget + 1, m_pointerX, m_pointerY);
+                    northstar::uwp::WriteStartupTrace(text);
+                }
+            }
+            if (release && properties.PointerUpdateKind() == PointerUpdateKind::LeftButtonReleased && m_pressedTarget >= 0)
+            {
+                if (m_hoverTarget == m_pressedTarget)
+                {
+                    m_lastClickedTarget = m_pressedTarget;
+                    northstar::uwp::WriteStartupTrace("UI: target " + std::to_string(m_lastClickedTarget + 1) + " clicked");
+                }
+                else
+                {
+                    northstar::uwp::WriteStartupTrace("UI: target " + std::to_string(m_pressedTarget + 1) + " click cancelled outside target");
+                }
+                m_pressedTarget = -1;
+            }
+
             if (capture)
                 m_window.SetPointerCapture();
             else if (release && m_mouseButtons == 0)
@@ -233,16 +273,19 @@ namespace
 
             if (m_pointerLogCount++ < 40)
             {
-                char text[192];
+                char text[256];
                 std::snprintf(
                     text,
                     sizeof(text),
-                    "Input: pointer x=%.1f y=%.1f normalized=%.3f,%.3f buttons=0x%02X",
+                    "Input: pointer x=%.1f y=%.1f normalized=%.3f,%.3f buttons=0x%02X hover=%d pressed=%d last=%d",
                     position.X,
                     position.Y,
                     m_pointerX,
                     m_pointerY,
-                    m_mouseButtons);
+                    m_mouseButtons,
+                    m_hoverTarget,
+                    m_pressedTarget,
+                    m_lastClickedTarget);
                 northstar::uwp::WriteStartupTrace(text);
             }
         }
@@ -386,12 +429,14 @@ namespace
                     "Input: wheel delta=" + std::to_string(properties.MouseWheelDelta()) +
                     (properties.IsHorizontalMouseWheel() ? " horizontal" : " vertical"));
             });
-            window.PointerCaptureLost([this](CoreWindow const&, PointerEventArgs const&) { m_mouseButtons = 0; });
+            window.PointerCaptureLost([this](CoreWindow const&, PointerEventArgs const&) { m_mouseButtons = 0; m_pressedTarget = -1; m_hoverTarget = -1; });
             window.Activated([this](CoreWindow const&, WindowActivatedEventArgs const& args) {
                 if (args.WindowActivationState() == CoreWindowActivationState::Deactivated)
                 {
                     m_keys.clear();
                     m_mouseButtons = 0;
+                    m_pressedTarget = -1;
+                    m_hoverTarget = -1;
                 }
             });
             window.VisibilityChanged([this](CoreWindow const&, VisibilityChangedEventArgs const& args) {
@@ -399,6 +444,8 @@ namespace
                 {
                     m_keys.clear();
                     m_mouseButtons = 0;
+                    m_pressedTarget = -1;
+                    m_hoverTarget = -1;
                 }
             });
             window.Closed([this](CoreWindow const&, CoreWindowEventArgs const&) { m_quit = true; });
@@ -411,6 +458,9 @@ namespace
         uint32_t m_mouseButtons = 0;
         float m_pointerX = 0.5f;
         float m_pointerY = 0.5f;
+        int m_hoverTarget = -1;
+        int m_pressedTarget = -1;
+        int m_lastClickedTarget = -1;
         bool m_controllerConnected = false;
         bool m_northstarReady = false;
         uint32_t m_controllerPacket = 0;
