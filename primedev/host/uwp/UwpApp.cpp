@@ -170,8 +170,9 @@ namespace
 
 int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
-    // ApplicationData/WinRT tracing requires the apartment to be initialized first.
-    winrt::init_apartment(winrt::apartment_type::single_threaded);
+    // CoreApplication requires an MTA on Xbox Dev Mode; STA fails with RPC_E_WRONG_THREAD (0x80010106).
+    // ApplicationData/WinRT tracing still runs after apartment initialization.
+    winrt::init_apartment();
     SetUnhandledExceptionFilter(northstar::uwp::ForwardUnhandledException);
     northstar::uwp::WriteStartupTrace("wWinMain: entered");
 
