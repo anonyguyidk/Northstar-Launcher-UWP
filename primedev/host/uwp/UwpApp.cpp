@@ -20,12 +20,19 @@
 #include <cstdio>
 #include <string>
 
-using namespace winrt;
-using namespace Windows::ApplicationModel::Core;
-using namespace Windows::UI::Core;
-using namespace Windows::Foundation;
-using namespace Windows::Graphics::Display;
-using namespace Windows::System;
+using winrt::hstring;
+using winrt::Windows::Foundation::IInspectable;
+using winrt::Windows::ApplicationModel::Core::CoreApplication;
+using winrt::Windows::ApplicationModel::Core::CoreApplicationView;
+using winrt::Windows::ApplicationModel::Core::IFrameworkView;
+using winrt::Windows::ApplicationModel::Core::IFrameworkViewSource;
+using winrt::Windows::UI::Core::CoreDispatcher;
+using winrt::Windows::UI::Core::CoreProcessEventsOption;
+using winrt::Windows::UI::Core::CoreWindow;
+using winrt::Windows::UI::Core::CoreWindowEventArgs;
+using winrt::Windows::UI::Core::KeyEventArgs;
+using winrt::Windows::Graphics::Display::DisplayInformation;
+using winrt::Windows::System::VirtualKey;
 
 namespace
 {
@@ -96,7 +103,7 @@ namespace
         return true;
     }
 
-    struct App : implements<App, IFrameworkViewSource, IFrameworkView>
+    struct App : winrt::implements<App, IFrameworkViewSource, IFrameworkView>
     {
         IFrameworkView CreateView() { return *this; }
 
