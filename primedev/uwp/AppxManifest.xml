@@ -13,7 +13,7 @@
   <Identity
     Name="NorthstarLauncher"
     Version="__PACKAGE_VERSION__"
-    Publisher="CN=NorthstarLauncher"
+    Publisher="CN=NorthstarUwpDev"
     ProcessorArchitecture="x64" />
 
   <Properties>

@@ -100,14 +100,19 @@ jobs:
           echo "--- Build tree ---"
           tree /f /a
 
-      - name: Package UWP App as MSIX (unsigned)
+      - name: Package and sign UWP App as MSIX
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+
           # Version for package identity (major.minor.build.revision)
           $pkgVersion = "0.0.${{ github.run_number }}.0"
           $packageName = "NorthstarLauncher_${pkgVersion}_x64"
           $layoutDir = "primedev/build-uwp/msix-layout"
           $msixOut = "primedev/build-uwp/${packageName}.msix"
+          $certBase = "primedev/build-uwp/${packageName}_DevCert"
+          $pfxFile = "${certBase}.pfx"
+          $cerFile = "${certBase}.cer"
 
           # Clean and create layout directory
           if (Test-Path $layoutDir) { Remove-Item -Recurse -Force $layoutDir }
@@ -118,27 +123,51 @@ jobs:
           Copy-Item "primedev/build-uwp/game/Northstar.dll" "$layoutDir/NorthstarDLL.dll" -Force
           Copy-Item "primedev/build-uwp/game/NorthstarUwpHost.exe" "$layoutDir/" -Force
 
-          # Process manifest: substitute version
+          # Process manifest: substitute version. Publisher must match the certificate subject.
           $manifest = Get-Content "primedev/uwp/AppxManifest.xml" -Raw
           $manifest = $manifest -replace '__PACKAGE_VERSION__', $pkgVersion
           $manifest | Set-Content "$layoutDir/AppxManifest.xml" -Encoding UTF8
 
           # Generate minimal placeholder assets (required by manifest)
-          # 1x1 transparent PNG (44x44, 150x150, 310x150, 310x310, 620x300 splash, 50x50 store)
           $pngBytes = [Convert]::FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
           @("Square44x44Logo.png","Square150x150Logo.png","Wide310x150Logo.png","Square310x310Logo.png","SplashScreen.png","StoreLogo.png") | ForEach-Object {
               [IO.File]::WriteAllBytes("$layoutDir/Assets/$_", $pngBytes)
           }
 
-          # Run MakeAppx.exe to create the MSIX (unsigned)
-          $makeAppx = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.22621.0\x64\MakeAppx.exe"
-          if (-not (Test-Path $makeAppx)) {
-              # Fallback: find latest Windows SDK MakeAppx (prefer x64)
-              $makeAppx = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "MakeAppx.exe" | Where-Object { $_.FullName -like "*\x64\*" } | Sort-Object {$_.Directory.Name} -Descending | Select-Object -First 1).FullName
-          }
+          # Locate x64 Windows SDK packaging and signing tools.
+          $sdkBin = "C:\Program Files (x86)\Windows Kits\10\bin"
+          $makeAppx = (Get-ChildItem $sdkBin -Recurse -Filter "MakeAppx.exe" | Where-Object { $_.FullName -like "*\x64\*" } | Sort-Object {$_.Directory.Name} -Descending | Select-Object -First 1).FullName
+          $signTool = (Get-ChildItem $sdkBin -Recurse -Filter "SignTool.exe" | Where-Object { $_.FullName -like "*\x64\*" } | Sort-Object {$_.Directory.Name} -Descending | Select-Object -First 1).FullName
+          if (-not $makeAppx -or -not $signTool) { throw "Could not locate x64 MakeAppx.exe and SignTool.exe" }
           Write-Host "Using MakeAppx: $makeAppx"
+          Write-Host "Using SignTool: $signTool"
+
           & $makeAppx pack /d "$layoutDir" /p "$msixOut" /o /l
+          if ($LASTEXITCODE -ne 0) { throw "MakeAppx failed with exit code $LASTEXITCODE" }
           Write-Host "Created unsigned MSIX: $msixOut"
+
+          # Generate a local development code-signing certificate without prompts.
+          $certPassword = "test"
+          $securePassword = ConvertTo-SecureString -String $certPassword -Force -AsPlainText
+          $cert = New-SelfSignedCertificate `
+            -Type Custom `
+            -Subject "CN=NorthstarUwpDev" `
+            -KeyUsage DigitalSignature `
+            -KeyAlgorithm RSA `
+            -KeyLength 2048 `
+            -KeyExportPolicy Exportable `
+            -FriendlyName "NorthstarUwpDev" `
+            -CertStoreLocation "Cert:\CurrentUser\My" `
+            -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3") `
+            -NotAfter (Get-Date).AddYears(1)
+          $cert | Export-PfxCertificate -FilePath $pfxFile -Password $securePassword | Out-Null
+          $cert | Export-Certificate -Type CERT -FilePath $cerFile | Out-Null
+          Write-Host "Generated development PFX and public CER for $($cert.Subject)"
+
+          # Sign non-interactively; do not append a second signature or contact a timestamp server.
+          & $signTool sign /fd SHA256 /f "$pfxFile" /p "$certPassword" "$msixOut"
+          if ($LASTEXITCODE -ne 0) { throw "SignTool failed with exit code $LASTEXITCODE" }
+          Write-Host "Signed MSIX: $msixOut"
 
       - name: Upload UWP Build Artifacts
         uses: actions/upload-artifact@v4
@@ -158,8 +187,9 @@ jobs:
           name: northstar-uwp-msix-${{ github.sha }}
           path: |
             primedev/build-uwp/*.msix
+            primedev/build-uwp/*_DevCert.cer
           retention-days: 14
-          if-no-files-found: warn
+          if-no-files-found: error
 
       - name: Upload Build Logs
         if: always()
