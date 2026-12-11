@@ -22,7 +22,7 @@ namespace northstar::uwp
 			try
 			{
 				PasswordVault vault;
-				const auto credential = vault.Retrieve(winrt::to_hstring(resource), winrt::to_hstring(name));
+				const auto credential = vault.Retrieve(winrt::hstring(resource), winrt::hstring(name));
 				return winrt::to_string(credential.Password());
 			}
 			catch (...)
@@ -36,13 +36,13 @@ namespace northstar::uwp
 			PasswordVault vault;
 			try
 			{
-				vault.Remove(vault.Retrieve(winrt::to_hstring(resource), winrt::to_hstring(name)));
+				vault.Remove(vault.Retrieve(winrt::hstring(resource), winrt::hstring(name)));
 			}
 			catch (...)
 			{
 			}
 			if (!value.empty())
-				vault.Add(PasswordCredential(winrt::to_hstring(resource), winrt::to_hstring(name), winrt::to_hstring(value)));
+				vault.Add(PasswordCredential(winrt::hstring(resource), winrt::hstring(name), winrt::to_hstring(value)));
 		}
 
 		std::string LocalFolderPath()
