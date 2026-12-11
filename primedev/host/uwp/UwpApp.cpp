@@ -35,10 +35,34 @@ namespace
     ClearDeviceFn s_clearDevice = nullptr;
     ClearDeviceFn s_clearContext = nullptr;
 
+    HMODULE LoadNorthstarModule()
+    {
+        __try
+        {
+            return LoadPackagedLibrary(L"NorthstarDLL.dll", 0);
+        }
+        __except (northstar::uwp::WriteExceptionTrace("LoadPackagedLibrary/DllMain", GetExceptionInformation()))
+        {
+            return nullptr;
+        }
+    }
+
+    bool InitialiseNorthstarModule()
+    {
+        __try
+        {
+            return s_initialise();
+        }
+        __except (northstar::uwp::WriteExceptionTrace("NorthstarUwpHostInitialise", GetExceptionInformation()))
+        {
+            return false;
+        }
+    }
+
     bool LoadNorthstar()
     {
         northstar::uwp::WriteStartupTrace("DLL: before LoadPackagedLibrary(NorthstarDLL.dll)");
-        s_northstarModule = LoadPackagedLibrary(L"NorthstarDLL.dll", 0);
+        s_northstarModule = LoadNorthstarModule();
         if (!s_northstarModule)
         {
             northstar::uwp::WriteStartupTrace(
@@ -94,9 +118,15 @@ namespace
             }
 
             northstar::uwp::WriteStartupTrace("Northstar: before NorthstarUwpHostInitialise");
-            const bool started = s_initialise();
+            const bool started = InitialiseNorthstarModule();
             northstar::uwp::WriteStartupTrace(
                 std::string("Northstar: after NorthstarUwpHostInitialise, started=") + (started ? "true" : "false"));
+            if (!started)
+            {
+                // Do not continue with a partially initialized module after an SEH/failure.
+                CoreApplication::Exit();
+                return;
+            }
 #else
             northstar::uwp::WriteStartupTrace("Host-only: NorthstarDLL loading and game hooks skipped");
 #endif
@@ -142,6 +172,7 @@ int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
     // ApplicationData/WinRT tracing requires the apartment to be initialized first.
     winrt::init_apartment(winrt::apartment_type::single_threaded);
+    SetUnhandledExceptionFilter(northstar::uwp::ForwardUnhandledException);
     northstar::uwp::WriteStartupTrace("wWinMain: entered");
 
     northstar::uwp::WriteStartupTrace("CoreApplication: before Run");

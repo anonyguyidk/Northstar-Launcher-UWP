@@ -3,6 +3,9 @@
 #include "core/memalloc.h"
 #include "core/vanilla.h"
 #include "config/profile.h"
+#ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
+#include "host/uwp/UwpStartupTrace.h"
+#endif
 #include "plugins/plugins.h"
 #include "plugins/pluginmanager.h"
 #include "util/version.h"
@@ -24,6 +27,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 {
 	NOTE_UNUSED(hModule);
 	NOTE_UNUSED(lpReserved);
+#ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
+	__try
+	{
+#endif
 	switch (ul_reason_for_call)
 	{
 	case DLL_PROCESS_ATTACH:
@@ -34,6 +41,13 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 	case DLL_PROCESS_DETACH:
 		break;
 	}
+#ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
+	}
+	__except (northstar::uwp::WriteExceptionTrace("NorthstarDLL DllMain", GetExceptionInformation()))
+	{
+		return FALSE;
+	}
+#endif
 
 	return TRUE;
 }

@@ -78,6 +78,18 @@ namespace
 		// location an AppContainer is guaranteed to have.
 		return PathFromWinrtString(winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path());
 	}
+
+	bool InitialiseNorthstarWithSeh()
+	{
+		__try
+		{
+			return InitialiseNorthstar();
+		}
+		__except (northstar::uwp::WriteExceptionTrace("InitialiseNorthstar/game hooks", GetExceptionInformation()))
+		{
+			return false;
+		}
+	}
 } // namespace
 
 extern "C" __declspec(dllexport) bool NorthstarUwpHostBootstrapStorage()
@@ -122,7 +134,7 @@ extern "C" __declspec(dllexport) bool NorthstarUwpHostInitialise()
 	// and false when Northstar was already initialised, so the return value
 	// doubles as "this call started Northstar".
 	northstar::uwp::WriteStartupTrace("Northstar: before InitialiseNorthstar/game hooks");
-	const bool bStartedNorthstar = InitialiseNorthstar();
+	const bool bStartedNorthstar = InitialiseNorthstarWithSeh();
 	northstar::uwp::WriteStartupTrace("Northstar: after InitialiseNorthstar/game hooks");
 
 	// The Squirrel managers are created by InitialiseNorthstar(), so the

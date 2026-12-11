@@ -177,6 +177,18 @@ jobs:
           Copy-Item $vcLibsSource "primedev/build-uwp/Microsoft.VCLibs.x64.14.00.appx" -Force
           Write-Host "Included Store CRT dependency: Microsoft.VCLibs.x64.14.00.appx"
 
+      - name: Verify UWP Symbols
+        shell: pwsh
+        run: |
+          $symbols = @(
+            "primedev/build-uwp/game/NorthstarUwpHost.pdb",
+            "primedev/build-uwp/game/Northstar.pdb"
+          )
+          foreach ($symbol in $symbols) {
+            if (-not (Test-Path $symbol)) { throw "Required symbol file missing: $symbol" }
+            Write-Host "Symbol file ready: $symbol"
+          }
+
       - name: Upload UWP Build Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -185,6 +197,7 @@ jobs:
             primedev/build-uwp/**/*.dll
             primedev/build-uwp/**/*.exe
             primedev/build-uwp/**/*.lib
+            # EXE/DLL symbols needed to resolve SEH exception RVAs.
             primedev/build-uwp/**/*.pdb
           retention-days: 14
           if-no-files-found: warn
