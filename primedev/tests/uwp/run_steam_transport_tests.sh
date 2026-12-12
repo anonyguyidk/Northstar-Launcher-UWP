@@ -8,27 +8,27 @@ BINARY="$BUILD_DIR/steam_transport_tests"
 
 mkdir -p -- "$BUILD_DIR"
 
-CORE="$REPO_ROOT/primedev/core"
-
 g++ -std=c++20 -Wall -Wextra -Werror -pedantic \
     -I"$REPO_ROOT/primedev" \
+    -I"$REPO_ROOT/primedev/core" \
+    -fsanitize=address -fno-omit-frame-pointer \
     "$SCRIPT_DIR/steam_transport_tests.cpp" \
-    "$CORE/steam_crypto.cpp" \
-    "$CORE/steam_rsa.cpp" \
-    "$CORE/steam_protobuf.cpp" \
-    "$CORE/steam_deflate.cpp" \
-    "$CORE/steam_lzma.cpp" \
-    "$CORE/steam_zip.cpp" \
-    "$CORE/steam_zstd.cpp" \
-    "$CORE/steam_socket.cpp" \
-    "$CORE/steam_pics_parser.cpp" \
-    "$CORE/steam_cm_client.cpp" \
-    "$CORE/steam_manifest_parser.cpp" \
-    "$CORE/steam_chunk_transform.cpp" \
-    "$CORE/steam_cdn_client.cpp" \
-    "$CORE/steam_http_curl.cpp" \
-    "$CORE/steam_depot_transport.cpp" \
-    -o "$BINARY"
+    "$REPO_ROOT/primedev/core/steam_crypto.cpp" \
+    "$REPO_ROOT/primedev/core/steam_rsa.cpp" \
+    "$REPO_ROOT/primedev/core/steam_protobuf.cpp" \
+    "$REPO_ROOT/primedev/core/steam_deflate.cpp" \
+    "$REPO_ROOT/primedev/core/steam_lzma.cpp" \
+    "$REPO_ROOT/primedev/core/steam_zip.cpp" \
+    "$REPO_ROOT/primedev/core/steam_zstd.cpp" \
+    "$REPO_ROOT/primedev/core/steam_socket.cpp" \
+    "$REPO_ROOT/primedev/core/steam_pics_parser.cpp" \
+    "$REPO_ROOT/primedev/core/steam_cm_client.cpp" \
+    "$REPO_ROOT/primedev/core/steam_manifest_parser.cpp" \
+    "$REPO_ROOT/primedev/core/steam_chunk_transform.cpp" \
+    "$REPO_ROOT/primedev/core/steam_cdn_client.cpp" \
+    "$REPO_ROOT/primedev/core/steam_http_curl.cpp" \
+    "$REPO_ROOT/primedev/core/steam_depot_transport.cpp" \
+    -o "$BINARY" -lz -lssl -lcrypto
 
 "$BINARY"
 
