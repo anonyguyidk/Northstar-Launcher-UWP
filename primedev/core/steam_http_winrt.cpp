@@ -10,6 +10,7 @@
 #include <winrt/base.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Web.Http.h>
+#include <winrt/Windows.Web.Http.Headers.h>
 #include <winrt/Windows.Storage.Streams.h>
 
 #include <cstring>
@@ -27,16 +28,16 @@ namespace NS::Steam
 				try
 				{
 					winrt::Windows::Web::Http::HttpClient client;
-					// HttpRequestMessage takes HttpMethod and Uri (not hstring)
+					// HttpRequestMessage takes HttpMethod and Uri
 					winrt::Windows::Foundation::Uri uri{winrt::to_hstring(url)};
 					auto request = winrt::Windows::Web::Http::HttpRequestMessage(
 						winrt::Windows::Web::Http::HttpMethod::Get(), uri);
 
 					for (const auto& header : headers)
-						request.Headers().TryAddWithoutValidation(winrt::to_hstring(header.first), winrt::to_hstring(header.second));
+						request.Headers().Append(winrt::to_hstring(header.first), winrt::to_hstring(header.second));
 
-					// Use GetAsync instead of SendAsync for HttpClient
-					const auto result = client.GetAsync(request).get();
+					// Use SendRequestAsync with HttpRequestMessage (allows custom headers)
+					const auto result = client.SendRequestAsync(request).get();
 					response.statusCode = static_cast<std::int32_t>(result.StatusCode());
 					response.success = result.IsSuccessStatusCode();
 
