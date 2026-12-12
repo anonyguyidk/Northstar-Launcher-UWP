@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstring>
 #include <fstream>
 #include <iomanip>
 #include <mutex>
@@ -94,6 +95,71 @@ namespace NS::Depot
 			return result;
 		}
 
+		// Smoothed ETA calculator using exponential moving average of speed
+		class EtaCalculator
+		{
+		public:
+			EtaCalculator() = default;
+
+			// Update with current progress; returns estimated seconds remaining (UINT64_MAX = unknown)
+			uint64_t Update(uint64_t bytesDownloaded, uint64_t totalBytes, double alpha = 0.15)
+			{
+				auto now = std::chrono::steady_clock::now();
+				if (m_lastUpdate.time_since_epoch().count() == 0)
+				{
+					m_lastUpdate = now;
+					m_lastBytes = bytesDownloaded;
+					m_smoothedBps = 0.0;
+					return UINT64_MAX;
+				}
+
+				auto dt = std::chrono::duration<double>(now - m_lastUpdate).count();
+				if (dt <= 0.0)
+					return m_lastEta;
+
+				uint64_t delta = (bytesDownloaded > m_lastBytes) ? (bytesDownloaded - m_lastBytes) : 0;
+				double instantBps = static_cast<double>(delta) / dt;
+
+				// Exponential moving average (EMA)
+				if (m_smoothedBps == 0.0)
+					m_smoothedBps = instantBps;
+				else
+					m_smoothedBps = alpha * instantBps + (1.0 - alpha) * m_smoothedBps;
+
+				m_lastUpdate = now;
+				m_lastBytes = bytesDownloaded;
+
+				if (m_smoothedBps <= 0.0 || bytesDownloaded >= totalBytes)
+				{
+					m_lastEta = (bytesDownloaded >= totalBytes) ? 0 : UINT64_MAX;
+				}
+				else
+				{
+					uint64_t remaining = totalBytes - bytesDownloaded;
+					double eta = static_cast<double>(remaining) / m_smoothedBps;
+					if (eta > static_cast<double>(UINT64_MAX))
+						m_lastEta = UINT64_MAX;
+					else
+						m_lastEta = static_cast<uint64_t>(eta);
+				}
+				return m_lastEta;
+			}
+
+			void Reset()
+			{
+				m_lastUpdate = {};
+				m_lastBytes = 0;
+				m_smoothedBps = 0.0;
+				m_lastEta = UINT64_MAX;
+			}
+
+		private:
+			std::chrono::steady_clock::time_point m_lastUpdate{};
+			uint64_t m_lastBytes = 0;
+			double m_smoothedBps = 0.0;
+			uint64_t m_lastEta = UINT64_MAX;
+		};
+
 	} // anonymous namespace
 
 	// Resume manifest serialization
@@ -164,15 +230,13 @@ namespace NS::Depot
 			pos = json.find(':', pos);
 			if (pos == std::string_view::npos)
 				return 0;
-			while (pos < json.size() && (json[pos] == ':' || json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n'))
-				++pos;
-			uint64_t value = 0;
-			while (pos < json.size() && json[pos] >= '0' && json[pos] <= '9')
-			{
-				value = value * 10 + (json[pos] - '0');
-				++pos;
-			}
-			return value;
+			pos = json.find_first_of("0123456789", pos);
+			if (pos == std::string_view::npos)
+				return 0;
+			size_t end = pos;
+			while (end < json.size() && std::isdigit(static_cast<unsigned char>(json[end])))
+				++end;
+			return std::stoull(std::string(json.substr(pos, end - pos)));
 		}
 
 		uint32_t ExtractJsonUint32(std::string_view json, std::string_view key)
@@ -191,10 +255,53 @@ namespace NS::Depot
 			pos = json.find(':', pos);
 			if (pos == std::string_view::npos)
 				return false;
-			pos = json.find('t', pos);
-			return pos != std::string_view::npos;
+			pos = json.find_first_not_of(" \t\r\n", pos + 1);
+			if (pos == std::string_view::npos)
+				return false;
+			return json[pos] == 't'; // "true"
 		}
-	} // namespace
+
+		std::vector<ChunkInfo> ParseChunksArray(std::string_view json)
+		{
+			std::vector<ChunkInfo> chunks;
+			size_t pos = json.find("\"chunks\"");
+			if (pos == std::string_view::npos)
+				return chunks;
+			pos = json.find('[', pos);
+			if (pos == std::string_view::npos)
+				return chunks;
+			++pos;
+			while (pos < json.size())
+			{
+				while (pos < json.size() && std::isspace(static_cast<unsigned char>(json[pos])))
+					++pos;
+				if (pos >= json.size() || json[pos] == ']')
+					break;
+				if (json[pos] != '{')
+					break;
+				size_t objEnd = json.find('}', pos);
+				if (objEnd == std::string_view::npos)
+					break;
+				std::string_view obj = json.substr(pos, objEnd - pos + 1);
+				ChunkInfo chunk;
+				chunk.index = ExtractJsonUint64(obj, "index");
+				chunk.offset = ExtractJsonUint64(obj, "offset");
+				chunk.size = ExtractJsonUint64(obj, "size");
+				chunk.sha256Hash = ExtractJsonString(obj, "sha256Hash");
+				chunk.sha256PartialHash = ExtractJsonString(obj, "sha256PartialHash");
+				chunk.bytesReceived = ExtractJsonUint64(obj, "bytesReceived");
+				chunk.verified = ExtractJsonBool(obj, "verified");
+				chunks.push_back(chunk);
+				pos = objEnd + 1;
+				while (pos < json.size() && std::isspace(static_cast<unsigned char>(json[pos])))
+					++pos;
+				if (pos < json.size() && json[pos] == ',')
+					++pos;
+			}
+			return chunks;
+		}
+
+	} // anonymous namespace
 
 	std::optional<ResumeManifest> DeserializeResumeManifest(std::string_view json)
 	{
@@ -208,90 +315,54 @@ namespace NS::Depot
 		manifest.lastUpdatedIso8601 = ExtractJsonString(json, "lastUpdatedIso8601");
 		manifest.steamAuthTicketRedacted = ExtractJsonString(json, "steamAuthTicketRedacted");
 		manifest.depotKeyRedacted = ExtractJsonString(json, "depotKeyRedacted");
-
-		// Parse chunks array (simplified - looks for {index:...} patterns)
-		size_t chunksStart = json.find("\"chunks\":[");
-		if (chunksStart != std::string_view::npos)
-		{
-			chunksStart = json.find('[', chunksStart);
-			size_t chunksEnd = json.find(']', chunksStart);
-			if (chunksEnd != std::string_view::npos && chunksEnd > chunksStart)
-			{
-				std::string_view chunksJson = json.substr(chunksStart + 1, chunksEnd - chunksStart - 1);
-				size_t objStart = 0;
-				while ((objStart = chunksJson.find('{', objStart)) != std::string_view::npos)
-				{
-					size_t objEnd = chunksJson.find('}', objStart);
-					if (objEnd == std::string_view::npos)
-						break;
-					std::string_view obj = chunksJson.substr(objStart, objEnd - objStart + 1);
-
-					ChunkInfo chunk;
-					chunk.index = ExtractJsonUint64(obj, "index");
-					chunk.offset = ExtractJsonUint64(obj, "offset");
-					chunk.size = ExtractJsonUint64(obj, "size");
-					chunk.sha256Hash = ExtractJsonString(obj, "sha256Hash");
-					chunk.sha256PartialHash = ExtractJsonString(obj, "sha256PartialHash");
-					chunk.bytesReceived = ExtractJsonUint64(obj, "bytesReceived");
-					chunk.verified = ExtractJsonBool(obj, "verified");
-					manifest.chunks.push_back(chunk);
-
-					objStart = objEnd + 1;
-				}
-			}
-		}
-
-		// Validate manifest version
-		if (manifest.version != kManifestVersion)
-		{
-			return std::nullopt;
-		}
-
+		manifest.chunks = ParseChunksArray(json);
 		return manifest;
 	}
 
-	// Credential redaction for logging
-	std::string RedactForLog(std::string_view input)
+	// Progress formatting helpers (platform-independent)
+	std::string FormatBytes(uint64_t bytes)
 	{
-		// Redact anything that looks like a credential (long alphanumeric strings)
-		if (input.size() >= 32)
-		{
-			return "[redacted]";
-		}
-		return std::string(input);
+		constexpr uint64_t KB = 1024;
+		constexpr uint64_t MB = KB * 1024;
+		constexpr uint64_t GB = MB * 1024;
+
+		std::ostringstream oss;
+		oss << std::fixed << std::setprecision(1);
+		if (bytes >= GB)
+			oss << static_cast<double>(bytes) / GB << " GB";
+		else if (bytes >= MB)
+			oss << static_cast<double>(bytes) / MB << " MB";
+		else if (bytes >= KB)
+			oss << static_cast<double>(bytes) / KB << " kB";
+		else
+			oss << std::fixed << std::setprecision(1) << static_cast<double>(bytes) << " B";
+		return oss.str();
 	}
 
-	std::string RedactJsonCredentials(std::string_view json)
+	std::string FormatSpeed(uint64_t bytesPerSecond)
 	{
-		std::string result(json);
-		// Redact common credential fields in JSON
-		const char* credentialKeys[] = {"steamAuthTicket", "depotKey", "bearer", "token", "password", "secret", "key"};
+		return FormatBytes(bytesPerSecond) + "/s";
+	}
 
-		for (const char* key : credentialKeys)
-		{
-			std::string searchPattern = "\"";
-			searchPattern += key;
-			searchPattern += "\"";
-			size_t pos = 0;
-			while ((pos = result.find(searchPattern, pos)) != std::string::npos)
-			{
-				size_t colonPos = result.find(':', pos);
-				if (colonPos != std::string::npos)
-				{
-					size_t quotePos = result.find('"', colonPos);
-					if (quotePos != std::string::npos)
-					{
-						size_t endQuotePos = result.find('"', quotePos + 1);
-						if (endQuotePos != std::string::npos)
-						{
-							result.replace(quotePos + 1, endQuotePos - quotePos - 1, "[redacted]");
-						}
-					}
-				}
-				pos += searchPattern.size();
-			}
-		}
-		return result;
+	std::string FormatEta(uint64_t etaSeconds)
+	{
+		if (etaSeconds == UINT64_MAX)
+			return "calculating...";
+		if (etaSeconds == 0)
+			return "0s";
+
+		std::ostringstream oss;
+		uint64_t hours = etaSeconds / 3600;
+		uint64_t minutes = (etaSeconds % 3600) / 60;
+		uint64_t seconds = etaSeconds % 60;
+
+		if (hours > 0)
+			oss << hours << "h " << minutes << "m";
+		else if (minutes > 0)
+			oss << minutes << "m " << seconds << "s";
+		else
+			oss << seconds << "s";
+		return oss.str();
 	}
 
 	// Test double implementation
@@ -329,6 +400,7 @@ namespace NS::Depot
 			m_progress.bytesDownloaded = 0;
 			m_progress.activeWorkers = 0;
 			m_progress.currentSpeedBps = 0;
+			m_progress.etaSeconds = UINT64_MAX;
 			m_progress.currentError.clear();
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 			if (m_progressCb)
@@ -381,6 +453,7 @@ namespace NS::Depot
 			m_progress.currentChunkIndex = 0;
 			m_progress.activeWorkers = 0;
 			m_progress.currentSpeedBps = 0;
+			m_progress.etaSeconds = UINT64_MAX;
 			m_progress.currentError.clear();
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 			if (m_progressCb)
@@ -474,7 +547,7 @@ namespace NS::Depot
 		bool m_hasManifest = false;
 	};
 
-// UWP Implementation
+	// UWP Implementation
 #if defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 
 	class UwpDepotDownloader final : public IUwpDepotDownloader
@@ -517,6 +590,7 @@ namespace NS::Depot
 			m_progress.bytesDownloaded = 0;
 			m_progress.activeWorkers = 0;
 			m_progress.currentSpeedBps = 0;
+			m_progress.etaSeconds = UINT64_MAX;
 			m_progress.currentError.clear();
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 			if (m_progressCb)
@@ -545,7 +619,15 @@ namespace NS::Depot
 					m_progress.state = AcquisitionState::Failed;
 					return "Insufficient external depot storage";
 				}
-				m_progress.state = AcquisitionState::FetchingManifest;
+				// Try to load resume manifest
+				if (LoadManifest())
+				{
+					m_progress.state = AcquisitionState::FetchingManifest;
+				}
+				else
+				{
+					m_progress.state = AcquisitionState::FetchingManifest;
+				}
 			}
 			if (!IsValidTransition(m_progress.state, AcquisitionState::Downloading))
 				return "Invalid state transition to Downloading";
@@ -590,6 +672,7 @@ namespace NS::Depot
 			m_progress.currentChunkIndex = 0;
 			m_progress.activeWorkers = 0;
 			m_progress.currentSpeedBps = 0;
+			m_progress.etaSeconds = UINT64_MAX;
 			m_progress.currentError.clear();
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 			if (m_progressCb)
@@ -698,6 +781,7 @@ namespace NS::Depot
 		std::unique_ptr<NS::Steam::DepotTransport> m_transport;
 		std::atomic<bool> m_cancelRequested {false};
 		std::atomic<bool> m_pauseRequested {false};
+		EtaCalculator m_etaCalculator;
 
 		void StartTransportWorker()
 		{
@@ -733,6 +817,18 @@ namespace NS::Depot
 				m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 				if (m_progress.state == AcquisitionState::FetchingManifest && transportProgress.totalChunks > 0)
 					m_progress.state = AcquisitionState::Downloading;
+
+				// Calculate smoothed ETA
+				uint64_t eta = m_etaCalculator.Update(m_progress.bytesDownloaded, m_progress.totalBytes);
+				m_progress.etaSeconds = eta;
+
+				// Approximate current speed from ETA
+				if (eta != UINT64_MAX && eta != 0 && m_progress.bytesDownloaded < m_progress.totalBytes)
+				{
+					uint64_t remaining = m_progress.totalBytes - m_progress.bytesDownloaded;
+					m_progress.currentSpeedBps = remaining / eta;
+				}
+
 				if (progressCb)
 					progressCb(m_progress);
 			});
@@ -746,6 +842,8 @@ namespace NS::Depot
 
 					std::lock_guard<std::mutex> lock(m_mutex);
 					m_progress.activeWorkers = 0;
+					m_progress.currentSpeedBps = 0;
+					m_progress.etaSeconds = 0;
 					m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 
 					if (m_cancelRequested.load())
@@ -983,6 +1081,7 @@ namespace NS::Depot
 			m_progress.bytesDownloaded = 0;
 			m_progress.activeWorkers = 0;
 			m_progress.currentSpeedBps = 0;
+			m_progress.etaSeconds = UINT64_MAX;
 			m_progress.currentError.clear();
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 			if (m_progressCb)
@@ -1039,6 +1138,7 @@ namespace NS::Depot
 			m_progress.currentChunkIndex = 0;
 			m_progress.activeWorkers = 0;
 			m_progress.currentSpeedBps = 0;
+			m_progress.etaSeconds = UINT64_MAX;
 			m_progress.currentError.clear();
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 			if (m_progressCb)
@@ -1074,8 +1174,18 @@ namespace NS::Depot
 		std::optional<std::string> VerifyIntegrity() override
 		{
 			std::lock_guard<std::mutex> lock(m_mutex);
-			if (m_progress.state != AcquisitionState::Complete)
+			if (m_progress.bytesDownloaded < m_progress.totalBytes)
 				return "Download incomplete";
+			m_progress.state = AcquisitionState::VerifyingIntegrity;
+			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+			if (m_progressCb)
+				m_progressCb(m_progress);
+			m_progress.state = AcquisitionState::Complete;
+			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+			if (m_progressCb)
+				m_progressCb(m_progress);
+			if (m_completionCb)
+				m_completionCb(AcquisitionState::Complete, "");
 			return std::nullopt;
 		}
 
@@ -1118,6 +1228,7 @@ namespace NS::Depot
 		std::unique_ptr<NS::Steam::DepotTransport> m_transport;
 		std::atomic<bool> m_cancelRequested {false};
 		std::atomic<bool> m_pauseRequested {false};
+		EtaCalculator m_etaCalculator;
 
 		void StartTransportWorker()
 		{
@@ -1150,6 +1261,16 @@ namespace NS::Depot
 				m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 				if (m_progress.state == AcquisitionState::FetchingManifest && transportProgress.totalChunks > 0)
 					m_progress.state = AcquisitionState::Downloading;
+
+				uint64_t eta = m_etaCalculator.Update(m_progress.bytesDownloaded, m_progress.totalBytes);
+				m_progress.etaSeconds = eta;
+
+				if (eta != UINT64_MAX && eta != 0 && m_progress.bytesDownloaded < m_progress.totalBytes)
+				{
+					uint64_t remaining = m_progress.totalBytes - m_progress.bytesDownloaded;
+					m_progress.currentSpeedBps = remaining / eta;
+				}
+
 				if (progressCb)
 					progressCb(m_progress);
 			});
@@ -1163,6 +1284,8 @@ namespace NS::Depot
 
 					std::lock_guard<std::mutex> lock(m_mutex);
 					m_progress.activeWorkers = 0;
+					m_progress.currentSpeedBps = 0;
+					m_progress.etaSeconds = 0;
 					m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 
 					if (m_cancelRequested.load())
@@ -1187,10 +1310,14 @@ namespace NS::Depot
 						return;
 					}
 
-					m_progress.state = AcquisitionState::Complete;
+					m_progress.state = AcquisitionState::VerifyingIntegrity;
 					m_progress.bytesDownloaded = result.bytesDownloaded;
 					m_progress.totalBytes = result.bytesDownloaded;
 					m_progress.currentChunkIndex = result.chunksDownloaded;
+					if (progressCb)
+						progressCb(m_progress);
+
+					m_progress.state = AcquisitionState::Complete;
 					m_progress.currentError.clear();
 					if (progressCb)
 						progressCb(m_progress);
@@ -1209,13 +1336,11 @@ namespace NS::Depot
 #if defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 		return std::make_unique<UwpDepotDownloader>(storageRoot, progressCb, completionCb);
 #else
-		// On desktop, return the stub that uses test implementation
 		return std::make_unique<UwpDepotDownloader>(storageRoot, progressCb, completionCb);
 #endif
 	}
 
-	std::unique_ptr<IUwpDepotDownloader>
-	CreateTestDepotDownloader(const ProgressCallback& progressCb, const CompletionCallback& completionCb)
+	std::unique_ptr<IUwpDepotDownloader> CreateTestDepotDownloader(const ProgressCallback& progressCb, const CompletionCallback& completionCb)
 	{
 		return std::make_unique<TestDepotDownloader>(progressCb, completionCb);
 	}

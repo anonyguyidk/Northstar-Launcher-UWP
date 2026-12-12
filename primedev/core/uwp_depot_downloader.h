@@ -45,6 +45,7 @@ namespace NS::Depot
 		uint64_t totalChunks = 0;
 		uint32_t activeWorkers = 0;
 		uint64_t currentSpeedBps = 0; // bytes per second
+		uint64_t etaSeconds = 0;      // estimated seconds remaining (UINT64_MAX = unknown)
 		std::string currentError; // Redacted if contains credentials
 		std::string lastUpdatedIso8601;
 	};
@@ -148,5 +149,10 @@ namespace NS::Depot
 	// Credential redaction for logging (always applied before any output)
 	std::string RedactForLog(std::string_view input);
 	std::string RedactJsonCredentials(std::string_view json);
+
+	// Progress formatting helpers (platform-independent)
+	std::string FormatBytes(uint64_t bytes); // e.g., "1.23 GB" / "456 MB" / "789 kB"
+	std::string FormatSpeed(uint64_t bytesPerSecond); // e.g., "12.5 MB/s"
+	std::string FormatEta(uint64_t etaSeconds); // e.g., "2m 34s" / "1h 23m" / "calculating..."
 
 } // namespace NS::Depot

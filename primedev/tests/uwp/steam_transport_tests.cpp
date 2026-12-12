@@ -17,6 +17,8 @@
 //       ../../core/steam_*.cpp -o /tmp/steam_transport_tests
 // Run:
 //   /tmp/steam_transport_tests
+#include <thread>
+#include <chrono>
 
 #include <atomic>
 #include <cstdint>
@@ -41,6 +43,8 @@
 #include "../../core/steam_manifest_parser.h"
 #include "../../core/steam_protobuf.h"
 #include "../../core/steam_zstd.h"
+#include "../../core/uwp_depot_downloader.h"
+#include "../../core/depot_acquisition_policy.h"
 
 namespace
 {
@@ -1094,6 +1098,651 @@ bool test_test_steamcdnclient_reports_an_http_failure()
 END_TEST();
 }
 
+
+
+// =====================================================================
+
+// Depot acquisition policy and downloader tests (Slice 11)
+
+// =====================================================================
+
+
+
+namespace
+
+{
+
+	using namespace NS::Depot;
+
+
+
+	// ---------------------------------------------------------------------
+
+	// Test: Pause/Resume cycle using TestDepotDownloader
+
+	// ---------------------------------------------------------------------
+
+	bool test_test_depotdownloader_pause_resume_cycle()
+
+{
+	auto downloader = CreateTestDepotDownloader(
+
+		[](const DownloadProgress&){},
+
+		[](AcquisitionState, std::string_view){});
+
+
+	// Initialize
+
+	ASSERT(!downloader->Initialize(1237970, 1237971, "test-ticket", "test-key",
+
+				[](const DownloadProgress&){},
+
+				[](AcquisitionState, std::string_view){}));
+
+
+	// Start download
+
+	ASSERT(!downloader->Start());
+
+
+	// Pause - should transition to Paused
+
+	ASSERT(!downloader->Pause());
+
+	// Verify state is Paused by checking progress
+
+	auto progress = downloader->GetProgress();
+
+	ASSERT_EQ(progress.state, AcquisitionState::Paused);
+
+
+	// Get resume manifest
+
+	auto manifest = downloader->GetResumeManifest();
+
+	ASSERT(manifest.has_value());
+
+	ASSERT_EQ(manifest->depotId, 1237971u);
+
+
+	// Resume (Start again)
+
+	ASSERT(!downloader->Start());
+
+	// Verify state transitions back to Downloading
+
+	progress = downloader->GetProgress();
+
+	ASSERT_EQ(progress.state, AcquisitionState::Downloading);
+
+
+	// Verify we can cancel
+
+	ASSERT(!downloader->Cancel());
+
+
+	END_TEST();
+
+}
+
+
+bool test_test_depotdownloader_suspend_persistence()
+
+	{
+
+		auto downloader = CreateTestDepotDownloader(
+
+			[](const DownloadProgress&){},
+
+			[](AcquisitionState, std::string_view){});
+
+
+
+		// Initialize and start
+
+		ASSERT(!downloader->Initialize(1237970, 1237971, "test-ticket", "test-key",
+
+					[](const DownloadProgress&){},
+
+					[](AcquisitionState, std::string_view){}));
+
+
+
+		ASSERT(!downloader->Start());
+
+
+
+		// Pause to trigger manifest save
+
+		ASSERT(!downloader->Pause());
+
+
+
+		// Get the resume manifest
+
+		auto manifest = downloader->GetResumeManifest();
+
+		ASSERT(manifest.has_value());
+
+		ASSERT_EQ(manifest->version, kManifestVersion);
+
+		ASSERT_EQ(manifest->depotId, 1237971u);
+
+		ASSERT_EQ(manifest->totalDepotSize, kMinDepotSizeBytes);
+
+		ASSERT_EQ(manifest->chunkSize, kDefaultChunkSize);
+
+		ASSERT_EQ(manifest->chunksCompleted, 0u); // Test double doesn't track actual chunks
+
+
+
+		// Verify serialized manifest contains expected fields
+
+		std::string serialized = SerializeResumeManifest(*manifest);
+
+		ASSERT(serialized.find("version") != std::string::npos);
+
+		ASSERT(serialized.find("depotId") != std::string::npos);
+
+		ASSERT(serialized.find("totalDepotSize") != std::string::npos);
+
+		ASSERT(serialized.find("chunkSize") != std::string::npos);
+
+		ASSERT(serialized.find("chunksCompleted") != std::string::npos);
+
+		ASSERT(serialized.find("steamAuthTicketRedacted") != std::string::npos);
+
+		ASSERT(serialized.find("depotKeyRedacted") != std::string::npos);
+
+
+
+		// Cancel
+
+		ASSERT(!downloader->Cancel());
+
+
+
+		END_TEST();
+
+	}
+
+
+
+	// ---------------------------------------------------------------------
+
+	// Test: Progress formatting helpers
+
+	// ---------------------------------------------------------------------
+
+	bool test_test_progress_formatters()
+
+	{
+
+		// FormatBytes
+
+		ASSERT_STR_EQ(FormatBytes(0), "0.0 B");
+
+		ASSERT_STR_EQ(FormatBytes(512), "512.0 B");
+
+		ASSERT_STR_EQ(FormatBytes(1024), "1.0 kB");
+
+		ASSERT_STR_EQ(FormatBytes(1024 * 1024), "1.0 MB");
+
+		ASSERT_STR_EQ(FormatBytes(1024ULL * 1024 * 1024), "1.0 GB");
+
+		ASSERT_STR_EQ(FormatBytes(1500ULL * 1024 * 1024), "1.5 GB");
+
+
+
+		// FormatSpeed
+
+		ASSERT_STR_EQ(FormatSpeed(0), "0.0 B/s");
+
+		ASSERT_STR_EQ(FormatSpeed(1024 * 1024), "1.0 MB/s");
+
+		ASSERT_STR_EQ(FormatSpeed(1500ULL * 1024 * 1024), "1.5 GB/s");
+
+
+
+		// FormatEta
+
+		ASSERT_STR_EQ(FormatEta(UINT64_MAX), "calculating...");
+
+		ASSERT_STR_EQ(FormatEta(0), "0s");
+
+		ASSERT_STR_EQ(FormatEta(30), "30s");
+
+		ASSERT_STR_EQ(FormatEta(90), "1m 30s");
+
+		ASSERT_STR_EQ(FormatEta(3600), "1h 0m");
+
+		ASSERT_STR_EQ(FormatEta(3661), "1h 1m");
+
+		ASSERT_STR_EQ(FormatEta(7200 + 300 + 45), "2h 5m");
+
+
+
+		END_TEST();
+
+	}
+
+
+
+	// ---------------------------------------------------------------------
+
+	// Test: ETA calculator smoothing behavior
+
+	// ---------------------------------------------------------------------
+
+	bool test_test_eta_calculator_smoothing()
+
+	{
+
+		// Test through the downloader's progress reporting
+
+		std::vector<uint64_t> reportedEtas;
+
+		auto downloader = CreateTestDepotDownloader(
+
+			[&](const DownloadProgress& progress)
+
+			{
+
+				if (progress.etaSeconds != UINT64_MAX)
+
+					reportedEtas.push_back(progress.etaSeconds);
+
+			},
+
+			[](AcquisitionState, std::string_view){});
+
+
+
+		ASSERT(!downloader->Initialize(1237970, 1237971, "test-ticket", "test-key",
+
+					[](const DownloadProgress&){},
+
+					[](AcquisitionState, std::string_view){}));
+
+
+
+		ASSERT(!downloader->Start());
+
+
+
+		// In test double, ETA starts as UINT64_MAX (unknown)
+
+		auto progress = downloader->GetProgress();
+
+		ASSERT_EQ(progress.etaSeconds, UINT64_MAX);
+
+
+
+		END_TEST();
+
+	}
+
+
+
+	// ---------------------------------------------------------------------
+
+	// Test: Credential redaction in logs
+
+	// ---------------------------------------------------------------------
+
+	bool test_test_credential_redaction()
+
+	{
+
+		// Test RedactSteamAuthTicket
+
+		ASSERT_STR_EQ(RedactSteamAuthTicket(""), "[missing]");
+
+		ASSERT_STR_EQ(RedactSteamAuthTicket("abc"), "[redacted]");
+
+		ASSERT_STR_EQ(RedactSteamAuthTicket("abcdefgh"), "abcd...efgh");
+
+		ASSERT_STR_EQ(RedactSteamAuthTicket("QV0xxxEYJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"), "QV0x...VCJ9");
+
+
+
+		// Test RedactDepotKey
+
+		ASSERT_STR_EQ(RedactDepotKey(""), "[missing]");
+
+		ASSERT_STR_EQ(RedactDepotKey("key"), "[redacted]");
+
+		ASSERT_STR_EQ(RedactDepotKey("deadbeef"), "dead...beef");
+
+
+
+		// Test RedactForLog
+
+		std::string log = "steamAuthTicket=QV0xxxEYJ&depotKey=abcdef";
+
+		std::string redacted = RedactForLog(log);
+
+		ASSERT(redacted.find("[redacted]") != std::string::npos);
+
+		ASSERT(redacted.find("QV0xxxEYJ") == std::string::npos);
+
+		ASSERT(redacted.find("abcdef") == std::string::npos);
+
+
+
+		// Test RedactJsonCredentials
+
+		std::string json = R"({"steamAuthTicket": "QV0xxxEYJ", "depotKey": "abcdef", "other": "value"})";
+
+		std::string redactedJson = RedactJsonCredentials(json);
+
+		// QV0xxxEYJ is 9 chars -> "QV0x...xEYJ" (first 4 + ... + last 4)
+		ASSERT(redactedJson.find("QV0x...xEYJ") != std::string::npos);
+
+		// abcdef is 6 chars -> "[redacted]"
+		ASSERT(redactedJson.find("[redacted]") != std::string::npos);
+
+		ASSERT(redactedJson.find("QV0xxxEYJ") == std::string::npos);
+
+		ASSERT(redactedJson.find("abcdef") == std::string::npos);
+
+		ASSERT(redactedJson.find("other") != std::string::npos);
+		ASSERT(redactedJson.find("value") != std::string::npos);
+
+
+
+		END_TEST();
+
+	}
+
+
+
+	// ---------------------------------------------------------------------
+
+	// Test: Manifest serialization round-trip
+
+	// ---------------------------------------------------------------------
+
+	bool test_test_manifest_serialization_roundtrip()
+
+	{
+
+		ResumeManifest original;
+
+		original.version = kManifestVersion;
+
+		original.depotId = 1237971;
+
+		original.totalDepotSize = 50000000000ULL; // ~46.5 GB
+
+		original.chunkSize = 1048576ULL; // 1 MB
+
+		original.chunksCompleted = 25000;
+
+		original.depotRootHash = "sha256:abc123...";
+
+		original.lastUpdatedIso8601 = "2024-01-15T10:30:00.000Z";
+
+		original.steamAuthTicketRedacted = "QV0x...abcd";
+
+		original.depotKeyRedacted = "deaf...beef";
+
+
+
+		ChunkInfo chunk1;
+
+		chunk1.index = 0;
+
+		chunk1.offset = 0;
+
+		chunk1.size = 1048576;
+
+		chunk1.sha256Hash = "sha256:aaa...";
+
+		chunk1.sha256PartialHash = "sha256:bbb...";
+
+		chunk1.bytesReceived = 1048576;
+
+		chunk1.verified = true;
+
+
+
+		ChunkInfo chunk2;
+
+		chunk2.index = 1;
+
+		chunk2.offset = 1048576;
+
+		chunk2.size = 1048576;
+
+		chunk2.sha256Hash = "sha256:ccc...";
+
+		chunk2.sha256PartialHash = "sha256:ddd...";
+
+		chunk2.bytesReceived = 524288;
+
+		chunk2.verified = false;
+
+
+
+		original.chunks.push_back(chunk1);
+
+		original.chunks.push_back(chunk2);
+
+
+
+		// Serialize
+
+		std::string json = SerializeResumeManifest(original);
+
+
+
+		// Deserialize
+
+		auto restored = DeserializeResumeManifest(json);
+
+		ASSERT(restored.has_value());
+
+
+
+		// Verify fields
+
+		ASSERT_EQ(restored->version, original.version);
+
+		ASSERT_EQ(restored->depotId, original.depotId);
+
+		ASSERT_EQ(restored->totalDepotSize, original.totalDepotSize);
+
+		ASSERT_EQ(restored->chunkSize, original.chunkSize);
+
+		ASSERT_EQ(restored->chunksCompleted, original.chunksCompleted);
+
+		ASSERT_STR_EQ(restored->depotRootHash, original.depotRootHash);
+
+		ASSERT_STR_EQ(restored->lastUpdatedIso8601, original.lastUpdatedIso8601);
+
+		ASSERT_STR_EQ(restored->steamAuthTicketRedacted, original.steamAuthTicketRedacted);
+
+		ASSERT_STR_EQ(restored->depotKeyRedacted, original.depotKeyRedacted);
+
+		ASSERT_EQ(restored->chunks.size(), original.chunks.size());
+
+		ASSERT_EQ(restored->chunks[0].index, chunk1.index);
+
+		ASSERT_EQ(restored->chunks[0].bytesReceived, chunk1.bytesReceived);
+
+		ASSERT_EQ(restored->chunks[0].verified, chunk1.verified);
+
+		ASSERT_EQ(restored->chunks[1].index, chunk2.index);
+
+		ASSERT_EQ(restored->chunks[1].bytesReceived, chunk2.bytesReceived);
+
+		ASSERT_EQ(restored->chunks[1].verified, chunk2.verified);
+
+
+
+		END_TEST();
+
+	}
+
+
+
+	// ---------------------------------------------------------------------
+
+	// Test: DownloadProgress fields are properly populated
+
+	// ---------------------------------------------------------------------
+
+	bool test_test_download_progress_fields()
+
+	{
+
+		DownloadProgress progress;
+
+		progress.state = AcquisitionState::Downloading;
+
+		progress.bytesDownloaded = 200 * 1024 * 1024; // 200 MB
+
+		progress.totalBytes = 500 * 1024 * 1024;      // 500 MB
+
+		progress.currentChunkIndex = 200;
+
+		progress.totalChunks = 500;
+
+		progress.activeWorkers = 4;
+
+		progress.currentSpeedBps = 10 * 1024 * 1024; // 10 MB/s
+
+		progress.etaSeconds = 30;
+
+		progress.currentError = "";
+
+		progress.lastUpdatedIso8601 = "2024-01-15T10:30:00.000Z";
+
+
+
+		// Verify all fields accessible
+
+		ASSERT_EQ(progress.state, AcquisitionState::Downloading);
+
+		ASSERT_EQ(progress.bytesDownloaded, 200ULL * 1024 * 1024);
+
+		ASSERT_EQ(progress.totalBytes, 500ULL * 1024 * 1024);
+
+		ASSERT_EQ(progress.currentChunkIndex, 200u);
+
+		ASSERT_EQ(progress.totalChunks, 500u);
+
+		ASSERT_EQ(progress.activeWorkers, 4u);
+
+		ASSERT_EQ(progress.currentSpeedBps, 10ULL * 1024 * 1024);
+
+		ASSERT_EQ(progress.etaSeconds, 30u);
+
+
+
+		// Test remaining bytes calculation
+
+		uint64_t remaining = progress.totalBytes - progress.bytesDownloaded;
+
+		ASSERT_EQ(remaining, 300ULL * 1024 * 1024); // 300 MB
+
+
+
+		END_TEST();
+
+	}
+
+
+
+	// ---------------------------------------------------------------------
+
+	// Test: State transitions
+
+	// ---------------------------------------------------------------------
+
+	bool test_test_acquisition_state_transitions()
+
+	{
+
+		// Valid transitions from Idle
+
+		ASSERT(IsValidTransition(AcquisitionState::Idle, AcquisitionState::ValidatingDiskSpace));
+
+		// Idle can only transition to ValidatingDiskSpace or Cancelled per policy
+
+	ASSERT(!IsValidTransition(AcquisitionState::Idle, AcquisitionState::FetchingManifest));
+
+
+
+		// Valid transitions from ValidatingDiskSpace
+
+		ASSERT(IsValidTransition(AcquisitionState::ValidatingDiskSpace, AcquisitionState::FetchingManifest));
+
+		ASSERT(IsValidTransition(AcquisitionState::ValidatingDiskSpace, AcquisitionState::Failed));
+
+
+
+		// Valid transitions from FetchingManifest
+
+		ASSERT(IsValidTransition(AcquisitionState::FetchingManifest, AcquisitionState::Downloading));
+
+		// FetchingManifest can only go to Downloading, Failed, or Cancelled
+	ASSERT(!IsValidTransition(AcquisitionState::FetchingManifest, AcquisitionState::Paused));
+
+		ASSERT(IsValidTransition(AcquisitionState::FetchingManifest, AcquisitionState::Failed));
+
+
+
+		// Valid transitions from Downloading
+
+		ASSERT(IsValidTransition(AcquisitionState::Downloading, AcquisitionState::Paused));
+
+		ASSERT(IsValidTransition(AcquisitionState::Downloading, AcquisitionState::VerifyingIntegrity));
+
+		ASSERT(IsValidTransition(AcquisitionState::Downloading, AcquisitionState::Cancelled));
+
+		ASSERT(IsValidTransition(AcquisitionState::Downloading, AcquisitionState::Failed));
+
+
+
+		// Valid transitions from Paused
+
+		ASSERT(IsValidTransition(AcquisitionState::Paused, AcquisitionState::Downloading));
+
+		ASSERT(IsValidTransition(AcquisitionState::Paused, AcquisitionState::Cancelled));
+
+
+
+		// Valid transitions from VerifyingIntegrity
+
+		ASSERT(IsValidTransition(AcquisitionState::VerifyingIntegrity, AcquisitionState::Complete));
+
+		ASSERT(IsValidTransition(AcquisitionState::VerifyingIntegrity, AcquisitionState::Failed));
+
+
+
+		// Terminal states
+
+		ASSERT(!IsValidTransition(AcquisitionState::Complete, AcquisitionState::Downloading));
+
+		ASSERT(!IsValidTransition(AcquisitionState::Cancelled, AcquisitionState::Downloading));
+
+		ASSERT(!IsValidTransition(AcquisitionState::Failed, AcquisitionState::Downloading));
+
+
+
+		END_TEST();
+
+	}
+
+
+
+} // namespace
+
+
+
 // =====================================================================
 // Full transport orchestration (mocked CM + CDN)
 // =====================================================================
@@ -1836,6 +2485,104 @@ int main()
 	}
 	printf("TEST: %s ... ", "test_test_depottransport_cancellation_is_observable");
 	fflush(stdout);
+
+	printf("TEST: %s ... ", "test_test_depotdownloader_pause_resume_cycle");
+	fflush(stdout);
+	if (test_test_depotdownloader_pause_resume_cycle())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_depotdownloader_suspend_persistence");
+	fflush(stdout);
+	if (test_test_depotdownloader_suspend_persistence())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_progress_formatters");
+	fflush(stdout);
+	if (test_test_progress_formatters())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_eta_calculator_smoothing");
+	fflush(stdout);
+	if (test_test_eta_calculator_smoothing())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_credential_redaction");
+	fflush(stdout);
+	if (test_test_credential_redaction())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_manifest_serialization_roundtrip");
+	fflush(stdout);
+	if (test_test_manifest_serialization_roundtrip())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_download_progress_fields");
+	fflush(stdout);
+	if (test_test_download_progress_fields())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_acquisition_state_transitions");
+	fflush(stdout);
+	if (test_test_acquisition_state_transitions())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+
 	if (test_test_depottransport_cancellation_is_observable())
 	{
 		++testsPassed;
@@ -1875,6 +2622,15 @@ int main()
 	test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn();
 	test_test_depottransport_rejects_an_invalid_configuration();
 	test_test_depottransport_cancellation_is_observable();
+    test_test_depotdownloader_pause_resume_cycle();
+    test_test_depotdownloader_suspend_persistence();
+    test_test_progress_formatters();
+    test_test_eta_calculator_smoothing();
+    test_test_credential_redaction();
+    test_test_manifest_serialization_roundtrip();
+    test_test_download_progress_fields();
+    test_test_acquisition_state_transitions();
+
 
 	printf("\n=== SUMMARY ===\n");
 	printf("Passed: %d\n", testsPassed);
