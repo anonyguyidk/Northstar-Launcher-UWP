@@ -112,6 +112,36 @@ namespace northstar::uwp
 		winrt::Windows::Storage::FileIO::WriteTextAsync(file, winrt::to_hstring(SerializeStorageSelection(selection))).get();
 	}
 
+	std::optional<DiagnosticsSelection> CredentialStore::LoadDiagnosticsSelection()
+	{
+		try
+		{
+			const auto local = winrt::Windows::Storage::ApplicationData::Current().LocalFolder();
+			const auto file = local.GetFileAsync(L"northstar-diagnostics.selection").get();
+			auto selection = ParseDiagnosticsSelection(winrt::to_string(winrt::Windows::Storage::FileIO::ReadTextAsync(file).get()));
+			if (selection && selection->kind == DiagnosticsDestinationKind::External && !selection->accessToken.empty())
+			{
+				const auto folder = winrt::Windows::Storage::AccessCache::StorageApplicationPermissions::FutureAccessList()
+										.GetFolderAsync(winrt::to_hstring(selection->accessToken))
+										.get();
+				selection->path = winrt::to_string(folder.Path());
+			}
+			return selection;
+		}
+		catch (...)
+		{
+			return std::nullopt;
+		}
+	}
+
+	void CredentialStore::SaveDiagnosticsSelection(DiagnosticsSelection const& selection)
+	{
+		const auto local = winrt::Windows::Storage::ApplicationData::Current().LocalFolder();
+		const auto file = local.CreateFileAsync(L"northstar-diagnostics.selection", winrt::Windows::Storage::CreationCollisionOption::ReplaceExisting)
+							  .get();
+		winrt::Windows::Storage::FileIO::WriteTextAsync(file, winrt::to_hstring(SerializeDiagnosticsSelection(selection))).get();
+	}
+
 	std::string CredentialStore::LocalStatePath() const
 	{
 		return LocalFolderPath();

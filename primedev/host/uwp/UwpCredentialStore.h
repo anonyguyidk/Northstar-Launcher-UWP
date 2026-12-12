@@ -19,6 +19,8 @@ namespace northstar::uwp
 		void SaveSteamCredentials(SteamCredentials const& credentials);
 		std::optional<StorageSelection> LoadStorageSelection();
 		void SaveStorageSelection(StorageSelection const& selection);
+		std::optional<DiagnosticsSelection> LoadDiagnosticsSelection();
+		void SaveDiagnosticsSelection(DiagnosticsSelection const& selection);
 		std::string LocalStatePath() const;
 	};
 } // namespace northstar::uwp

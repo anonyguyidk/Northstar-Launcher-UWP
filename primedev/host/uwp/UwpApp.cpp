@@ -24,12 +24,15 @@
 #include "UwpCredentialStore.h"
 #include "UwpStorageScanner.h"
 #include "UwpLanTokenPortal.h"
+#include "UwpRuntimePolicy.h"
+#include "core/memoryguard.h"
 #include "core/uwp_auth_loader.h"
 #include "core/uwp_depot_downloader.h"
 
 #include <Xinput.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -128,7 +131,16 @@ namespace
 			northstar::uwp::WriteStartupTrace("DLL: required Northstar host export missing, error=" + std::to_string(GetLastError()));
 			return false;
 		}
-		northstar::uwp::WriteStartupTrace("DLL: resolved Northstar host exports");
+		char offsets[320];
+		std::snprintf(
+			offsets,
+			sizeof(offsets),
+			"DLL: export RVAs initialise=0x%zX clearDevice=0x%zX clearContext=0x%zX setGameRoot=0x%zX",
+			reinterpret_cast<uintptr_t>(s_initialise) - reinterpret_cast<uintptr_t>(s_northstarModule),
+			reinterpret_cast<uintptr_t>(s_clearDevice) - reinterpret_cast<uintptr_t>(s_northstarModule),
+			reinterpret_cast<uintptr_t>(s_clearContext) - reinterpret_cast<uintptr_t>(s_northstarModule),
+			reinterpret_cast<uintptr_t>(s_setGameRoot) - reinterpret_cast<uintptr_t>(s_northstarModule));
+		northstar::uwp::WriteStartupTrace(offsets);
 		return true;
 	}
 
@@ -205,9 +217,144 @@ namespace
 				m_depotTarget.empty() ? "DEPOT TARGET NOT CONFIGURED" : m_depotTarget);
 		}
 
+		std::filesystem::path PackagedNorthstarPath() const
+		{
+			wchar_t path[MAX_PATH] {};
+			const DWORD length = GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
+			return length > 0 ? std::filesystem::path(std::wstring(path, length)).parent_path() / L"NorthstarDLL.dll" : std::filesystem::path {};
+		}
+
+		northstar::uwp::GameFolderPreflightInput BuildPreflightInput() const
+		{
+			northstar::uwp::GameFolderPreflightInput input;
+			input.storagePath = m_storageSelection.path;
+			input.depotTarget = m_depotTarget;
+			input.packagedNorthstarPath = PackagedNorthstarPath().string();
+			std::error_code error;
+			input.storageExists = std::filesystem::exists(input.storagePath, error) && !error;
+			error.clear();
+			input.storageIsDirectory = std::filesystem::is_directory(input.storagePath, error) && !error;
+			error.clear();
+			input.depotExists = std::filesystem::exists(input.depotTarget, error) && !error;
+			error.clear();
+			input.depotIsDirectory = std::filesystem::is_directory(input.depotTarget, error) && !error;
+			error.clear();
+			input.packagedNorthstarExists = std::filesystem::exists(input.packagedNorthstarPath, error) && !error;
+			error.clear();
+			input.gameExecutableExists = std::filesystem::exists(std::filesystem::path(input.depotTarget) / "Titanfall2.exe", error) && !error;
+			return input;
+		}
+
+		void RefreshPreflight()
+		{
+			m_loadPreflight = northstar::uwp::EvaluateLoadPreflight(BuildPreflightInput());
+			if (!m_northstarReady)
+				m_runtimeDetail = m_loadPreflight.detail;
+			northstar::uwp::WriteStartupTrace("Preflight: " + m_loadPreflight.detail);
+		}
+
+		void RefreshMemoryGuard()
+		{
+			const auto decision = NS::MemoryGuard::EvaluateCurrentGuard(0);
+			m_memoryDecision = decision;
+			char detail[192];
+			std::snprintf(
+				detail,
+				sizeof(detail),
+				"MEMORY %llu/%llu MB // 5 GB CEILING // %s",
+				static_cast<unsigned long long>(decision.Usage / 1024 / 1024),
+				static_cast<unsigned long long>(decision.EffectiveCeiling / 1024 / 1024),
+				northstar::uwp::ShouldSafeAbortRuntime(decision) ? "SAFE ABORT" : "READY");
+			m_memoryDetail = detail;
+		}
+
+		void RefreshDiagnosticsStatus()
+		{
+			const auto resolution = northstar::uwp::GetDiagnosticsTargetResolution();
+			m_ui.SetDiagnosticsStatus(
+				resolution.usingExternal,
+				resolution.fellBack,
+				northstar::uwp::GetDiagnosticsDirectory().string(),
+				northstar::uwp::GetDiagnosticsStatusText());
+		}
+
+		void ApplyDiagnosticsSelection(northstar::uwp::DiagnosticsSelection selection, bool persist)
+		{
+			m_diagnosticsSelection = std::move(selection);
+			if (persist)
+			{
+				try
+				{
+					m_credentialStore.SaveDiagnosticsSelection(m_diagnosticsSelection);
+				}
+				catch (...)
+				{
+					m_ui.SetStatus("DIAGNOSTICS PREFERENCE COULD NOT BE SAVED; LOCALSTATE REMAINS AVAILABLE.");
+					northstar::uwp::WriteStartupTrace("Diagnostics: preference persistence failed");
+				}
+			}
+			northstar::uwp::ConfigureDiagnosticsDestination(m_diagnosticsSelection, m_localStatePath);
+			RefreshDiagnosticsStatus();
+			northstar::uwp::WriteStartupTrace("Diagnostics: " + northstar::uwp::GetDiagnosticsStatusText());
+		}
+
+		winrt::fire_and_forget PickDiagnosticsFolder()
+		{
+			const auto strong = get_strong();
+			(void)strong;
+			if (m_pickerActive)
+				co_return;
+			m_pickerActive = true;
+			try
+			{
+				winrt::Windows::Storage::Pickers::FolderPicker picker;
+				picker.SuggestedStartLocation(winrt::Windows::Storage::Pickers::PickerLocationId::ComputerFolder);
+				picker.FileTypeFilter().Append(L"*");
+				const auto folder = co_await picker.PickSingleFolderAsync();
+				if (folder)
+				{
+					const auto token = winrt::Windows::Storage::AccessCache::StorageApplicationPermissions::FutureAccessList().Add(folder);
+					ApplyDiagnosticsSelection(
+						{northstar::uwp::DiagnosticsDestinationKind::External,
+						 winrt::to_string(folder.Path()),
+						 winrt::to_string(token),
+						 "picker"},
+						true);
+					m_ui.SetStatus("DIAGNOSTICS DESTINATION SAVED. WRITABILITY PROBE COMPLETED.");
+				}
+			}
+			catch (const winrt::hresult_error& error)
+			{
+				m_ui.SetStatus("DIAGNOSTICS FOLDER PICKER FAILED OR WAS CANCELLED.");
+				northstar::uwp::WriteStartupTrace("Diagnostics: folder picker failed, hr=" + HResultText(error.code()));
+			}
+			m_pickerActive = false;
+		}
+
+		void SafeAbortRuntime(std::string reason)
+		{
+			if (!m_runtimeFault)
+				northstar::uwp::WriteStartupTrace("Runtime: safe abort to launcher diagnostics; " + reason);
+			m_runtimeFault = true;
+			m_northstarReady = false;
+			m_runtimeDetail = std::move(reason);
+			northstar::uwp::StopLanTokenPortal();
+			m_portalActive = false;
+			m_ui.SetPortal(false, {}, {});
+			if (s_clearContext)
+				s_clearContext();
+			if (s_clearDevice)
+				s_clearDevice();
+			m_ui.SetStatus("RUNTIME STOPPED SAFELY. LAUNCHER DIAGNOSTICS REMAIN AVAILABLE.");
+		}
+
 		void LoadLauncherConfiguration()
 		{
 			m_localStatePath = m_credentialStore.LocalStatePath();
+			const auto diagnostics = m_credentialStore.LoadDiagnosticsSelection();
+			ApplyDiagnosticsSelection(diagnostics.value_or(northstar::uwp::DiagnosticsSelection {}), false);
+			NS::MemoryGuard::InitialiseMemoryGuard();
+			RefreshMemoryGuard();
 			m_eaCredential = m_credentialStore.LoadEaCredential();
 			m_steamCredentials = m_credentialStore.LoadSteamCredentials();
 			const auto stored = m_credentialStore.LoadStorageSelection();
@@ -222,6 +369,7 @@ namespace
 			if (m_storageReady)
 				ApplyGameRoot();
 			RefreshAuthAndDepot();
+			RefreshPreflight();
 			northstar::uwp::WriteStartupTrace(
 				std::string("Launcher: restored auth ea=") + (m_eaReady ? "ready" : "not-ready") +
 				" steam=" + (m_steamReady ? "ready" : "not-ready") + " storage=" + (m_storageReady ? "ready" : "not-ready") +
@@ -286,7 +434,8 @@ namespace
 			m_depotTarget = northstar::uwp::DepotTargetFor(m_storageSelection.path);
 			ApplyGameRoot();
 			RefreshAuthAndDepot();
-			m_ui.SetView(northstar::uwp::LauncherView::Main);
+			RefreshPreflight();
+			m_ui.SetView(northstar::uwp::LauncherView::Overview);
 			m_ui.SetStatus("STORAGE SAVED. GAME FILES STAY IN PLACE; DEPOT USES EXTERNAL TARGET.");
 			northstar::uwp::WriteStartupTrace(
 				"Storage: external selection persisted, source=" + m_storageSelection.source + ", path=" + m_storageSelection.path);
@@ -491,6 +640,7 @@ namespace
 						m_eaCredential = eaCred;
 						m_steamCredentials = steamCred;
 
+						m_portalSaveCompleted.store(true);
 						northstar::uwp::WriteStartupTrace("Portal: credentials saved via LAN [redacted]");
 						return true;
 					}
@@ -520,6 +670,28 @@ namespace
 			using northstar::uwp::LauncherAction;
 			switch (action)
 			{
+			case LauncherAction::ShowOverview:
+				m_ui.SetView(northstar::uwp::LauncherView::Overview);
+				break;
+			case LauncherAction::ShowStorage:
+				OpenStorageBrowser();
+				break;
+			case LauncherAction::ShowAuthLan:
+				m_ui.SetView(northstar::uwp::LauncherView::AuthLan);
+				break;
+			case LauncherAction::SelectDiagnosticsLocal:
+				ApplyDiagnosticsSelection({}, true);
+				m_ui.SetStatus("DIAGNOSTICS SET TO LOCALSTATE.");
+				break;
+			case LauncherAction::SelectDiagnosticsDevelopment:
+				ApplyDiagnosticsSelection(
+					{northstar::uwp::DiagnosticsDestinationKind::External, std::string(northstar::uwp::kDefaultDiagnosticsExternalPath), {}, "development-files"},
+					true);
+				m_ui.SetStatus(northstar::uwp::GetDiagnosticsStatusText());
+				break;
+			case LauncherAction::BrowseDiagnostics:
+				PickDiagnosticsFolder();
+				break;
 			case LauncherAction::ConfigureStorage:
 				OpenStorageBrowser();
 				break;
@@ -546,7 +718,7 @@ namespace
 				ScanStorage();
 				break;
 			case LauncherAction::CloseStorage:
-				m_ui.SetView(northstar::uwp::LauncherView::Main);
+				m_ui.SetView(northstar::uwp::LauncherView::Overview);
 				m_ui.SetStatus("STORAGE SELECTION CLOSED. SAVED SETTINGS UNCHANGED.");
 				break;
 			case LauncherAction::LaunchNorthstar:
@@ -570,9 +742,18 @@ namespace
 					m_ui.SetStatus("LAUNCH LOCKED: NORTHSTARDLL.DLL IS NOT READY.");
 					northstar::uwp::WriteStartupTrace("UI: launch blocked; NorthstarDLL.dll not ready");
 				}
+				else if (!northstar::uwp::EvaluateLaunchPreflight(BuildPreflightInput()).ready)
+				{
+					m_ui.SetStatus("LAUNCH LOCKED: TITANFALL2.EXE OR GAME FOLDER PRE-FLIGHT IS NOT READY.");
+					northstar::uwp::WriteStartupTrace("UI: launch blocked; executable/game-folder preflight failed");
+				}
+				else if (northstar::uwp::ShouldSafeAbortRuntime(m_memoryDecision))
+				{
+					SafeAbortRuntime("MEMORY CEILING REACHED BEFORE LAUNCH");
+				}
 				else
 				{
-					m_ui.SetStatus("NORTHSTAR READY. AUTH, STORAGE, AND DEPOT TARGET VALIDATED.");
+					m_ui.SetStatus("NORTHSTAR READY. AUTH, STORAGE, DEPOT, MEMORY, AND PRE-FLIGHT VALIDATED.");
 					northstar::uwp::WriteStartupTrace("UI: gated launch readiness validated; download backend not started");
 				}
 				break;
@@ -592,7 +773,7 @@ namespace
 				break;
 			case LauncherAction::RunDiagnostics:
 			{
-				m_ui.SetStatus("DIAGNOSTICS WRITTEN TO LOCALSTATE. SECRETS REMAIN REDACTED.");
+				m_ui.SetStatus("DIAGNOSTICS WRITTEN TO " + northstar::uwp::GetDiagnosticsDirectory().string() + ". SECRETS REMAIN REDACTED.");
 				char text[384];
 				std::snprintf(
 					text,
@@ -624,13 +805,25 @@ namespace
 
 		void SyncLauncherState()
 		{
-			// If the portal saved new credentials, refresh readiness
-			if (m_portalActive)
-			{
+			const bool portalRunning = northstar::uwp::LanTokenPortalRunning();
+			const bool portalSaved = m_portalSaveCompleted.exchange(false);
+			if (portalSaved || (m_portalActive && !portalRunning))
 				RefreshAuthAndDepot();
-			}
+			m_portalActive = portalRunning;
+			if (portalRunning)
+				m_ui.SetPortal(true, northstar::uwp::LanTokenPortalUrl(), northstar::uwp::LanTokenPortalPin());
+			else
+				m_ui.SetPortal(false, {}, {}, portalSaved ? "SAVED + STOPPED" : "PORTAL STOPPED");
 			m_ui.SetHostStatus(m_storageReady, m_northstarReady, !m_northstarReady);
 			m_ui.SetReadiness(m_eaReady, m_steamReady, m_depotReady);
+			m_ui.SetRuntimeStatus(
+				m_northstarReady && !m_runtimeFault,
+				!northstar::uwp::ShouldSafeAbortRuntime(m_memoryDecision),
+				m_loadPreflight.ready,
+				m_runtimeDetail,
+				m_memoryDetail,
+				m_loadPreflight.detail);
+			RefreshDiagnosticsStatus();
 			m_ui.SetInputStatus(m_controllerConnected, !m_keys.empty());
 			m_ui.SetStorageDetail(
 				m_storageSelection.path.empty() ? "NOT CONFIGURED" : m_storageSelection.path,
@@ -685,17 +878,30 @@ namespace
 			const bool left = (gamepad.wButtons & XINPUT_GAMEPAD_DPAD_LEFT) != 0 || gamepad.sThumbLX < -24576;
 			const bool right = (gamepad.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) != 0 || gamepad.sThumbLX > 24576;
 			const int direction = up ? -1 : (down ? 1 : (left ? -1 : (right ? 1 : 0)));
+			const bool horizontal = left || right;
+			const bool shoulderTab = (gamepad.wButtons & (XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER)) != 0;
 			const ULONGLONG now = GetTickCount64();
-			if (direction != m_controllerDirection)
+			if (direction != m_controllerDirection || shoulderTab != m_controllerShoulder)
 			{
 				m_controllerDirection = direction;
-				if (direction != 0)
-					m_ui.Navigate(direction);
+				if (shoulderTab && !m_controllerShoulder)
+					m_ui.SwitchTab((gamepad.wButtons & XINPUT_GAMEPAD_LEFT_SHOULDER) != 0 ? -1 : 1);
+				else if (direction != 0)
+				{
+					if (horizontal)
+						m_ui.SwitchTab(direction);
+					else
+						m_ui.Navigate(direction);
+				}
+				m_controllerShoulder = shoulderTab;
 				m_controllerNextRepeat = now + 350;
 			}
 			else if (direction != 0 && now >= m_controllerNextRepeat)
 			{
-				m_ui.Navigate(direction);
+				if (horizontal)
+					m_ui.SwitchTab(direction);
+				else
+					m_ui.Navigate(direction);
 				m_controllerNextRepeat = now + 100;
 			}
 			// B/Back remains handled without shell suspension below.
@@ -767,7 +973,7 @@ namespace
 				m_keys.insert(numericKey);
 			else
 				m_keys.erase(numericKey);
-			if (m_keyboardLogCount++ < 40)
+			if (!m_editingSecret && m_keyboardLogCount++ < 40)
 			{
 				char text[160];
 				std::snprintf(
@@ -787,6 +993,12 @@ namespace
 		{
 			northstar::uwp::WriteStartupTrace("CoreApplication: Run entered");
 			CoreWindow window = CoreWindow::GetForCurrentThread();
+			if (!window)
+			{
+				northstar::uwp::WriteStartupTrace("Window: CoreWindow unavailable; cannot create launcher UI");
+				CoreApplication::Exit();
+				return;
+			}
 			try
 			{
 				window.PointerCursor(nullptr);
@@ -796,27 +1008,55 @@ namespace
 			{
 				northstar::uwp::WriteStartupTrace("Input: hiding pointer cursor failed, hr=" + HResultText(error.code()));
 			}
+			northstar::uwp::WriteStartupTrace("Window: before CoreWindow Activate");
 			window.Activate();
+			northstar::uwp::WriteStartupTrace("Window: after CoreWindow Activate");
 			LoadLauncherConfiguration();
 
 #ifndef NORTHSTAR_UWP_HOST_ONLY
-			if (!LoadNorthstar())
+			if (!m_loadPreflight.ready)
 			{
-				CoreApplication::Exit();
-				return;
+				m_runtimeFault = true;
+				m_runtimeDetail = m_loadPreflight.detail + " // DLL LOAD SKIPPED";
+				m_ui.SetStatus("RUNTIME PRE-FLIGHT BLOCKED DLL LOAD. LAUNCHER DIAGNOSTICS AVAILABLE.");
 			}
-			ApplyGameRoot();
-			const bool started = InitialiseNorthstarModule();
-			northstar::uwp::WriteStartupTrace(std::string("Northstar: host initialisation started=") + (started ? "true" : "false"));
-			if (!started)
+			else if (northstar::uwp::ShouldSafeAbortRuntime(m_memoryDecision))
 			{
-				CoreApplication::Exit();
-				return;
+				SafeAbortRuntime("MEMORY GUARD BLOCKED DLL LOAD");
 			}
-			m_northstarReady = true;
+			else
+			{
+				northstar::uwp::WriteStartupTrace("Runtime: pre-flight and memory gates passed; flushing before DLL entry");
+				if (!LoadNorthstar())
+				{
+					m_runtimeFault = true;
+					m_runtimeDetail = "NORTHSTARDLL.DLL LOAD OR EXPORT RESOLUTION FAILED";
+					m_ui.SetStatus("DLL LOAD FAILED. LAUNCHER DIAGNOSTICS AVAILABLE.");
+				}
+				else
+				{
+					ApplyGameRoot();
+					northstar::uwp::WriteStartupTrace("Runtime: immediately before NorthstarUwpHostInitialise entry");
+					const bool started = InitialiseNorthstarModule();
+					northstar::uwp::WriteStartupTrace(std::string("Northstar: host initialisation started=") + (started ? "true" : "false"));
+					if (!started)
+					{
+						m_runtimeFault = true;
+						m_runtimeDetail = "NORTHSTAR INITIALISATION, MINHOOK, OR MEMORY GATE FAILED";
+						m_ui.SetStatus("RUNTIME INIT FAILED SAFELY. LAUNCHER DIAGNOSTICS AVAILABLE.");
+					}
+					else
+					{
+						m_northstarReady = true;
+						m_runtimeDetail = "NORTHSTAR RUNTIME READY";
+					}
+				}
+			}
 #else
+			m_runtimeDetail = "HOST-ONLY BUILD // DLL LOAD SKIPPED";
 			northstar::uwp::WriteStartupTrace("Host-only: NorthstarDLL loading skipped");
 #endif
+			northstar::uwp::WriteStartupTrace("Graphics: before D3D11 device and CoreWindow swapchain creation");
 			HRESULT graphicsResult = m_presenter.Initialise(window);
 			if (FAILED(graphicsResult))
 			{
@@ -828,6 +1068,7 @@ namespace
 			SyncLauncherState();
 			CoreDispatcher dispatcher = window.Dispatcher();
 			bool firstFrame = true;
+			ULONGLONG nextMemorySample = GetTickCount64() + 1000;
 			while (!m_quit)
 			{
 				dispatcher.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
@@ -835,6 +1076,14 @@ namespace
 					break;
 				PollController();
 				ConsumeMouseFrame();
+				const ULONGLONG now = GetTickCount64();
+				if (now >= nextMemorySample)
+				{
+					RefreshMemoryGuard();
+					if (m_northstarReady && northstar::uwp::ShouldSafeAbortRuntime(m_memoryDecision))
+						SafeAbortRuntime("MEMORY CEILING OR PRESSURE SAFE-ABORT TRIGGERED");
+					nextMemorySample = now + 1000;
+				}
 				SyncLauncherState();
 				graphicsResult = m_presenter.Present(m_ui.State());
 				if (FAILED(graphicsResult))
@@ -854,11 +1103,8 @@ namespace
 
 		void Uninitialize()
 		{
-			if (m_portalActive)
-			{
-				northstar::uwp::StopLanTokenPortal();
-				m_portalActive = false;
-			}
+			northstar::uwp::StopLanTokenPortal();
+			m_portalActive = false;
 			CancelCredentialEdit();
 			if (s_clearContext)
 				s_clearContext();
@@ -896,8 +1142,8 @@ namespace
 					args.Handled(true);
 					if (m_editingSecret)
 						CancelCredentialEdit();
-					else if (m_ui.State().view == northstar::uwp::LauncherView::Storage)
-						HandleAction(northstar::uwp::LauncherAction::CloseStorage);
+					else if (m_ui.State().view != northstar::uwp::LauncherView::Overview)
+						HandleAction(northstar::uwp::LauncherAction::ShowOverview);
 					northstar::uwp::WriteStartupTrace("Input: B/Back handled by launcher; shell suspension prevented");
 				});
 			window.KeyDown(
@@ -917,20 +1163,30 @@ namespace
 					switch (args.VirtualKey())
 					{
 					case VirtualKey::Up:
-					case VirtualKey::Left:
 						m_ui.Navigate(-1);
 						break;
 					case VirtualKey::Down:
-					case VirtualKey::Right:
 						m_ui.Navigate(1);
+						break;
+					case VirtualKey::Left:
+						m_ui.SwitchTab(-1);
+						break;
+					case VirtualKey::Right:
+						m_ui.SwitchTab(1);
+						break;
+					case VirtualKey::PageUp:
+						m_ui.ScrollBy(-0.20f);
+						break;
+					case VirtualKey::PageDown:
+						m_ui.ScrollBy(0.20f);
 						break;
 					case VirtualKey::Enter:
 						if (args.KeyStatus().RepeatCount == 1)
 							HandleAction(m_ui.ConfirmFocused());
 						break;
 					case VirtualKey::Escape:
-						if (m_ui.State().view == northstar::uwp::LauncherView::Storage)
-							HandleAction(northstar::uwp::LauncherAction::CloseStorage);
+						if (m_ui.State().view != northstar::uwp::LauncherView::Overview)
+							HandleAction(northstar::uwp::LauncherAction::ShowOverview);
 						else
 						{
 							m_quit = true;
@@ -955,7 +1211,13 @@ namespace
 			window.PointerMoved([this](CoreWindow const&, PointerEventArgs const& args) { HandlePointer(args, false, false); });
 			window.PointerPressed([this](CoreWindow const&, PointerEventArgs const& args) { HandlePointer(args, true, false); });
 			window.PointerReleased([this](CoreWindow const&, PointerEventArgs const& args) { HandlePointer(args, false, true); });
-			window.PointerWheelChanged([this](CoreWindow const&, PointerEventArgs const&) {});
+			window.PointerWheelChanged(
+				[this](CoreWindow const&, PointerEventArgs const& args)
+				{
+					const int delta = args.CurrentPoint().Properties().MouseWheelDelta();
+					if (delta != 0)
+						m_ui.ScrollBy(delta > 0 ? -0.08f : 0.08f);
+				});
 			window.PointerCaptureLost(
 				[this](CoreWindow const&, PointerEventArgs const&)
 				{
@@ -979,12 +1241,9 @@ namespace
 				{
 					if (!args.Visible())
 					{
-						if (m_portalActive)
-						{
-							northstar::uwp::StopLanTokenPortal();
-							m_portalActive = false;
-							m_ui.SetPortal(false, {}, {});
-						}
+						northstar::uwp::StopLanTokenPortal();
+						m_portalActive = false;
+						m_ui.SetPortal(false, {}, {});
 						m_keys.clear();
 						m_mouseInput.ResetButtons();
 						m_ui.ResetMouseButtons();
@@ -1012,6 +1271,13 @@ namespace
 		std::string m_localStatePath;
 		std::string m_depotTarget;
 		std::string m_editBuffer;
+		northstar::uwp::DiagnosticsSelection m_diagnosticsSelection;
+		northstar::uwp::PreflightDecision m_loadPreflight;
+		NS::MemoryGuard::GuardDecision m_memoryDecision;
+		std::string m_runtimeDetail = "RUNTIME NOT CHECKED";
+		std::string m_memoryDetail = "MEMORY GUARD NOT CHECKED";
+		std::atomic<bool> m_portalSaveCompleted {false};
+		bool m_runtimeFault = false;
 		CredentialStep m_credentialStep = CredentialStep::None;
 		bool m_controllerConnected = false;
 		bool m_northstarReady = false;
@@ -1025,6 +1291,7 @@ namespace
 		uint32_t m_controllerPacket = 0;
 		int m_controllerDirection = 0;
 		bool m_controllerA = false;
+		bool m_controllerShoulder = false;
 		ULONGLONG m_controllerNextRepeat = 0;
 		int m_controllerLogCount = 0;
 		int m_keyboardLogCount = 0;

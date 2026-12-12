@@ -73,6 +73,12 @@ jobs:
           chmod +x run_slice9_portal_tests.sh
           ./run_slice9_portal_tests.sh
 
+      - name: Run Slice 10 tests (Runtime + Diagnostics Safeguards)
+        run: |
+          cd primedev/tests/uwp
+          chmod +x run_slice10_runtime_tests.sh
+          ./run_slice10_runtime_tests.sh
+
   # ------------------------------------------------------------------
   # UWP Build (Windows with MSVC + Windows SDK)
   # ------------------------------------------------------------------

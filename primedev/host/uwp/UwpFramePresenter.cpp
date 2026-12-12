@@ -355,171 +355,180 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 		m_context->VSSetShader(m_vertexShader.Get(), nullptr, 0);
 		m_context->PSSetShader(m_pixelShader.Get(), nullptr, 0);
 
-		auto panel = [this](LauncherRegion const& region)
-		{
-			DrawQuad({region.left - 0.002f, region.top - 0.003f, region.right + 0.002f, region.bottom + 0.003f}, kPanelBorder);
-			DrawQuad(region, kPanel);
-		};
 		auto clipped = [](std::string value, std::size_t limit)
 		{
 			if (value.size() > limit)
 				value = value.substr(0, limit - 3) + "...";
 			return value;
 		};
-
-		if (m_input.view == LauncherView::Storage)
+		auto button = [this](uint32_t index, std::string const& label, std::string const& hint, bool available = true)
 		{
-			DrawText("GAME STORAGE", 0.05f, 0.055f, 0.044f, kWhite);
-			DrawText("DEV MODE + USB // FILES STAY IN PLACE", 0.052f, 0.125f, 0.018f, kMuted);
-			DrawText("SLICE 8", 0.855f, 0.065f, 0.026f, kAccent);
-			DrawText("SELECT A SCANNED LOCATION OR USE THE BROKERED FOLDER PICKER.", 0.30f, 0.16f, 0.018f, kMuted);
+			const auto region = LauncherControlRegion(m_input, index);
+			if (region.bottom < kLauncherBodyTop || region.top > kLauncherBodyBottom)
+				return;
+			const bool focused = m_input.focusedControl == static_cast<int>(index);
+			const bool hovered = m_input.hoverControl == static_cast<int>(index);
+			const bool pressed = m_input.pressedControl == static_cast<int>(index);
+			DrawQuad(
+				{region.left - 0.002f, region.top - 0.003f, region.right + 0.002f, region.bottom + 0.003f},
+				focused ? kAccent : (hovered ? kBlue : kPanelBorder));
+			DrawQuad(region, pressed ? kPanelBorder : kButton);
+			DrawText(clipped(label, 68), region.left + 0.018f, region.top + 0.015f, 0.020f, available ? kWhite : kMuted);
+			DrawText(clipped(hint, 94), region.left + 0.018f, region.top + 0.060f, 0.012f, focused ? kAccent : kMuted);
+			if (focused)
+				DrawText(">", region.right - 0.032f, region.top + 0.022f, 0.023f, kAccent);
+		};
+
+		// Persistent top status strip.
+		DrawText("NORTHSTAR LAUNCHER", 0.04f, 0.025f, 0.034f, kWhite);
+		const std::string breadcrumb = m_input.storageReady ? "STORAGE READY" : "STORAGE SETUP";
+		DrawText(
+			clipped(
+				breadcrumb + "  >  " + (m_input.eaReady && m_input.steamReady ? "AUTH READY" : "AUTH SETUP") + "  >  " +
+					(m_input.runtimeReady ? "RUNTIME READY" : "DIAGNOSTIC MODE"),
+				104),
+			0.04f,
+			0.078f,
+			0.014f,
+			kMuted);
+		DrawText(
+			m_input.controllerConnected ? "GAMEPAD READY" : "GAMEPAD --",
+			0.80f,
+			0.035f,
+			0.016f,
+			m_input.controllerConnected ? kAccent : kMuted);
+
+		const char* tabLabels[] = {"OVERVIEW", "STORAGE + DEPOT", "AUTH + LAN PORTAL"};
+		for (uint32_t index = 0; index < kLauncherTabCount; ++index)
+		{
+			const auto region = LauncherTabRegion(index);
+			const bool active = static_cast<uint32_t>(m_input.view) == index;
+			const bool hovered = m_input.hoverTab == static_cast<int>(index);
+			const bool pressed = m_input.pressedTab == static_cast<int>(index);
+			DrawQuad(region, active ? kPanelBorder : (pressed ? kPanel : kButton));
+			DrawQuad({region.left, region.bottom - 0.006f, region.right, region.bottom}, active ? kAccent : (hovered ? kBlue : kPanelBorder));
+			DrawTextCentered(tabLabels[index], (region.left + region.right) * 0.5f, region.top + 0.018f, 0.016f, active ? kAccent : kWhite);
+		}
+
+		// Only the tab body is scissored. The top strip and launch bar never scroll.
+		const D3D11_RECT bodyClip = {
+			static_cast<LONG>(0.04f * m_viewport.Width),
+			static_cast<LONG>(kLauncherBodyTop * m_viewport.Height),
+			static_cast<LONG>(0.96f * m_viewport.Width),
+			static_cast<LONG>(kLauncherBodyBottom * m_viewport.Height)};
+		m_context->RSSetScissorRects(1, &bodyClip);
+
+		if (m_input.view == LauncherView::Overview)
+		{
+			const std::string auth = m_input.eaReady && m_input.steamReady ? "EA + STEAM READY" : "ACTION REQUIRED";
+			const std::string runtime = m_input.runtimeReady && m_input.memoryReady ? "RUNTIME + 5 GB GUARD READY" : "SAFE DIAGNOSTIC MODE";
+			const std::string cards[][3] = {
+				{"GAME FOLDER", m_input.storageReady ? "READY" : "NOT CONFIGURED", m_input.storagePath + " // OPEN STORAGE + DEPOT"},
+				{"AUTH TOKENS", auth, m_input.authDetail + " // OPEN AUTH + LAN"},
+				{"DIAGNOSTICS DESTINATION", m_input.diagnosticsFallback ? "LOCALSTATE FALLBACK" : (m_input.diagnosticsExternal ? "EXTERNAL" : "LOCALSTATE"), m_input.diagnosticsDetail + " // " + m_input.diagnosticsPath},
+				{"RUNTIME + MEMORY", runtime, m_input.runtimeDetail + " // " + m_input.memoryDetail + " // " + m_input.preflightDetail},
+				{"LOCAL LAN TOKEN PORTAL", m_input.portalActive ? "LISTENING :8471" : "STOPPED", m_input.portalActive ? m_input.portalUrl + " // OPEN AUTH + LAN" : "OPEN AUTH + LAN TO START"},
+			};
+			for (uint32_t index = 0; index < kLauncherControlCount; ++index)
+				button(index, cards[index][0] + "  //  " + cards[index][1], cards[index][2], index != 3 || m_input.runtimeReady);
+		}
+		else if (m_input.view == LauncherView::Storage)
+		{
 			const std::size_t optionCount = m_input.storageOptions.size();
-			const uint32_t controlCount = m_input.ControlCount();
-			for (uint32_t index = 0; index < controlCount; ++index)
+			for (uint32_t index = 0; index < m_input.BodyControlCount(); ++index)
 			{
-				const bool focused = m_input.focusedControl == static_cast<int>(index);
-				const bool hovered = m_input.hoverControl == static_cast<int>(index);
-				const bool pressed = m_input.pressedControl == static_cast<int>(index);
-				const auto region = StorageControlRegion(index);
-				DrawQuad(
-					{region.left - 0.003f, region.top - 0.003f, region.right + 0.003f, region.bottom + 0.003f},
-					focused ? kAccent : (hovered ? kBlue : kPanelBorder));
-				DrawQuad(region, pressed ? kPanelBorder : kButton);
 				std::string label;
 				std::string hint;
 				if (index < optionCount)
 				{
 					const auto& option = m_input.storageOptions[index];
-					label = option.path;
-					hint = option.availableBytes > 0 ? std::to_string(option.availableBytes / 1073741824ULL) + " GB FREE"
-													 : "ACCESS CHECK REQUIRED";
+					label = "DRIVE  //  " + option.path;
+					hint = option.availableBytes > 0 ? std::to_string(option.availableBytes / 1073741824ULL) + " GB FREE" : "ACCESS CHECK REQUIRED";
 					if (option.availableBytes > 0 && !option.spaceEnough)
 						hint += " // LOW FOR 50 GB DEPOT";
 				}
-				else if (index == optionCount)
-				{
-					label = "BROWSE WITH FOLDER PICKER";
-					hint = "FUTUREACCESSLIST GRANT PERSISTS";
-				}
-				else if (index == optionCount + 1)
-				{
-					label = "RESCAN DRIVES";
-					hint = "D:\DEVELOPMENTFILES + USB";
-				}
 				else
 				{
-					label = "BACK TO LAUNCHER";
-					hint = "B / BACK ALSO RETURNS";
+					switch (index - optionCount)
+					{
+					case 0:
+						label = "BROWSE GAME FOLDER";
+						hint = "FOLDER PICKER + PERSISTED FUTUREACCESSLIST GRANT";
+						break;
+					case 1:
+						label = "RESCAN DRIVES + DEPOT SPACE";
+						hint = "D:\\DEVELOPMENTFILES + USB // CURRENT: " + m_input.depotTarget;
+						break;
+					case 2:
+						label = "DIAGNOSTICS: USE LOCALSTATE";
+						hint = "DEFAULT + GUARANTEED APPCONTAINER STORAGE";
+						break;
+					case 3:
+						label = "DIAGNOSTICS: USE D:\\DEVELOPMENTFILES";
+						hint = "AUTOMATIC LOCALSTATE FALLBACK IF UNAVAILABLE OR READ-ONLY";
+						break;
+					default:
+						label = "DIAGNOSTICS: CHOOSE ANOTHER FOLDER";
+						hint = "PICKER + FUTUREACCESSLIST // ACTIVE: " + m_input.diagnosticsPath;
+						break;
+					}
 				}
-				DrawText(clipped(label, 48), region.left + 0.02f, region.top + 0.010f, 0.019f, kWhite);
-				DrawText(clipped(hint, 62), region.left + 0.02f, region.top + 0.040f, 0.012f, focused ? kAccent : kMuted);
-				if (focused)
-					DrawText(">", region.right - 0.035f, region.top + 0.020f, 0.024f, kAccent);
+				button(index, label, hint);
 			}
 		}
 		else
 		{
-			DrawText("NORTHSTAR LAUNCHER", 0.05f, 0.048f, 0.044f, kWhite);
-			DrawText("AUTH + EXTERNAL STORAGE // SLICE 7 + 8", 0.052f, 0.115f, 0.018f, kMuted);
-			DrawText(
-				m_input.controllerConnected ? "GAMEPAD READY" : "GAMEPAD --",
-				0.79f,
-				0.075f,
-				0.018f,
-				m_input.controllerConnected ? kAccent : kMuted);
-
-			panel({0.05f, 0.18f, 0.48f, 0.35f});
-			DrawText("GAME STORAGE", 0.075f, 0.205f, 0.022f, kMuted);
-			DrawText(m_input.storageReady ? "READY" : "NOT CONFIGURED", 0.075f, 0.25f, 0.028f, m_input.storageReady ? kAccent : kWhite);
-			DrawText(clipped(m_input.storagePath, 43), 0.075f, 0.305f, 0.014f, kBlue);
-
-			panel({0.05f, 0.38f, 0.48f, 0.56f});
-			DrawText("AUTHENTICATION", 0.075f, 0.405f, 0.022f, kMuted);
-			DrawText(m_input.eaReady ? "EA: READY" : "EA: NOT READY", 0.075f, 0.452f, 0.022f, m_input.eaReady ? kAccent : kWhite);
-			DrawText(
-				m_input.steamReady ? "STEAM: READY" : "STEAM: NOT READY", 0.075f, 0.495f, 0.022f, m_input.steamReady ? kAccent : kWhite);
-			DrawText(clipped(m_input.authDetail, 46), 0.075f, 0.532f, 0.012f, m_input.editingSecret ? kAccent : kMuted);
-
-			panel({0.05f, 0.59f, 0.48f, 0.77f});
-			DrawText("NORTHSTAR + DEPOT", 0.075f, 0.615f, 0.022f, kMuted);
-			DrawText(
-				m_input.northstarReady ? "DLL READY" : (m_input.hostOnly ? "HOST ONLY" : "DLL NOT READY"),
-				0.075f,
-				0.66f,
-				0.027f,
-				m_input.northstarReady ? kAccent : kWhite);
-			DrawText(
-				m_input.depotReady ? "DEPOT TARGET READY" : "DEPOT TARGET NOT READY",
-				0.075f,
-				0.705f,
-				0.015f,
-				m_input.depotReady ? kAccent : kMuted);
-			DrawText(
-				m_input.LaunchAvailable() ? "LAUNCH GATE: READY" : "LAUNCH GATE: LOCKED",
-				0.075f,
-				0.738f,
-				0.015f,
-				m_input.LaunchAvailable() ? kAccent : kBlue);
-
-			if (m_input.portalActive)
-			{
-				panel({0.05f, 0.79f, 0.48f, 0.92f});
-				DrawText("REMOTE TOKEN PORTAL", 0.075f, 0.805f, 0.018f, kAccent);
-				DrawText(clipped(m_input.portalUrl, 44), 0.075f, 0.840f, 0.016f, kWhite);
-				DrawText("PIN: " + m_input.portalPin, 0.075f, 0.875f, 0.022f, kAccent);
-			}
-
-			DrawText("LAUNCHER CONTROLS", 0.575f, 0.19f, 0.022f, kMuted);
-			const char* labels[] = {
-				"GAME STORAGE", "CONFIGURE EA AUTH", "CONFIGURE STEAM", "LAUNCH NORTHSTAR", "RUN DIAGNOSTICS", "REMOTE TOKEN PORTAL"};
-			const char* hints[] = {
-				m_input.storageReady ? "SELECTED" : "PICK / SCAN",
-				m_input.eaReady ? "READY" : "REMID + SID + TOKEN",
-				m_input.steamReady ? "READY" : "APPID 1237970",
-				m_input.LaunchAvailable() ? "READY" : "LOCKED",
-				"LOCALSTATE",
-				m_input.portalActive ? "LISTENING" : "START LAN SERVER"};
-			for (uint32_t index = 0; index < kLauncherControlCount; ++index)
-			{
-				const bool focused = m_input.focusedControl == static_cast<int>(index);
-				const bool hovered = m_input.hoverControl == static_cast<int>(index);
-				const bool pressed = m_input.pressedControl == static_cast<int>(index);
-				const bool available = (index != 3 || m_input.LaunchAvailable());
-				auto region = kLauncherControls[index];
-				DrawQuad(
-					{region.left - 0.003f, region.top - 0.003f, region.right + 0.003f, region.bottom + 0.003f},
-					focused ? kAccent : (hovered ? kBlue : kPanelBorder));
-				DrawQuad(region, pressed ? kPanelBorder : kButton);
-				DrawText(labels[index], region.left + 0.022f, region.top + 0.012f, 0.021f, available ? kWhite : kMuted);
-				DrawText(hints[index], region.left + 0.022f, region.top + 0.048f, 0.012f, focused ? kAccent : kMuted);
-				if (focused)
-					DrawText(">", region.right - 0.035f, region.top + 0.023f, 0.024f, kAccent);
-			}
+			button(0, "EA AUTH  //  " + std::string(m_input.eaReady ? "READY" : "CONFIGURE"), "REMID + SID + BEARER // MASKED ENTRY; NEVER LOGGED", m_input.eaReady);
+			button(1, "STEAM AUTH  //  " + std::string(m_input.steamReady ? "READY" : "CONFIGURE"), "AUTH TICKET + OPTIONAL DEPOT KEY // MASKED ENTRY", m_input.steamReady);
+			const auto portal = LauncherControlRegion(m_input, 2);
+			const bool focused = m_input.focusedControl == 2;
+			DrawQuad(
+				{portal.left - 0.002f, portal.top - 0.003f, portal.right + 0.002f, portal.bottom + 0.003f},
+				focused ? kAccent : (m_input.hoverControl == 2 ? kBlue : kPanelBorder));
+			DrawQuad(portal, m_input.pressedControl == 2 ? kPanelBorder : kButton);
+			DrawText("LOCAL LAN TOKEN PORTAL  //  " + m_input.portalStatus, portal.left + 0.018f, portal.top + 0.014f, 0.019f, m_input.portalActive ? kAccent : kWhite);
+			DrawText(m_input.portalActive ? "TOGGLE: STOP LISTENER" : "TOGGLE: START LISTENER ON PORT 8471", portal.left + 0.018f, portal.top + 0.054f, 0.014f, kWhite);
+			DrawText(clipped(m_input.portalActive ? m_input.portalUrl : "HTTP://<XBOX-LAN-IP>:8471", 84), portal.left + 0.018f, portal.top + 0.091f, 0.018f, kBlue);
+			DrawText(m_input.portalActive ? "ONE-TIME PIN: " + m_input.portalPin : "ONE-TIME PIN: ------", portal.left + 0.018f, portal.top + 0.134f, 0.025f, kAccent);
+			DrawText("POST /SUBMIT // PIN REQUIRED // SECRETS SAVED TO LOCALSTATE; NEVER ECHOED", portal.left + 0.018f, portal.top + 0.185f, 0.012f, kMuted);
+			DrawText("LAN HTTP IS UNENCRYPTED; STOP AFTER SAVE OR BEFORE SUSPEND", portal.left + 0.018f, portal.top + 0.220f, 0.012f, kMuted);
 		}
 
-		panel({0.05f, 0.81f, 0.95f, 0.925f});
-		DrawText("STATUS / LOCALSTATE", 0.075f, 0.83f, 0.016f, kMuted);
-		DrawText(clipped(m_input.statusMessage, 94), 0.075f, 0.86f, 0.018f, kWhite);
-		DrawText(clipped(m_input.depotTarget, 92), 0.075f, 0.895f, 0.013f, kBlue);
-		DrawText(
-			"D-PAD / STICK / ARROWS: NAVIGATE    A / ENTER: CONFIRM    MOUSE: CLICK    B: BACK / NO SUSPEND",
-			0.05f,
-			0.955f,
-			0.014f,
-			kMuted);
+		m_context->RSSetScissorRects(0, nullptr);
+
+		// Compact live status above the persistent bottom launch bar.
+		DrawText(clipped(m_input.statusMessage, 124), 0.04f, 0.817f, 0.014f, m_input.runtimeReady ? kWhite : kAccent);
+		for (uint32_t index = 0; index < kLauncherBottomControlCount; ++index)
+		{
+			const uint32_t control = m_input.BodyControlCount() + index;
+			const auto region = LaunchBarRegion(index);
+			const bool focused = m_input.focusedControl == static_cast<int>(control);
+			const bool hovered = m_input.hoverControl == static_cast<int>(control);
+			const bool launch = index == 0;
+			const bool available = !launch || m_input.LaunchAvailable();
+			DrawQuad(
+				{region.left - 0.002f, region.top - 0.003f, region.right + 0.002f, region.bottom + 0.003f},
+				focused ? kAccent : (hovered ? kBlue : kPanelBorder));
+			DrawQuad(region, m_input.pressedControl == static_cast<int>(control) ? kPanelBorder : kButton);
+			DrawText(launch ? "LAUNCH NORTHSTAR" : "RUN DIAGNOSTICS", region.left + 0.020f, region.top + 0.014f, 0.021f, available ? kWhite : kMuted);
+			DrawText(
+				launch ? (m_input.LaunchAvailable() ? "ALL PRE-FLIGHT GATES READY" : "LOCKED // READINESS + RUNTIME + MEMORY")
+					   : clipped("WRITE BREADCRUMBS // " + m_input.diagnosticsPath, 48),
+				region.left + 0.020f,
+				region.top + 0.049f,
+				0.011f,
+				focused ? kAccent : kMuted);
+		}
+		DrawText("DPAD/ARROWS: FOCUS   LB/RB OR LEFT/RIGHT: TAB   A/ENTER: CONFIRM   WHEEL: SCROLL   B: BACK", 0.04f, 0.956f, 0.012f, kMuted);
 
 		const float halfSize = 0.012f;
 		DrawQuad(
-			{(std::max)(0.0f, m_input.mouse.pointerX - halfSize),
-			 (std::max)(0.0f, m_input.mouse.pointerY - halfSize),
-			 (std::min)(1.0f, m_input.mouse.pointerX + halfSize),
-			 (std::min)(1.0f, m_input.mouse.pointerY + halfSize)},
+			{(std::max)(0.0f, m_input.mouse.pointerX - halfSize), (std::max)(0.0f, m_input.mouse.pointerY - halfSize),
+			 (std::min)(1.0f, m_input.mouse.pointerX + halfSize), (std::min)(1.0f, m_input.mouse.pointerY + halfSize)},
 			kDark);
 		DrawQuad(
-			{(std::max)(0.0f, m_input.mouse.pointerX - halfSize * 0.55f),
-			 (std::max)(0.0f, m_input.mouse.pointerY - halfSize * 0.55f),
-			 (std::min)(1.0f, m_input.mouse.pointerX + halfSize * 0.55f),
-			 (std::min)(1.0f, m_input.mouse.pointerY + halfSize * 0.55f)},
+			{(std::max)(0.0f, m_input.mouse.pointerX - halfSize * 0.55f), (std::max)(0.0f, m_input.mouse.pointerY - halfSize * 0.55f),
+			 (std::min)(1.0f, m_input.mouse.pointerX + halfSize * 0.55f), (std::min)(1.0f, m_input.mouse.pointerY + halfSize * 0.55f)},
 			kWhite);
 
 		const HRESULT flushResult = FlushVertices();

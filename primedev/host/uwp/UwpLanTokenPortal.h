@@ -4,12 +4,14 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
-#include <functional>
 
 namespace northstar::uwp
 {
@@ -17,8 +19,20 @@ namespace northstar::uwp
 	// Portable policy: no WinSock, no WinRT. Unit-testable on Linux.
 	// ---------------------------------------------------------------------
 
+	// The LAN portal is always published on TCP 8471. The UWP listener binds
+	// the WinRT service name "8471" (StreamSocketListener::BindServiceNameAsync).
+	inline constexpr int kPortalPort = 8471;
+	inline constexpr const char* kPortalServiceName = "8471";
+
+	inline constexpr std::size_t kMaxPortalHeaderBytes = 16U * 1024U;
 	inline constexpr std::size_t kMaxPortalBodyBytes = 64U * 1024U;
 	inline constexpr std::size_t kMaxPortalFieldLength = 4096;
+	// EA remid/sid follow the existing auth policy caps (auth_token_policy.h).
+	inline constexpr std::size_t kMaxPortalRemidLength = 1024;
+	inline constexpr std::size_t kMaxPortalSidLength = 1024;
+	inline constexpr std::size_t kMaxPortalBearerLength = 4096;
+	// Steam ticket/username/depot key follow the existing Steam readiness policy.
+	inline constexpr std::size_t kMaxPortalSteamFieldLength = 4096;
 	inline constexpr int kPortalPinDigits = 6;
 	inline constexpr int kMaxPinFailures = 10;
 	inline constexpr uint64_t kPinLockoutBaseMs = 30ULL * 1000ULL;
@@ -39,7 +53,7 @@ namespace northstar::uwp
 	};
 
 	// Fields accepted by POST /submit. EA remid/sid/bearer and Steam
-	// ticket/depotKey; depotKey remains optional.
+	// ticket/username; depotKey remains optional.
 	struct PortalSubmission
 	{
 		std::string pin;
@@ -47,11 +61,14 @@ namespace northstar::uwp
 		std::string eaSid;
 		std::string eaBearer;
 		std::string steamTicket;
+		std::string steamUsername;
 		std::string steamDepotKey;
 	};
 
-	// Trims ASCII whitespace and rejects control/non-printable characters.
-	inline std::string NormalizeTokenField(std::string_view value)
+	// Normalizes one token field: ASCII whitespace is removed and control or
+	// non-ASCII bytes are rejected. The boolean overload keeps "empty" and
+	// "unsafe" distinguishable so the caller can report the right failure.
+	inline bool NormalizeTokenFieldChecked(std::string_view value, std::string& normalized)
 	{
 		std::string result;
 		result.reserve(value.size());
@@ -60,9 +77,19 @@ namespace northstar::uwp
 			if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n')
 				continue;
 			if (ch <= 0x1fU || ch >= 0x7fU)
-				return {}; // caller treats empty-after-normalize as invalid
+				return false; // caller treats unsafe values as invalid
 			result.push_back(static_cast<char>(ch));
 		}
+		normalized = std::move(result);
+		return true;
+	}
+
+	// Trims ASCII whitespace and rejects control/non-printable characters.
+	inline std::string NormalizeTokenField(std::string_view value)
+	{
+		std::string result;
+		if (!NormalizeTokenFieldChecked(value, result))
+			return {};
 		return result;
 	}
 
@@ -142,45 +169,168 @@ namespace northstar::uwp
 		return fields;
 	}
 
+	// Outcome of reading one credential field from a submitted form.
+	enum class PortalFieldStatus
+	{
+		Ok,
+		Missing,
+		Oversized,
+		Unsafe,
+	};
+
+	// Looks up the first matching alias, normalizes it and enforces the cap.
+	inline PortalFieldStatus
+	ReadPortalField(const std::map<std::string, std::string>& fields,
+					std::initializer_list<std::string_view> aliases,
+					std::size_t maxLength,
+					std::string& normalized)
+	{
+		normalized.clear();
+		const std::string* raw = nullptr;
+		for (const std::string_view alias : aliases)
+		{
+			const auto it = fields.find(std::string(alias));
+			if (it != fields.end())
+			{
+				raw = &it->second;
+				break;
+			}
+		}
+		if (raw == nullptr)
+			return PortalFieldStatus::Missing;
+
+		std::string value;
+		if (!NormalizeTokenFieldChecked(*raw, value))
+			return PortalFieldStatus::Unsafe;
+		if (value.empty())
+			return PortalFieldStatus::Missing;
+		if (value.size() > maxLength)
+			return PortalFieldStatus::Oversized;
+		normalized = std::move(value);
+		return PortalFieldStatus::Ok;
+	}
+
 	// Validates and normalizes one POST body against the supplied PIN.
 	// Returns Ok only when the submission is fully acceptable; the caller
 	// must not persist any field unless Ok is returned.
+	//
+	// The PIN is checked here, and this helper is only ever used for
+	// POST /submit. GET requests never validate a PIN.
+	//
+	// Aliases follow the Java-UWP request conventions:
+	//   remid   : ea_remid | remid | uid | ea_uid
+	//   sid     : ea_sid   | sid
+	//   bearer  : ea_bearer| bearer | ea_access_token | access_token
+	//   ticket  : steam_ticket | ticket | steam_auth_ticket
+	//   username: steam_username | username | steam_account_name
+	//   depot   : steam_depot_key | depot_key
 	inline PortalSubmitResult
-	ValidateSubmission(std::string_view body, std::string_view expectedPin, bool pinLockedOut, PortalSubmission& normalized)
+	ValidateSubmission(std::string_view body, std::string_view query, std::string_view expectedPin, bool pinLockedOut, PortalSubmission& normalized)
 	{
 		if (pinLockedOut)
 			return PortalSubmitResult::LockedOut;
 		if (body.size() > kMaxPortalBodyBytes)
 			return PortalSubmitResult::BodyOversized;
-		if (expectedPin.empty())
+		if (expectedPin.size() != static_cast<std::size_t>(kPortalPinDigits))
 			return PortalSubmitResult::Malformed;
 
 		const auto fields = ParseFormBody(body);
+
+		// The submitted PIN wins over a query PIN; a query PIN is only used
+		// when the form body does not carry one (Java-UWP style deep link).
+		std::string submittedPin;
 		const auto pinIt = fields.find("pin");
-		if (pinIt == fields.end() || pinIt->second != expectedPin)
+		if (pinIt != fields.end())
+		{
+			submittedPin = pinIt->second;
+		}
+		else if (!query.empty())
+		{
+			const auto queryFields = ParseFormBody(query);
+			const auto queryPinIt = queryFields.find("pin");
+			if (queryPinIt != queryFields.end())
+				submittedPin = queryPinIt->second;
+		}
+		if (submittedPin.empty() || submittedPin != expectedPin)
 			return PortalSubmitResult::BadPin;
 
-		normalized.pin = pinIt->second;
-		const auto eaRemid = fields.find("ea_remid");
-		const auto eaSid = fields.find("ea_sid");
-		const auto eaBearer = fields.find("ea_bearer");
-		const auto steamTicket = fields.find("steam_ticket");
-		const auto steamDepotKey = fields.find("steam_depot_key");
+		normalized = PortalSubmission {};
+		normalized.pin = submittedPin;
 
-		normalized.eaRemid = NormalizeTokenField(eaRemid != fields.end() ? eaRemid->second : std::string_view {});
-		normalized.eaSid = NormalizeTokenField(eaSid != fields.end() ? eaSid->second : std::string_view {});
-		normalized.eaBearer = NormalizeTokenField(eaBearer != fields.end() ? eaBearer->second : std::string_view {});
-		normalized.steamTicket = NormalizeTokenField(steamTicket != fields.end() ? steamTicket->second : std::string_view {});
-		normalized.steamDepotKey = NormalizeTokenField(steamDepotKey != fields.end() ? steamDepotKey->second : std::string_view {});
+		PortalFieldStatus status = PortalFieldStatus::Ok;
+		status = ReadPortalField(fields, {"ea_remid", "remid", "uid", "ea_uid"}, kMaxPortalRemidLength, normalized.eaRemid);
+		if (status != PortalFieldStatus::Ok)
+			return status == PortalFieldStatus::Oversized ? PortalSubmitResult::FieldOversized
+				 : status == PortalFieldStatus::Unsafe	 ? PortalSubmitResult::FieldUnsafe
+															 : PortalSubmitResult::MissingEa;
 
-		if (!IsAcceptableTokenField(normalized.eaRemid, true) || !IsAcceptableTokenField(normalized.eaSid, true) ||
-			!IsAcceptableTokenField(normalized.eaBearer, true))
-			return PortalSubmitResult::MissingEa;
-		if (!IsAcceptableTokenField(normalized.steamTicket, true))
-			return PortalSubmitResult::MissingSteam;
-		if (!IsAcceptableTokenField(normalized.steamDepotKey, false))
+		status = ReadPortalField(fields, {"ea_sid", "sid"}, kMaxPortalSidLength, normalized.eaSid);
+		if (status != PortalFieldStatus::Ok)
+			return status == PortalFieldStatus::Oversized ? PortalSubmitResult::FieldOversized
+				 : status == PortalFieldStatus::Unsafe	 ? PortalSubmitResult::FieldUnsafe
+															 : PortalSubmitResult::MissingEa;
+
+		status = ReadPortalField(fields, {"ea_bearer", "bearer", "ea_access_token", "access_token"}, kMaxPortalBearerLength, normalized.eaBearer);
+		if (status != PortalFieldStatus::Ok)
+			return status == PortalFieldStatus::Oversized ? PortalSubmitResult::FieldOversized
+				 : status == PortalFieldStatus::Unsafe	 ? PortalSubmitResult::FieldUnsafe
+															 : PortalSubmitResult::MissingEa;
+
+		status = ReadPortalField(fields, {"steam_ticket", "ticket", "steam_auth_ticket"}, kMaxPortalSteamFieldLength, normalized.steamTicket);
+		if (status != PortalFieldStatus::Ok)
+			return status == PortalFieldStatus::Oversized ? PortalSubmitResult::FieldOversized
+				 : status == PortalFieldStatus::Unsafe	 ? PortalSubmitResult::FieldUnsafe
+															 : PortalSubmitResult::MissingSteam;
+
+		status =
+			ReadPortalField(fields, {"steam_username", "username", "steam_account_name"}, kMaxPortalSteamFieldLength, normalized.steamUsername);
+		if (status == PortalFieldStatus::Oversized)
+			return PortalSubmitResult::FieldOversized;
+		if (status == PortalFieldStatus::Unsafe)
 			return PortalSubmitResult::FieldUnsafe;
+
+		status = ReadPortalField(fields, {"steam_depot_key", "depot_key"}, kMaxPortalSteamFieldLength, normalized.steamDepotKey);
+		if (status == PortalFieldStatus::Oversized)
+			return PortalSubmitResult::FieldOversized;
+		if (status == PortalFieldStatus::Unsafe)
+			return PortalSubmitResult::FieldUnsafe;
+
 		return PortalSubmitResult::Ok;
+	}
+
+	// Convenience overload without a query-string PIN.
+	inline PortalSubmitResult
+	ValidateSubmission(std::string_view body, std::string_view expectedPin, bool pinLockedOut, PortalSubmission& normalized)
+	{
+		return ValidateSubmission(body, std::string_view {}, expectedPin, pinLockedOut, normalized);
+	}
+
+	// Stable, secret-free messages. These are the only strings echoed back to
+	// the caller; submitted credential values are never included.
+	inline const char* PortalSubmitMessage(PortalSubmitResult result)
+	{
+		switch (result)
+		{
+		case PortalSubmitResult::Ok:
+			return "Credentials saved successfully. You may close this window.";
+		case PortalSubmitResult::BadPin:
+			return "Invalid PIN";
+		case PortalSubmitResult::LockedOut:
+			return "Too many failed attempts. Try again later.";
+		case PortalSubmitResult::MissingEa:
+			return "Missing or invalid EA fields";
+		case PortalSubmitResult::MissingSteam:
+			return "Missing or invalid Steam ticket";
+		case PortalSubmitResult::FieldOversized:
+			return "Field too large";
+		case PortalSubmitResult::FieldUnsafe:
+			return "Field contains invalid characters";
+		case PortalSubmitResult::BodyOversized:
+			return "Request body too large";
+		case PortalSubmitResult::Malformed:
+		default:
+			return "Malformed request";
+		}
 	}
 
 	// HTML-escape for values interpolated into the page (URL, status labels).
@@ -244,6 +394,18 @@ namespace northstar::uwp
 		}
 	};
 
+	// The portal URL always advertises the fixed LAN service port.
+	inline std::string BuildPortalUrl(std::string_view ip)
+	{
+		if (ip.empty())
+			return {};
+		return "http://" + std::string(ip) + ":" + std::to_string(kPortalPort);
+	}
+
+	// ---------------------------------------------------------------------
+	// HTTP request handling
+	// ---------------------------------------------------------------------
+
 	// Minimal HTTP/1.1 request parse (request line + Content-Length only).
 	// Returns false on malformed input. Body is bounded by kMaxPortalBodyBytes.
 	struct HttpRequest
@@ -254,40 +416,198 @@ namespace northstar::uwp
 		std::string body;
 	};
 
+	enum class PortalHttpStatus
+	{
+		Complete,
+		Incomplete,
+		Invalid,
+		TooLarge,
+	};
+
+	// Incremental parser: headers and body may arrive in any number of
+	// fragments. The caller feeds received bytes until Complete/Invalid/TooLarge.
+	class HttpRequestParser
+	{
+	public:
+		PortalHttpStatus Feed(std::string_view data, bool endOfStream = false)
+		{
+			if (m_status == PortalHttpStatus::Complete || m_status == PortalHttpStatus::Invalid || m_status == PortalHttpStatus::TooLarge)
+				return m_status;
+
+			if (!data.empty())
+				m_buffer.append(data);
+
+			if (!m_headersParsed)
+			{
+				const std::size_t headerEnd = m_buffer.find("\r\n\r\n");
+				if (headerEnd == std::string_view::npos)
+				{
+					if (m_buffer.size() > kMaxPortalHeaderBytes)
+					{
+						m_status = PortalHttpStatus::TooLarge;
+						return m_status;
+					}
+					m_status = endOfStream ? PortalHttpStatus::Invalid : PortalHttpStatus::Incomplete;
+					return m_status;
+				}
+				if (headerEnd > kMaxPortalHeaderBytes)
+				{
+					m_status = PortalHttpStatus::TooLarge;
+					return m_status;
+				}
+				if (!ParseHead(std::string_view(m_buffer).substr(0, headerEnd)))
+				{
+					m_status = PortalHttpStatus::Invalid;
+					return m_status;
+				}
+				m_bodyOffset = headerEnd + 4;
+				m_headersParsed = true;
+			}
+
+			const std::size_t available = m_buffer.size() - m_bodyOffset;
+			if (available >= m_contentLength)
+			{
+				m_request.body.assign(m_buffer, m_bodyOffset, m_contentLength);
+				m_buffer.clear();
+				m_status = PortalHttpStatus::Complete;
+				return m_status;
+			}
+			if (available > kMaxPortalBodyBytes)
+			{
+				m_status = PortalHttpStatus::TooLarge;
+				return m_status;
+			}
+			m_status = endOfStream ? PortalHttpStatus::Invalid : PortalHttpStatus::Incomplete;
+			return m_status;
+		}
+
+		const HttpRequest& Request() const { return m_request; }
+		PortalHttpStatus Status() const { return m_status; }
+
+	private:
+		static bool IsTokenChar(unsigned char ch)
+		{
+			return std::isalnum(ch) != 0 || ch == '-' || ch == '_' || ch == '.' || ch == '+';
+		}
+
+		bool ParseHead(std::string_view head)
+		{
+			const std::size_t firstLineEnd = head.find("\r\n");
+			const std::string_view firstLine = head.substr(0, firstLineEnd == std::string_view::npos ? head.size() : firstLineEnd);
+
+			const std::size_t sp1 = firstLine.find(' ');
+			if (sp1 == std::string_view::npos)
+				return false;
+			const std::size_t sp2 = firstLine.find(' ', sp1 + 1);
+			if (sp2 == std::string_view::npos)
+				return false;
+
+			m_request.method = std::string(firstLine.substr(0, sp1));
+			if (m_request.method.empty() || m_request.method.size() > 16)
+				return false;
+			for (const unsigned char ch : m_request.method)
+			{
+				if (!IsTokenChar(ch))
+					return false;
+			}
+
+			const std::string_view version = firstLine.substr(sp2 + 1);
+			if (version != "HTTP/1.0" && version != "HTTP/1.1")
+				return false;
+
+			const std::string_view target = firstLine.substr(sp1 + 1, sp2 - sp1 - 1);
+			if (target.empty() || target.size() > 2048 || target.front() != '/')
+				return false;
+			const std::size_t q = target.find('?');
+			m_request.path = std::string(target.substr(0, q));
+			m_request.query = q == std::string_view::npos ? std::string {} : std::string(target.substr(q + 1));
+
+			bool haveLength = false;
+			std::size_t pos = firstLineEnd == std::string_view::npos ? head.size() : firstLineEnd + 2;
+			while (pos < head.size())
+			{
+				std::size_t end = head.find("\r\n", pos);
+				if (end == std::string_view::npos)
+					end = head.size();
+				const std::string_view line = head.substr(pos, end - pos);
+				if (!line.empty())
+				{
+					const std::size_t colon = line.find(':');
+					if (colon == std::string_view::npos)
+						return false;
+					std::string_view name = line.substr(0, colon);
+					std::string_view value = line.substr(colon + 1);
+					while (!value.empty() && (value.front() == ' ' || value.front() == '\t'))
+						value.remove_prefix(1);
+					while (!value.empty() && (value.back() == ' ' || value.back() == '\t'))
+						value.remove_suffix(1);
+
+					std::string lower;
+					lower.reserve(name.size());
+					for (const unsigned char ch : name)
+						lower.push_back(static_cast<char>(std::tolower(ch)));
+
+					if (lower == "content-length")
+					{
+						if (haveLength || value.empty())
+							return false;
+						std::size_t length = 0;
+						for (const char ch : value)
+						{
+							if (ch < '0' || ch > '9')
+								return false;
+							length = length * 10U + static_cast<std::size_t>(ch - '0');
+							if (length > kMaxPortalBodyBytes)
+								return false;
+						}
+						m_contentLength = length;
+						haveLength = true;
+					}
+					else if (lower == "transfer-encoding")
+					{
+						// Chunked bodies are not supported by the bounded parser.
+						return false;
+					}
+				}
+				pos = end + 2;
+			}
+			return true;
+		}
+
+		std::string m_buffer;
+		std::size_t m_bodyOffset = 0;
+		std::size_t m_contentLength = 0;
+		bool m_headersParsed = false;
+		HttpRequest m_request;
+		PortalHttpStatus m_status = PortalHttpStatus::Incomplete;
+	};
+
+	// One-shot helper around HttpRequestParser for fully buffered requests.
 	inline bool ParseHttpRequest(std::string_view raw, HttpRequest& request)
 	{
-		const std::size_t headerEnd = raw.find("\r\n\r\n");
-		if (headerEnd == std::string_view::npos)
+		HttpRequestParser parser;
+		if (parser.Feed(raw, true) != PortalHttpStatus::Complete)
 			return false;
-		const std::string_view head = raw.substr(0, headerEnd);
-		const std::size_t firstLineEnd = head.find("\r\n");
-		const std::string_view firstLine = head.substr(0, firstLineEnd);
-
-		const std::size_t sp1 = firstLine.find(' ');
-		if (sp1 == std::string_view::npos)
-			return false;
-		const std::size_t sp2 = firstLine.find(' ', sp1 + 1);
-		if (sp2 == std::string_view::npos)
-			return false;
-		request.method = std::string(firstLine.substr(0, sp1));
-		const std::string_view target = firstLine.substr(sp1 + 1, sp2 - sp1 - 1);
-		const std::size_t q = target.find('?');
-		request.path = std::string(target.substr(0, q));
-		request.query = q == std::string_view::npos ? std::string {} : std::string(target.substr(q + 1));
-
-		// Content-Length (case-insensitive header name)
-		std::string lower(head);
-		std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-		std::size_t contentLength = 0;
-		const std::size_t cl = lower.find("content-length:");
-		if (cl != std::string::npos)
-			contentLength = static_cast<std::size_t>(std::strtoul(head.data() + cl + 15, nullptr, 10));
-		if (contentLength > kMaxPortalBodyBytes)
-			return false;
-		request.body = std::string(raw.substr(headerEnd + 4));
-		if (request.body.size() > contentLength)
-			request.body.resize(contentLength);
+		request = parser.Request();
 		return true;
+	}
+
+	// The portal only serves two routes. GET / renders the form (no PIN is
+	// validated); POST /submit is the only request that validates the PIN.
+	enum class PortalRoute
+	{
+		Form,
+		Submit,
+		NotFound,
+	};
+
+	inline PortalRoute RoutePortalRequest(std::string_view method, std::string_view path)
+	{
+		if (method == "GET" && path == "/")
+			return PortalRoute::Form;
+		if (method == "POST" && path == "/submit")
+			return PortalRoute::Submit;
+		return PortalRoute::NotFound;
 	}
 
 	// ---------------------------------------------------------------------

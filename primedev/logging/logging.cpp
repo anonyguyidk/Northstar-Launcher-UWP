@@ -3,6 +3,9 @@
 #include "tier1/cmd.h"
 #include "config/profile.h"
 #include "core/tier0.h"
+#ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
+#include "host/uwp/UwpStartupTrace.h"
+#endif
 #include "util/version.h"
 #include "spdlog/sinks/basic_file_sink.h"
 
@@ -47,7 +50,11 @@ void CreateLogFiles()
 			// todo: might be good to delete logs that are too old
 			time_t time = std::time(nullptr);
 			tm currentTime = *std::localtime(&time);
+#ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
+			std::filesystem::path logDirectory = northstar::uwp::GetDiagnosticsDirectory() / "logs";
+#else
 			std::filesystem::path logDirectory = ResolveNorthstarPath("logs");
+#endif
 			std::filesystem::create_directories(logDirectory);
 
 			std::stringstream fileName;

@@ -71,6 +71,7 @@ if(NORTHSTAR_UWP)
         "host/uwp/UwpLanTokenPortal.cpp"
         "core/uwp_auth_loader.cpp"
         "core/uwp_depot_downloader.cpp"
+        "core/memoryguard.cpp"
         "config/profile.cpp"
         )
     target_compile_definitions(NorthstarUwpHost PRIVATE NORTHSTAR_UWP_APPCONTAINER=1 WINAPI_FAMILY=WINAPI_FAMILY_PC_APP)

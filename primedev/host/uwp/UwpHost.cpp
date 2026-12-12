@@ -41,7 +41,9 @@
 #include "materialsystem/graphics_backend.h"
 #include "core/memoryguard.h"
 #include "UwpStartupTrace.h"
+#include "UwpRuntimePolicy.h"
 
+#include <cstdio>
 #include <filesystem>
 #include <string>
 
@@ -77,6 +79,40 @@ namespace
 		// ApplicationData::Current().LocalFolder() is the persistent, writable
 		// location an AppContainer is guaranteed to have.
 		return PathFromWinrtString(winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path());
+	}
+
+	bool IsExecutableProtection(DWORD protection)
+	{
+		switch (protection & 0xff)
+		{
+		case PAGE_EXECUTE:
+		case PAGE_EXECUTE_READ:
+		case PAGE_EXECUTE_READWRITE:
+		case PAGE_EXECUTE_WRITECOPY:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	bool CheckCodePage(void const* address, char const* name)
+	{
+		MEMORY_BASIC_INFORMATION info {};
+		const SIZE_T queried = VirtualQuery(address, &info, sizeof(info));
+		const bool executable = queried == sizeof(info) && info.State == MEM_COMMIT && IsExecutableProtection(info.Protect);
+		char detail[320];
+		std::snprintf(
+			detail,
+			sizeof(detail),
+			"Code page: %s queried=%s state=0x%lX protect=0x%lX type=0x%lX executable=%s",
+			name,
+			queried == sizeof(info) ? "yes" : "no",
+			static_cast<unsigned long>(info.State),
+			static_cast<unsigned long>(info.Protect),
+			static_cast<unsigned long>(info.Type),
+			executable ? "yes" : "no");
+		northstar::uwp::WriteStartupTrace(detail);
+		return executable;
 	}
 
 	bool InitialiseNorthstarWithSeh()
@@ -134,6 +170,18 @@ extern "C" __declspec(dllexport) bool NorthstarUwpHostInitialise()
 		guardDecision.EffectiveCeiling / 1024 / 1024,
 		NS::MemoryGuard::ToString(guardDecision.Level),
 		NS::MemoryGuard::IsLowAppLimit(guardDecision.EffectiveCeiling) ? "yes" : "no"));
+
+	if (northstar::uwp::ShouldSafeAbortRuntime(guardDecision))
+	{
+		northstar::uwp::WriteStartupTrace("Northstar: memory guard safe-abort before game hooks");
+		return false;
+	}
+	if (!CheckCodePage(reinterpret_cast<void const*>(&InitialiseNorthstar), "InitialiseNorthstar") ||
+		!CheckCodePage(reinterpret_cast<void const*>(&NorthstarUwpHostInitialise), "NorthstarUwpHostInitialise"))
+	{
+		northstar::uwp::WriteStartupTrace("Northstar: UWP code-page permission check failed before MinHook");
+		return false;
+	}
 
 	// In-process initialisation: the host and Northstar live in the same
 	// process, so this is a direct call instead of a GetProcAddress dance

@@ -88,8 +88,13 @@ bool InitialiseNorthstar()
 	// Write launcher version to log
 	StartupLog();
 
-	// Init minhook
-	HookSys_Init();
+	// Init minhook. UWP fails closed so the shell can remain in diagnostic UI.
+#ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
+	if (!HookSys_Init())
+		return false;
+#else
+	(void)HookSys_Init();
+#endif
 
 #ifndef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 	// Init loadlibrary callbacks

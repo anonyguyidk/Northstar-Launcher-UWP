@@ -116,6 +116,62 @@ int main()
 	}
 	END_TEST();
 
+	TEST("diagnostics defaults to LocalState and external selection round trips")
+	{
+		DiagnosticsSelection local;
+		ASSERT(local.kind == DiagnosticsDestinationKind::LocalState);
+		ASSERT(ParseDiagnosticsSelection(SerializeDiagnosticsSelection(local))->kind == DiagnosticsDestinationKind::LocalState);
+		DiagnosticsSelection external {DiagnosticsDestinationKind::External, "D:\\DevelopmentFiles", "DIAG_GRANT", "picker"};
+		const auto parsed = ParseDiagnosticsSelection(SerializeDiagnosticsSelection(external));
+		ASSERT(parsed.has_value());
+		ASSERT(parsed->kind == DiagnosticsDestinationKind::External);
+		ASSERT(parsed->path == external.path);
+		ASSERT(parsed->accessToken == external.accessToken);
+	}
+	END_TEST();
+
+	TEST("diagnostics parser rejects malformed destinations and unsafe paths")
+	{
+		ASSERT(!ParseDiagnosticsSelection("version=1\ndestination=network\n").has_value());
+		ASSERT(!ParseDiagnosticsSelection("version=1\ndestination=external\npath=relative\n").has_value());
+		ASSERT(!ParseDiagnosticsSelection("destination=local\n").has_value());
+	}
+	END_TEST();
+
+	TEST("diagnostics target uses writable external folder")
+	{
+		DiagnosticsSelection external {DiagnosticsDestinationKind::External, "D:\\DevelopmentFiles", {}, "development-files"};
+		const auto result = ResolveDiagnosticsTarget(external, "Q:\\LocalState", true, true);
+		ASSERT(result.requestedExternal);
+		ASSERT(result.usingExternal);
+		ASSERT(!result.fellBack);
+		ASSERT(result.activePath == "D:\\DevelopmentFiles");
+	}
+	END_TEST();
+
+	TEST("diagnostics target falls back when external is missing or not writable")
+	{
+		DiagnosticsSelection external {DiagnosticsDestinationKind::External, "D:\\DevelopmentFiles", {}, "development-files"};
+		for (const auto& availability : {std::pair<bool, bool> {false, true}, {true, false}, {false, false}})
+		{
+			const auto result = ResolveDiagnosticsTarget(external, "Q:\\LocalState", availability.first, availability.second);
+			ASSERT(!result.usingExternal);
+			ASSERT(result.fellBack);
+			ASSERT(result.activePath == "Q:\\LocalState");
+		}
+	}
+	END_TEST();
+
+	TEST("LocalState diagnostics never require an external availability check")
+	{
+		const auto result = ResolveDiagnosticsTarget({}, "Q:\\LocalState", false, false);
+		ASSERT(!result.requestedExternal);
+		ASSERT(!result.usingExternal);
+		ASSERT(!result.fellBack);
+		ASSERT(result.activePath == "Q:\\LocalState");
+	}
+	END_TEST();
+
 	std::printf("\n=== SUMMARY ===\nPassed: %d\nFailed: %d\n", passed, failed);
 	return failed == 0 ? 0 : 1;
 }

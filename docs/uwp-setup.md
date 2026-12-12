@@ -17,6 +17,25 @@ After sideloading the Northstar UWP package, **you must set the App Type to "Gam
 
 If you skip this step, Northstar will still run but **large optional allocations (VPK mounts, texture caches, mod assets) will be refused immediately** because the guard enters fail-closed mode on the low reported limit.
 
+
+## Launcher Tabs and Diagnostics Destination
+
+The launcher keeps a persistent status strip and bottom launch/diagnostics bar. Its three tabs are:
+
+- **Overview**: game-folder, auth, diagnostics, runtime/memory, and LAN readiness cards.
+- **Storage & Depot**: drive scan, brokered folder picker, depot status, and diagnostics destination controls. Focus movement, mouse wheel, and keyboard paging scroll the body; the fixed bars do not move.
+- **Auth & LAN Portal**: masked EA/Steam entry and the local token portal on **TCP 8471**. Open `http://<xbox-lan-ip>:8471` from another device on the same LAN and enter the one-time PIN. Plain LAN HTTP is not encrypted; stop the portal after saving.
+
+Diagnostics default to `LocalState`. **Storage & Depot** can select `D:\DevelopmentFiles` or another folder granted through `FutureAccessList`. A create/write/flush/close probe runs before the destination is accepted. Missing, inaccessible, or read-only targets fall back to `LocalState`; a later external write failure also retries the breadcrumb in `LocalState`. The external *preference* remains saved so a drive that is not attached yet can work on a later launch.
+
+`broadFileSystemAccess` is not supported on Xbox. DevelopmentFiles/direct dev-storage access and picker grants are therefore best-effort and must be validated on the target Dev Mode sandbox; they are not treated as guaranteed writable.
+
+## Runtime Safe-Abort Behavior
+
+Before `LoadPackagedLibrary(NorthstarDLL.dll)`, the host checks the selected game/depot folders, packaged DLL presence, and current memory budget. It flushes milestones immediately before DLL entry, export resolution, MinHook setup, game hooks, CoreWindow activation, and swapchain creation. Export RVAs and code-page permissions are recorded without token material.
+
+A failed DLL load/init or memory-guard decision leaves the launcher in diagnostic mode instead of exiting. While running, memory is sampled once per second; a hard-stop or emergency decision stops portal activity, clears published Northstar D3D pointers, and returns to the launcher UI. Northstar is not force-unloaded because live hooks make `FreeLibrary` unsafe. A swapchain creation/present failure is still a logged hard exit because no renderer remains available for a diagnostic UI.
+
 ## Memory Guard (~5 GB AppMemoryUsageLimit)
 
 Northstar includes a **memory pressure guard** that samples `Windows::System::MemoryManager::AppMemoryUsage()` and `AppMemoryUsageLimit()` on every guarded allocation site (mod saves, compilations, VPK mounts). The guard enforces:

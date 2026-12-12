@@ -1,4 +1,4 @@
-// LAN Token Portal — WinSock2 HTTP server for remote credential submission.
+// LAN Token Portal — Windows.Networking.Sockets HTTP server for remote credential submission.
 // Adapted from Java-UWP's web_relay_server.cpp / remote_file_server.cpp pattern.
 // Only compiled for the UWP AppContainer target.
 
@@ -6,10 +6,8 @@
 
 #ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
 
-#include "UwpLanTokenPortal.h"
-#include "UwpCredentialStore.h"
-#include "UwpStartupTrace.h"
-
+// winsock2.h must be included before windows.h; define WIN32_LEAN_AND_MEAN
+// first so windows.h never pulls in the legacy winsock.h.
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -17,17 +15,27 @@
 #include <iphlpapi.h>
 #include <bcrypt.h>
 
+#include "UwpLanTokenPortal.h"
+#include "UwpCredentialStore.h"
+#include "UwpStartupTrace.h"
+
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Networking.h>
+#include <winrt/Windows.Networking.Sockets.h>
+#include <winrt/Windows.Storage.Streams.h>
+
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <cstdio>
 #include <map>
 #include <memory>
 #include <mutex>
-#include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
-#pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "iphlpapi.lib")
 
@@ -35,8 +43,9 @@ namespace northstar::uwp
 {
 	namespace
 	{
-		constexpr int kPortalPort = 8471;
 		constexpr int kMaxClients = 4;
+		constexpr uint32_t kReceiveChunkBytes = 16U * 1024U;
+		constexpr auto kBindWaitTimeout = std::chrono::seconds(10);
 
 		std::string GeneratePin()
 		{
@@ -45,7 +54,7 @@ namespace northstar::uwp
 				return {};
 			value = 100000 + (value % 900000);
 			char buf[16] = {};
-			snprintf(buf, sizeof(buf), "%06u", value);
+			std::snprintf(buf, sizeof(buf), "%06u", value);
 			return buf;
 		}
 
@@ -114,156 +123,146 @@ namespace northstar::uwp
 				return bestAny;
 			return "127.0.0.1";
 		}
-
-		std::string BuildUrl(const std::string& ip, int port)
-		{
-			return "http://" + ip + ":" + std::to_string(port);
-		}
 	} // namespace
 
-	class LanTokenPortal
+	namespace
 	{
-	public:
-		using SaveCallback = std::function<bool(const PortalSubmission&)>;
+		using StreamSocketListener = winrt::Windows::Networking::Sockets::StreamSocketListener;
+		using StreamSocket = winrt::Windows::Networking::Sockets::StreamSocket;
+		using StreamSocketListenerConnectionReceivedEventArgs =
+			winrt::Windows::Networking::Sockets::StreamSocketListenerConnectionReceivedEventArgs;
+		using DataReader = winrt::Windows::Storage::Streams::DataReader;
+		using DataWriter = winrt::Windows::Storage::Streams::DataWriter;
 
-		LanTokenPortal() = default;
-		~LanTokenPortal() { Stop(); }
-
-		void Start(SaveCallback onSave)
+		// A request worker. The completion flag is a separate allocation so
+		// the worker thread never captures its own PortalWorker; that would
+		// create a reference cycle that keeps the thread handle alive.
+		struct PortalWorker
 		{
-			std::lock_guard<std::mutex> lock(m_mtx);
-			if (m_running)
-				return;
-			m_onSave = std::move(onSave);
-			m_pin = GeneratePin();
-			m_ip = GetLanIp();
-			m_url = BuildUrl(m_ip, kPortalPort);
-			m_running = true;
-			m_thread = std::thread(&LanTokenPortal::Run, this);
-		}
+			std::thread thread;
+			std::shared_ptr<std::atomic<bool>> done {std::make_shared<std::atomic<bool>>(false)};
 
-		void Stop()
+			~PortalWorker()
+			{
+				// Only reached if the portal was torn down without joining the
+				// worker. The worker keeps the shared state alive, so it can
+				// never touch freed memory.
+				if (thread.joinable())
+					thread.detach();
+			}
+		};
+
+		// All mutable portal state lives in a shared object. WinRT callbacks and
+		// worker threads hold a shared_ptr to it, so the portal can be destroyed
+		// without leaving a callback pointing at a destroyed object; the
+		// "destroyed" flag turns those late callbacks into no-ops.
+		struct PortalState
 		{
-			std::lock_guard<std::mutex> lock(m_mtx);
-			if (!m_running)
-				return;
-			m_running = false;
-			if (m_listenSocket != INVALID_SOCKET)
+			mutable std::mutex mtx;
+			std::condition_variable cv;
+			std::atomic<bool> destroyed {false};
+			std::atomic<uint64_t> generation {0};
+			std::atomic<int> clients {0};
+
+			bool running = false;
+			bool starting = false;
+			std::string pin;
+			std::string ip;
+			std::string url;
+			std::string eaRemid;
+			std::string eaSid;
+			std::string eaBearer;
+			std::string steamTicket;
+			std::string steamUsername;
+			std::string steamDepotKey;
+			StreamSocketListener listener = nullptr;
+			std::vector<std::shared_ptr<PortalWorker>> workers;
+			std::map<std::string, StreamSocket> openSockets;
+			std::map<std::string, PinLockoutTracker> lockouts;
+			LanTokenPortalSaveCallback onSave;
+
+			bool IsCurrent(uint64_t currentGeneration) const
 			{
-				closesocket(m_listenSocket);
-				m_listenSocket = INVALID_SOCKET;
+				return !destroyed.load(std::memory_order_acquire) && generation.load(std::memory_order_acquire) == currentGeneration;
 			}
-			if (m_thread.joinable())
-				m_thread.join();
-			m_onSave = nullptr;
-		}
+		};
 
-		bool Running() const { return m_running; }
-		std::string Url() const { return m_url; }
-		std::string Pin() const { return m_pin; }
-
-	private:
-		void Run()
+		// The peer address identifies a client for the per-peer PIN lockout.
+		// StreamSocket exposes the addresses through Information(); the
+		// canonical name is the IPv4/IPv6 text form for a TCP peer.
+		std::string PeerKey(StreamSocket socket)
 		{
-			WSADATA wsaData;
-			if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0)
-				return;
-
-			m_listenSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-			if (m_listenSocket == INVALID_SOCKET)
+			try
 			{
-				WSACleanup();
-				return;
-			}
-
-			int opt = 1;
-			setsockopt(m_listenSocket, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&opt), sizeof(opt));
-
-			sockaddr_in addr {};
-			addr.sin_family = AF_INET;
-			addr.sin_port = htons(kPortalPort);
-			addr.sin_addr.s_addr = INADDR_ANY;
-
-			if (bind(m_listenSocket, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR)
-			{
-				closesocket(m_listenSocket);
-				m_listenSocket = INVALID_SOCKET;
-				WSACleanup();
-				return;
-			}
-
-			if (listen(m_listenSocket, kMaxClients) == SOCKET_ERROR)
-			{
-				closesocket(m_listenSocket);
-				m_listenSocket = INVALID_SOCKET;
-				WSACleanup();
-				return;
-			}
-
-			while (true)
-			{
-				SOCKET client = INVALID_SOCKET;
+				const auto information = socket.Information();
+				if (information)
 				{
-					std::lock_guard<std::mutex> lock(m_mtx);
-					if (!m_running)
-						break;
-					client = accept(m_listenSocket, nullptr, nullptr);
+					const auto address = information.RemoteAddress();
+					if (address)
+						return winrt::to_string(address.CanonicalName());
 				}
-				if (client == INVALID_SOCKET)
-					break;
-
-				std::thread([this, client]() { HandleClient(client); }).detach();
 			}
-
-			WSACleanup();
+			catch (...)
+			{
+			}
+			return "unknown";
 		}
 
-		void HandleClient(SOCKET client)
+		void CloseListener(StreamSocketListener listener)
 		{
-			constexpr size_t kMaxRead = 64 * 1024;
-			std::string buffer;
-			buffer.reserve(kMaxRead);
-
-			while (true)
-			{
-				char tmp[4096];
-				int n = recv(client, tmp, sizeof(tmp), 0);
-				if (n <= 0)
-					break;
-				buffer.append(tmp, n);
-				if (buffer.size() >= 4 && buffer.substr(buffer.size() - 4) == "\r\n\r\n")
-					break;
-				if (buffer.size() > kMaxRead)
-					break;
-			}
-
-			HttpRequest req;
-			if (!ParseHttpRequest(buffer, req))
-			{
-				SendResponse(client, 400, "Bad Request", "text/plain", "Malformed request");
-				closesocket(client);
+			if (!listener)
 				return;
-			}
-
-			if (req.method == "GET" && req.path == "/")
+			try
 			{
-				ServeForm(client);
+				listener.Close();
 			}
-			else if (req.method == "POST" && req.path == "/submit")
+			catch (...)
 			{
-				HandleSubmit(client, req.body);
 			}
-			else
-			{
-				SendResponse(client, 404, "Not Found", "text/plain", "Not found");
-			}
-
-			closesocket(client);
 		}
 
-		void ServeForm(SOCKET client)
+		void SendResponse(StreamSocket socket, int status, const char* statusText, const char* contentType, const std::string& body)
 		{
-			std::string html = R"(
+			std::string response = "HTTP/1.1 " + std::to_string(status) + " " + statusText + "\r\n";
+			response += "Content-Type: " + std::string(contentType) + "\r\n";
+			response += "Content-Length: " + std::to_string(body.size()) + "\r\n";
+			response += "Cache-Control: no-store\r\n";
+			response += "X-Content-Type-Options: nosniff\r\n";
+			response += "Connection: close\r\n\r\n";
+			response += body;
+
+			// WinRT sockets take a byte buffer; write it in bounded chunks so a
+			// large response never needs one oversized allocation.
+			std::size_t offset = 0;
+			while (offset < response.size())
+			{
+				const std::size_t remaining = response.size() - offset;
+				const uint32_t chunk = static_cast<uint32_t>((std::min)(remaining, static_cast<std::size_t>(64 * 1024)));
+				DataWriter writer;
+				writer.WriteBytes(
+					winrt::array_view<const uint8_t>(reinterpret_cast<const uint8_t*>(response.data() + offset), chunk));
+				socket.OutputStream().WriteAsync(writer.DetachBuffer()).get();
+				offset += chunk;
+			}
+			try
+			{
+				socket.OutputStream().FlushAsync().get();
+			}
+			catch (...)
+			{
+			}
+		}
+
+		std::string BuildFormHtml(const std::string& pin,
+								  const std::string& eaRemid,
+								  const std::string& eaSid,
+								  const std::string& eaBearer,
+								  const std::string& steamTicket,
+								  const std::string& steamUsername,
+								  const std::string& steamDepotKey)
+		{
+			const auto configured = [](const std::string& value) { return value.empty() ? "Not set" : "Configured"; };
+			return R"(
 <!DOCTYPE html>
 <html>
 <head>
@@ -278,53 +277,58 @@ namespace northstar::uwp
 	.btn { width: 100%; padding: 0.75rem; font-size: 1rem; background: #0066cc; color: white; border: none; border-radius: 4px; }
 	.status { color: #666; font-size: 0.875rem; margin-top: 0.25rem; }
 	.error { color: #cc0000; }
-	.success { color: #006600; }
 </style>
 </head>
 <body>
 <h1>Northstar LAN Token Portal</h1>
 <p>Enter your EA and Steam credentials to configure the launcher.</p>
 <p class="status">PIN: <strong>)" +
-							   HtmlEscape(m_pin) + R"(</strong></p>
+				   HtmlEscape(pin) + R"(</strong></p>
 <form method="POST" action="/submit">
 	<div class="field">
 		<label>PIN <span class="error">*</span></label>
-		<input type="password" name="pin" required autocomplete="one-time-code" />
+		<input type="password" name="pin" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" />
 	</div>
 	<fieldset>
 		<legend>EA Account</legend>
 		<div class="field">
-			<label>remid <span class="error">*</span></label>
-			<input type="text" name="ea_remid" required />
-			<div class="status">Current: )" +
-							   HtmlEscape(m_eaRemid.empty() ? "Not set" : "Configured") + R"(</div>
+		<label>remid <span class="error">*</span></label>
+		<input type="text" name="ea_remid" required />
+		<div class="status">Current: )" +
+				   HtmlEscape(configured(eaRemid)) + R"(</div>
 		</div>
 		<div class="field">
-			<label>sid <span class="error">*</span></label>
-			<input type="text" name="ea_sid" required />
-			<div class="status">Current: )" +
-							   HtmlEscape(m_eaSid.empty() ? "Not set" : "Configured") + R"(</div>
+		<label>sid <span class="error">*</span></label>
+		<input type="text" name="ea_sid" required />
+		<div class="status">Current: )" +
+				   HtmlEscape(configured(eaSid)) + R"(</div>
 		</div>
 		<div class="field">
-			<label>bearer token <span class="error">*</span></label>
-			<input type="text" name="ea_bearer" required />
-			<div class="status">Current: )" +
-							   HtmlEscape(m_eaBearer.empty() ? "Not set" : "Configured") + R"(</div>
+		<label>bearer token <span class="error">*</span></label>
+		<input type="text" name="ea_bearer" required />
+		<div class="status">Current: )" +
+				   HtmlEscape(configured(eaBearer)) + R"(</div>
 		</div>
 	</fieldset>
 	<fieldset>
 		<legend>Steam</legend>
 		<div class="field">
-			<label>Auth Ticket <span class="error">*</span></label>
-			<input type="text" name="steam_ticket" required />
-			<div class="status">Current: )" +
-							   HtmlEscape(m_steamTicket.empty() ? "Not set" : "Configured") + R"(</div>
+		<label>Auth Ticket <span class="error">*</span></label>
+		<input type="text" name="steam_ticket" required />
+		<div class="status">Current: )" +
+				   HtmlEscape(configured(steamTicket)) + R"(</div>
 		</div>
 		<div class="field">
-			<label>Depot Key (optional)</label>
-			<input type="text" name="steam_depot_key" />
-			<div class="status">Current: )" +
-							   HtmlEscape(m_steamDepotKey.empty() ? "Not set" : "Configured") + R"(</div>
+		<label>Account Name</label>
+		<input type="text" name="steam_username" />
+		<div class="status">Current: )" +
+				   HtmlEscape(configured(steamUsername)) + R"(</div>
+		</div>
+		<div class="field">
+		<label>Depot Key (optional)</label>
+		<input type="text" name="steam_depot_key" />
+		<div class="status">Current: )" +
+				   HtmlEscape(configured(steamDepotKey)) + R"(</div>
 		</div>
 	</fieldset>
 	<button type="submit" class="btn">Submit & Save</button>
@@ -332,122 +336,516 @@ namespace northstar::uwp
 </body>
 </html>
 )";
-			SendResponse(client, 200, "OK", "text/html; charset=utf-8", html);
 		}
 
-		void HandleSubmit(SOCKET client, const std::string& body)
+		// Stops accepting new connections without joining worker threads and
+		// without closing the socket that is currently answering a request.
+		void RequestStopListening(const std::shared_ptr<PortalState>& state)
 		{
-			std::lock_guard<std::mutex> lock(m_mtx);
-			if (!m_onSave)
+			StreamSocketListener listener = nullptr;
 			{
-				SendResponse(client, 503, "Service Unavailable", "text/plain", "Portal not ready");
+				std::lock_guard<std::mutex> lock(state->mtx);
+				state->running = false;
+				// No further submission can be persisted after the portal has
+				// stopped listening.
+				state->onSave = nullptr;
+				listener = std::exchange(state->listener, nullptr);
+			}
+			CloseListener(listener);
+		}
+
+		void ServeForm(const std::shared_ptr<PortalState>& state, uint64_t generation, StreamSocket socket)
+		{
+			std::string pin;
+			std::string eaRemid;
+			std::string eaSid;
+			std::string eaBearer;
+			std::string steamTicket;
+			std::string steamUsername;
+			std::string steamDepotKey;
+			{
+				std::lock_guard<std::mutex> lock(state->mtx);
+				if (!state->IsCurrent(generation))
+					return;
+				pin = state->pin;
+				eaRemid = state->eaRemid;
+				eaSid = state->eaSid;
+				eaBearer = state->eaBearer;
+				steamTicket = state->steamTicket;
+				steamUsername = state->steamUsername;
+				steamDepotKey = state->steamDepotKey;
+			}
+			SendResponse(
+				socket, 200, "OK", "text/html; charset=utf-8", BuildFormHtml(pin, eaRemid, eaSid, eaBearer, steamTicket, steamUsername, steamDepotKey));
+		}
+
+		void HandleSubmit(
+			const std::shared_ptr<PortalState>& state, uint64_t generation, StreamSocket socket, const std::string& body, const std::string& query)
+		{
+			// The submit path never holds the state mutex while the persistence
+			// callback runs, so a callback that stops the portal cannot deadlock
+			// against the mutex it would otherwise need.
+			std::string pin;
+			LanTokenPortalSaveCallback onSave;
+			{
+				std::lock_guard<std::mutex> lock(state->mtx);
+				if (!state->IsCurrent(generation))
+					return;
+				pin = state->pin;
+				onSave = state->onSave;
+			}
+			if (!onSave)
+			{
+				SendResponse(socket, 503, "Service Unavailable", "text/plain; charset=utf-8", "Portal not ready");
 				return;
 			}
 
-			sockaddr_in peer {};
-			int peerLen = sizeof(peer);
-			getpeername(client, reinterpret_cast<sockaddr*>(&peer), &peerLen);
-			char peerIp[INET_ADDRSTRLEN];
-			inet_ntop(AF_INET, &peer.sin_addr, peerIp, sizeof(peerIp));
-
-			auto& tracker = m_lockouts[peerIp];
-			uint64_t nowMs =
+			const std::string peer = PeerKey(socket);
+			const uint64_t nowMs =
 				std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-			if (tracker.IsLocked(nowMs))
+
+			PinLockoutTracker tracker;
+			bool peerLocked = false;
 			{
-				SendResponse(client, 429, "Too Many Requests", "text/plain", "Too many failed attempts. Try again later.");
+				std::lock_guard<std::mutex> lock(state->mtx);
+				auto& entry = state->lockouts[peer];
+				peerLocked = entry.IsLocked(nowMs);
+				tracker = entry;
+			}
+			if (peerLocked)
+			{
+				// The response is written outside the lock so a slow peer can
+				// never block Stop() or another request.
+				SendResponse(
+					socket, 429, "Too Many Requests", "text/plain; charset=utf-8", PortalSubmitMessage(PortalSubmitResult::LockedOut));
 				return;
 			}
 
 			PortalSubmission submission;
-			auto result = ValidateSubmission(body, m_pin, tracker.IsLocked(nowMs), submission);
+			const PortalSubmitResult result = ValidateSubmission(body, query, pin, tracker.IsLocked(nowMs), submission);
 			if (result != PortalSubmitResult::Ok)
 			{
-				tracker.NoteFailure(nowMs);
-				std::string msg;
-				switch (result)
 				{
-				case PortalSubmitResult::BadPin:
-					msg = "Invalid PIN";
-					break;
-				case PortalSubmitResult::LockedOut:
-					msg = "Too many failed attempts";
-					break;
-				case PortalSubmitResult::MissingEa:
-					msg = "Missing or invalid EA fields";
-					break;
-				case PortalSubmitResult::MissingSteam:
-					msg = "Missing or invalid Steam ticket";
-					break;
-				case PortalSubmitResult::FieldOversized:
-					msg = "Field too large";
-					break;
-				case PortalSubmitResult::FieldUnsafe:
-					msg = "Field contains invalid characters";
-					break;
-				case PortalSubmitResult::BodyOversized:
-					msg = "Request body too large";
-					break;
-				default:
-					msg = "Malformed request";
-					break;
+					std::lock_guard<std::mutex> lock(state->mtx);
+					auto& entry = state->lockouts[peer];
+					// Preserve any lockout that another request installed while
+					// this request was in flight.
+					if (!entry.IsLocked(nowMs))
+						entry.NoteFailure(nowMs);
 				}
-				SendResponse(client, 400, "Bad Request", "text/plain", msg);
+				const int status = result == PortalSubmitResult::LockedOut ? 429 : 400;
+				const char* statusText = result == PortalSubmitResult::LockedOut ? "Too Many Requests" : "Bad Request";
+				SendResponse(socket, status, statusText, "text/plain; charset=utf-8", PortalSubmitMessage(result));
 				return;
 			}
 
-			tracker.NoteSuccess();
+			{
+				std::lock_guard<std::mutex> lock(state->mtx);
+				state->lockouts[peer].NoteSuccess();
+			}
 
-			bool saved = m_onSave(submission);
+			bool saved = false;
+			try
+			{
+				// Persist through the existing callback (LocalState/PasswordVault).
+				saved = onSave(submission);
+			}
+			catch (...)
+			{
+				saved = false;
+			}
 			if (!saved)
 			{
-				SendResponse(client, 500, "Internal Server Error", "text/plain", "Failed to persist credentials");
+				SendResponse(socket, 500, "Internal Server Error", "text/plain; charset=utf-8", "Failed to persist credentials");
 				return;
 			}
 
-			m_eaRemid = submission.eaRemid;
-			m_eaSid = submission.eaSid;
-			m_eaBearer = submission.eaBearer;
-			m_steamTicket = submission.steamTicket;
-			m_steamDepotKey = submission.steamDepotKey;
+			{
+				std::lock_guard<std::mutex> lock(state->mtx);
+				if (!state->IsCurrent(generation))
+					return;
+				state->eaRemid = submission.eaRemid;
+				state->eaSid = submission.eaSid;
+				state->eaBearer = submission.eaBearer;
+				state->steamTicket = submission.steamTicket;
+				state->steamUsername = submission.steamUsername;
+				state->steamDepotKey = submission.steamDepotKey;
+			}
 
-			SendResponse(client, 200, "OK", "text/plain", "Credentials saved successfully. You may close this window.");
+			SendResponse(socket, 200, "OK", "text/plain; charset=utf-8", PortalSubmitMessage(PortalSubmitResult::Ok));
+
+			// The portal has served its purpose after a successful save: stop
+			// accepting new connections. This only closes the listener, so the
+			// worker that is still writing the response is not disturbed and
+			// there is no self-join deadlock.
+			RequestStopListening(state);
+		}
+
+		void HandleClient(const std::shared_ptr<PortalState>& state, uint64_t generation, StreamSocket socket)
+		{
+			const std::string peer = PeerKey(socket);
+			const std::string socketKey = peer + "#" + std::to_string(reinterpret_cast<uintptr_t>(socket.get()));
+			bool stale = false;
+			{
+				// Registration and the staleness check happen under the same
+				// lock as Stop(), so either Stop() sees this socket and closes
+				// it, or this worker notices the stopped state and closes it.
+				std::lock_guard<std::mutex> lock(state->mtx);
+				state->openSockets[socketKey] = socket;
+				stale = !state->IsCurrent(generation);
+			}
+			if (stale)
+			{
+				try
+				{
+					socket.Close();
+				}
+				catch (...)
+				{
+				}
+				return;
+			}
+
+			HttpRequestParser parser;
+			bool requestComplete = false;
+			bool tooLarge = false;
+
+			try
+			{
+				// One reader for the whole request: the Partial option makes
+				// every read return as soon as at least one byte is available,
+				// so the parser sees the request in however many fragments the
+				// peer chose to send it.
+				DataReader reader(socket.InputStream());
+				reader.InputStreamOptions(winrt::Windows::Storage::Streams::InputStreamOptions::Partial);
+
+				while (state->IsCurrent(generation))
+				{
+					const uint32_t read = reader.LoadAsync(kReceiveChunkBytes).get();
+					if (read == 0)
+						break;
+					std::string chunk;
+					chunk.resize(read);
+					reader.ReadBytes(winrt::array_view<uint8_t>(reinterpret_cast<uint8_t*>(chunk.data()), read));
+					const PortalHttpStatus status = parser.Feed(chunk);
+					if (status == PortalHttpStatus::Complete)
+					{
+						requestComplete = true;
+						break;
+					}
+					if (status == PortalHttpStatus::Invalid || status == PortalHttpStatus::TooLarge)
+					{
+						tooLarge = status == PortalHttpStatus::TooLarge;
+						break;
+					}
+				}
+			}
+			catch (...)
+			{
+				// A closed or reset connection ends the request; the parser
+				// state tells whether a complete request was received.
+			}
+
+			if (state->IsCurrent(generation))
+			{
+				try
+				{
+					if (tooLarge)
+						SendResponse(socket, 413, "Payload Too Large", "text/plain; charset=utf-8", "Request too large");
+					else if (!requestComplete)
+						SendResponse(socket, 400, "Bad Request", "text/plain; charset=utf-8", "Malformed request");
+					else
+					{
+						const HttpRequest& request = parser.Request();
+						switch (RoutePortalRequest(request.method, request.path))
+						{
+						case PortalRoute::Form:
+							ServeForm(state, generation, socket);
+							break;
+						case PortalRoute::Submit:
+							HandleSubmit(state, generation, socket, request.body, request.query);
+							break;
+						case PortalRoute::NotFound:
+						default:
+							SendResponse(socket, 404, "Not Found", "text/plain; charset=utf-8", "Not found");
+							break;
+						}
+					}
+				}
+				catch (...)
+				{
+				}
+			}
+
+			try
+			{
+				socket.Close();
+			}
+			catch (...)
+			{
+			}
+			{
+				std::lock_guard<std::mutex> lock(state->mtx);
+				state->openSockets.erase(socketKey);
+			}
+		}
+
+		void OnConnection(const std::shared_ptr<PortalState>& state, uint64_t generation, StreamSocket socket)
+		{
+			// The listener callback only validates state and starts a bounded
+			// worker. It never blocks the WinRT callback queue.
+			if (!state->IsCurrent(generation))
+			{
+				try
+				{
+					socket.Close();
+				}
+				catch (...)
+				{
+				}
+				return;
+			}
+
+			if (state->clients.fetch_add(1, std::memory_order_acq_rel) >= kMaxClients)
+			{
+				state->clients.fetch_sub(1, std::memory_order_acq_rel);
+				try
+				{
+					socket.Close();
+				}
+				catch (...)
+				{
+				}
+				return;
+			}
+
+			auto worker = std::make_shared<PortalWorker>();
+			const std::shared_ptr<std::atomic<bool>> done = worker->done;
+			worker->thread = std::thread([state, generation, socket, done]() {
+				try
+				{
+					HandleClient(state, generation, socket);
+				}
+				catch (...)
+				{
+				}
+				state->clients.fetch_sub(1, std::memory_order_acq_rel);
+				done->store(true, std::memory_order_release);
+			});
+
+			std::lock_guard<std::mutex> lock(state->mtx);
+			// Reap workers that already finished; a worker that is still running
+			// is left for a later reap or for Stop().
+			for (auto it = state->workers.begin(); it != state->workers.end();)
+			{
+				if ((*it)->done->load(std::memory_order_acquire))
+				{
+					if ((*it)->thread.joinable())
+						(*it)->thread.join();
+					it = state->workers.erase(it);
+				}
+				else
+				{
+					++it;
+				}
+			}
+			state->workers.push_back(worker);
+		}
+
+		// Publishes the bind result exactly once so Start() can return.
+		void FinishBind(const std::shared_ptr<PortalState>& state, uint64_t generation, bool bound);
+
+		void BindLoop(const std::shared_ptr<PortalState>& state, uint64_t generation)
+		{
+			bool bound = false;
+			try
+			{
+				StreamSocketListener listener;
+				listener.ConnectionReceived(
+					[state, generation](StreamSocketListener const&, StreamSocketListenerConnectionReceivedEventArgs const& args)
+					{ OnConnection(state, generation, args.Socket()); });
+
+				{
+					std::lock_guard<std::mutex> lock(state->mtx);
+					if (!state->IsCurrent(generation))
+						return;
+					// Publish the listener before binding so Stop() can cancel a
+					// bind that is still in flight.
+					state->listener = listener;
+				}
+
+				// Bind the fixed LAN portal service name. Microsoft documents
+				// BindServiceNameAsync as binding all local IP addresses on the
+				// given TCP service name/port. The wait is bounded so a stalled
+				// bind cannot wedge the launcher forever; a timeout closes the
+				// listener and reports the portal as not running.
+				winrt::Windows::Foundation::IAsyncAction bind = listener.BindServiceNameAsync(winrt::to_hstring(kPortalServiceName));
+				{
+					std::unique_lock<std::mutex> lock(state->mtx);
+					const bool finished = state->cv.wait_for(lock, kBindWaitTimeout, [&bind]() { return bind.Status() == winrt::Windows::Foundation::AsyncStatus::Completed; });
+					if (!finished)
+					{
+						lock.unlock();
+						WriteStartupTrace("Portal: StreamSocketListener bind timed out");
+						CloseListener(listener);
+						FinishBind(state, generation, false);
+						return;
+					}
+				}
+				// A cancelled or failed bind throws when the result is read.
+				bind.get();
+				bound = true;
+			}
+			catch (const winrt::hresult_error& error)
+			{
+				char code[16] = {};
+				std::snprintf(code, sizeof(code), "0x%08X", static_cast<unsigned int>(error.code()));
+				WriteStartupTrace("Portal: StreamSocketListener bind failed hr=" + std::string(code));
+			}
+			catch (...)
+			{
+				WriteStartupTrace("Portal: StreamSocketListener bind failed");
+			}
+
+			FinishBind(state, generation, bound);
+		}
+
+		void FinishBind(const std::shared_ptr<PortalState>& state, uint64_t generation, bool bound)
+		{
+			{
+				std::lock_guard<std::mutex> lock(state->mtx);
+				if (state->generation.load(std::memory_order_acquire) == generation)
+				{
+					state->running = bound;
+					state->starting = false;
+					if (!bound)
+						state->listener = nullptr;
+				}
+			}
+			state->cv.notify_all();
+		}
+	} // namespace
+
+	class LanTokenPortal
+	{
+	public:
+		using SaveCallback = LanTokenPortalSaveCallback;
+
+		LanTokenPortal() : m_state(std::make_shared<PortalState>()) {}
+		~LanTokenPortal()
+		{
+			// Mark the shared state destroyed first so any late WinRT callback
+			// becomes a no-op instead of touching a torn-down portal.
+			m_state->destroyed.store(true, std::memory_order_release);
 			Stop();
 		}
 
-		static void SendResponse(SOCKET s, int status, const char* statusText, const char* contentType, const std::string& body)
+		void Start(SaveCallback onSave)
 		{
-			std::string response = "HTTP/1.1 " + std::to_string(status) + " " + statusText + "\r\n";
-			response += "Content-Type: " + std::string(contentType) + "\r\n";
-			response += "Content-Length: " + std::to_string(body.size()) + "\r\n";
-			response += "Connection: close\r\n\r\n";
-			response += body;
-			const char* data = response.c_str();
-			size_t len = response.size();
-			size_t sent = 0;
-			while (sent < len)
+			// Join any previous bind attempt before taking the state lock; the
+			// bind thread needs that lock to publish its result.
+			if (m_bindThread.joinable() && m_bindThread.get_id() != std::this_thread::get_id())
+				m_bindThread.join();
+
+			std::unique_lock<std::mutex> lock(m_state->mtx);
+			if (m_state->running || m_state->starting)
+				return;
+
+			const std::string pin = GeneratePin();
+			if (pin.size() != static_cast<std::size_t>(kPortalPinDigits))
 			{
-				const int chunk = send(s, data + sent, static_cast<int>((std::min)(len - sent, static_cast<size_t>(64 * 1024))), 0);
-				if (chunk <= 0)
-					break;
-				sent += chunk;
+				WriteStartupTrace("Portal: secure PIN generation failed");
+				return;
+			}
+
+			m_state->onSave = std::move(onSave);
+			m_state->pin = pin;
+			m_state->ip = GetLanIp();
+			m_state->url = BuildPortalUrl(m_state->ip);
+			m_state->lockouts.clear();
+			m_state->starting = true;
+			m_state->running = false;
+			const uint64_t generation = m_state->generation.fetch_add(1, std::memory_order_acq_rel) + 1;
+
+			m_bindThread = std::thread([state = m_state, generation]() { BindLoop(state, generation); });
+
+			// Wait (bounded) for the bind result so Running() reflects reality
+			// for the caller. The wait is on a condition variable, never on a
+			// WinRT continuation, so it cannot deadlock the UI thread.
+			m_state->cv.wait_for(lock, kBindWaitTimeout, [this]() { return !m_state->starting; });
+		}
+
+		void Stop()
+		{
+			StreamSocketListener listener = nullptr;
+			std::vector<StreamSocket> sockets;
+			{
+				std::lock_guard<std::mutex> lock(m_state->mtx);
+				m_state->running = false;
+				m_state->starting = false;
+				// Bump the generation so callbacks that are already queued observe
+				// the stopped state and return without touching the object.
+				m_state->generation.fetch_add(1, std::memory_order_acq_rel);
+				listener = std::exchange(m_state->listener, nullptr);
+				for (auto& entry : m_state->openSockets)
+					sockets.push_back(entry.second);
+				m_state->openSockets.clear();
+			}
+			m_state->cv.notify_all();
+
+			CloseListener(listener);
+			// Closing an accepted socket aborts its pending reads so workers can
+			// finish instead of blocking the shutdown.
+			for (auto& socket : sockets)
+			{
+				try
+				{
+					socket.Close();
+				}
+				catch (...)
+				{
+				}
+			}
+
+			if (m_bindThread.joinable() && m_bindThread.get_id() != std::this_thread::get_id())
+				m_bindThread.join();
+
+			std::vector<std::shared_ptr<PortalWorker>> workers;
+			{
+				std::lock_guard<std::mutex> lock(m_state->mtx);
+				workers.swap(m_state->workers);
+				m_state->onSave = nullptr;
+				m_state->pin.clear();
+				m_state->url.clear();
+			}
+			for (auto& worker : workers)
+			{
+				// A worker that called Stop() itself is skipped; joining it from
+				// inside the worker would deadlock.
+				if (worker->thread.joinable() && worker->thread.get_id() != std::this_thread::get_id())
+					worker->thread.join();
 			}
 		}
 
-		mutable std::mutex m_mtx;
-		bool m_running = false;
-		std::string m_pin;
-		std::string m_ip;
-		std::string m_url;
-		std::string m_eaRemid;
-		std::string m_eaSid;
-		std::string m_eaBearer;
-		std::string m_steamTicket;
-		std::string m_steamDepotKey;
-		SOCKET m_listenSocket = INVALID_SOCKET;
-		std::thread m_thread;
-		std::map<std::string, PinLockoutTracker> m_lockouts;
-		SaveCallback m_onSave;
+		bool Running() const
+		{
+			std::lock_guard<std::mutex> lock(m_state->mtx);
+			return m_state->running;
+		}
+		std::string Url() const
+		{
+			std::lock_guard<std::mutex> lock(m_state->mtx);
+			return m_state->url;
+		}
+		std::string Pin() const
+		{
+			std::lock_guard<std::mutex> lock(m_state->mtx);
+			return m_state->pin;
+		}
+
+	private:
+		std::shared_ptr<PortalState> m_state;
+		std::thread m_bindThread;
 	};
 
 } // namespace northstar::uwp

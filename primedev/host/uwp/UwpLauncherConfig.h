@@ -149,4 +149,101 @@ namespace northstar::uwp
 			return std::nullopt;
 		return selection;
 	}
+
+	inline constexpr std::string_view kDefaultDiagnosticsExternalPath = "D:\\DevelopmentFiles";
+
+	enum class DiagnosticsDestinationKind
+	{
+		LocalState,
+		External,
+	};
+
+	struct DiagnosticsSelection
+	{
+		DiagnosticsDestinationKind kind = DiagnosticsDestinationKind::LocalState;
+		std::string path;
+		std::string accessToken;
+		std::string source;
+	};
+
+	struct DiagnosticsTargetResolution
+	{
+		bool requestedExternal = false;
+		bool usingExternal = false;
+		bool fellBack = false;
+		std::string activePath;
+	};
+
+	// Writability is deliberately sampled by the platform caller. Selecting an
+	// external folder is a preference, never a promise that AppContainer can use it.
+	inline DiagnosticsTargetResolution ResolveDiagnosticsTarget(
+		DiagnosticsSelection const& selection,
+		std::string_view localStatePath,
+		bool externalAvailable,
+		bool externalWritable)
+	{
+		DiagnosticsTargetResolution result;
+		result.requestedExternal = selection.kind == DiagnosticsDestinationKind::External;
+		result.usingExternal = result.requestedExternal && IsSafeStoragePath(selection.path) && externalAvailable && externalWritable;
+		result.fellBack = result.requestedExternal && !result.usingExternal;
+		result.activePath = result.usingExternal ? NormalizeWindowsPath(selection.path) : std::string(localStatePath);
+		return result;
+	}
+
+	inline std::string SerializeDiagnosticsSelection(DiagnosticsSelection const& selection)
+	{
+		return "version=1\ndestination=" +
+			   std::string(selection.kind == DiagnosticsDestinationKind::External ? "external" : "local") + "\npath=" + selection.path +
+			   "\naccess=" + selection.accessToken + "\nsource=" + selection.source + "\n";
+	}
+
+	inline std::optional<DiagnosticsSelection> ParseDiagnosticsSelection(std::string_view text)
+	{
+		if (text.empty() || text.size() > 16384)
+			return std::nullopt;
+		DiagnosticsSelection selection;
+		bool versionOk = false;
+		bool destinationSeen = false;
+		std::size_t offset = 0;
+		while (offset < text.size())
+		{
+			const std::size_t end = text.find('\n', offset);
+			const std::string_view line = text.substr(offset, end == std::string_view::npos ? text.size() - offset : end - offset);
+			const std::size_t equals = line.find('=');
+			if (equals != std::string_view::npos)
+			{
+				const auto key = line.substr(0, equals);
+				const auto value = line.substr(equals + 1);
+				if (key == "version")
+					versionOk = value == "1";
+				else if (key == "destination")
+				{
+					destinationSeen = true;
+					if (value == "external")
+						selection.kind = DiagnosticsDestinationKind::External;
+					else if (value == "local")
+						selection.kind = DiagnosticsDestinationKind::LocalState;
+					else
+						return std::nullopt;
+				}
+				else if (key == "path")
+					selection.path = value;
+				else if (key == "access")
+					selection.accessToken = value;
+				else if (key == "source")
+					selection.source = value;
+			}
+			if (end == std::string_view::npos)
+				break;
+			offset = end + 1;
+		}
+		if (!versionOk || !destinationSeen)
+			return std::nullopt;
+		if (selection.kind == DiagnosticsDestinationKind::External && !IsSafeStoragePath(selection.path))
+			return std::nullopt;
+		if (selection.kind == DiagnosticsDestinationKind::LocalState)
+			selection.path.clear();
+		return selection;
+	}
+
 } // namespace northstar::uwp

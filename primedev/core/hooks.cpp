@@ -1,6 +1,9 @@
 #include "dedicated/dedicated.h"
 #include "plugins/pluginmanager.h"
 #include "config/profile.h"
+#ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
+#include "host/uwp/UwpStartupTrace.h"
+#endif
 
 #include <iostream>
 #include <wchar.h>
@@ -394,15 +397,22 @@ void CallAllPendingDLLLoadCallbacks()
 #endif
 }
 
-void HookSys_Init()
+bool HookSys_Init()
 {
-	if (MH_Initialize() != MH_OK)
+	const MH_STATUS minhookStatus = MH_Initialize();
+	if (minhookStatus != MH_OK)
 	{
 		spdlog::error("MH_Initialize (minhook initialization) failed");
 	}
+#ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
+	northstar::uwp::WriteStartupTrace("MinHook: MH_Initialize status=" + std::to_string(static_cast<int>(minhookStatus)));
+	if (minhookStatus != MH_OK)
+		return false;
+#endif
 
 #if !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 	o_pGetCommandLineA = GetCommandLineA;
 	HookAttach(&(PVOID&)o_pGetCommandLineA, (PVOID)h_GetCommandLineA);
 #endif
+	return true;
 }
