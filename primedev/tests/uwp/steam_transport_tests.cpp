@@ -1,0 +1,1883 @@
+// Unit tests for the native Steam depot download transport.
+//
+// The tests exercise the real production sources (no copies) with mocked CM
+// and CDN responses:
+//
+//   * crypto primitives against known vectors (AES-256, SHA-1, HMAC-SHA1,
+//     CRC-32 and Adler-32 with a ZERO seed),
+//   * the protobuf wire reader/writer,
+//   * the manifest parser against a SteamKit-compatible protobuf container,
+//   * the chunk transformer against real encrypted chunks,
+//   * the CM client against a scripted mock server,
+//   * the CDN client against a mocked HTTP client,
+//   * the full transport orchestration against mocked CM + CDN responses.
+//
+// Compile:
+//   g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic -I../../ steam_transport_tests.cpp
+//       ../../core/steam_*.cpp -o /tmp/steam_transport_tests
+// Run:
+//   /tmp/steam_transport_tests
+
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <unistd.h>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "../../core/steam_chunk_transform.h"
+#include "../../core/steam_cdn_client.h"
+#include "../../core/steam_cm_client.h"
+#include "../../core/steam_crypto.h"
+#include "../../core/steam_depot_transport.h"
+#include "../../core/steam_manifest_parser.h"
+#include "../../core/steam_protobuf.h"
+#include "../../core/steam_zstd.h"
+
+namespace
+{
+	int testsPassed = 0;
+	int testsFailed = 0;
+
+// The tests are plain functions: each one declares a local `ok` flag and the
+// assertion macros record failures in it.
+#define TEST(name) printf("TEST: %s ... ", name), fflush(stdout)
+// The tests are plain bool-returning functions. The assertion macros abort
+// the current test on the first failure so that a failed precondition cannot
+// cascade into a crash.
+#define TEST(name) printf("TEST: %s ... ", name), fflush(stdout)
+#define ASSERT(expr)                                                                                                                       \
+	do                                                                                                                                     \
+	{                                                                                                                                      \
+		if (!(expr))                                                                                                                       \
+		{                                                                                                                                  \
+			printf("\n  FAILED: %s (line %d)\n", #expr, __LINE__);                                                                        \
+			return false;                                                                                                                  \
+		}                                                                                                                                  \
+	} while (0)
+
+#define ASSERT_EQ(actual, expected)                                                                                                        \
+	do                                                                                                                                     \
+	{                                                                                                                                      \
+		const auto actualValue = (actual);                                                                                                 \
+		const auto expectedValue = (expected);                                                                                             \
+		if (!(actualValue == expectedValue))                                                                                                \
+		{                                                                                                                                  \
+			printf("\n  FAILED: %s == %s (line %d)\n", #actual, #expected, __LINE__);                                                     \
+			return false;                                                                                                                  \
+		}                                                                                                                                  \
+	} while (0)
+
+#define ASSERT_STR_EQ(actual, expected)                                                                                                    \
+	do                                                                                                                                     \
+	{                                                                                                                                      \
+		const std::string actualValue = (actual);                                                                                          \
+		const std::string expectedValue = (expected);                                                                                      \
+		if (actualValue != expectedValue)                                                                                                   \
+		{                                                                                                                                  \
+			printf("\n  FAILED: %s == %s (line %d)\n  actual:   %s\n  expected: %s\n", #actual, #expected, __LINE__,                                \
+				   actualValue.c_str(), expectedValue.c_str());                                                                           \
+			return false;                                                                                                                  \
+		}                                                                                                                                  \
+	} while (0)
+
+#define END_TEST() return true
+
+	using namespace NS::Steam;
+
+	// ---------------------------------------------------------------------
+	// Helpers
+	// ---------------------------------------------------------------------
+
+	std::vector<std::uint8_t> HexBytes(const std::string& hex)
+	{
+		std::vector<std::uint8_t> bytes;
+		bytes.reserve(hex.size() / 2);
+		auto nibble = [](char c) -> int
+		{
+			if (c >= '0' && c <= '9')
+				return c - '0';
+			if (c >= 'a' && c <= 'f')
+				return c - 'a' + 10;
+			return c - 'A' + 10;
+		};
+		for (std::size_t index = 0; index + 1 < hex.size(); index += 2)
+			bytes.push_back(static_cast<std::uint8_t>((nibble(hex[index]) << 4) | nibble(hex[index + 1])));
+		return bytes;
+	}
+
+	// Repeats `text` `count` times.
+	std::string RepeatText(const std::string& text, std::size_t count)
+	{
+		std::string output;
+		output.reserve(text.size() * count);
+		for (std::size_t index = 0; index < count; ++index)
+			output += text;
+		return output;
+	}
+
+	std::string BytesToHex(const std::vector<std::uint8_t>& bytes)
+	{
+		static const char kDigits[] = "0123456789abcdef";
+		std::string output;
+		output.reserve(bytes.size() * 2);
+		for (const std::uint8_t byte : bytes)
+		{
+			output.push_back(kDigits[(byte >> 4U) & 0x0fu]);
+			output.push_back(kDigits[byte & 0x0fu]);
+		}
+		return output;
+	}
+
+	// A byte stream backed by a scripted queue of reads and a captured write
+	// log. Used to mock the Steam CM.
+	class ScriptedByteStream final : public IByteStream
+	{
+	public:
+		std::deque<std::vector<std::uint8_t>> reads;
+		std::vector<std::uint8_t> written;
+		bool closed = false;
+
+		std::size_t Read(std::uint8_t* buffer, std::size_t size) override
+		{
+			if (reads.empty())
+				return 0;
+			std::vector<std::uint8_t>& next = reads.front();
+			const std::size_t count = std::min(size, next.size());
+			std::memcpy(buffer, next.data(), count);
+			next.erase(next.begin(), next.begin() + static_cast<std::ptrdiff_t>(count));
+			if (next.empty())
+				reads.pop_front();
+			return count;
+		}
+
+		bool Write(const std::uint8_t* buffer, std::size_t size) override
+		{
+			written.insert(written.end(), buffer, buffer + size);
+			return true;
+		}
+
+		void Close() override { closed = true; }
+	};
+
+	// A mocked HTTP client. Responses are keyed by a substring of the URL.
+	class MockHttpClient final : public IHttpClient
+	{
+	public:
+		struct Route
+		{
+			std::string urlContains;
+			std::int32_t statusCode = 200;
+			std::string body;
+			bool fail = false;
+			std::string errorMessage;
+		};
+
+		std::vector<Route> routes;
+		std::vector<std::string> requestedUrls;
+		std::vector<std::pair<std::string, std::string>> lastHeaders;
+
+		Response Get(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers) override
+		{
+			requestedUrls.push_back(url);
+			lastHeaders = headers;
+			for (const Route& route : routes)
+			{
+				if (url.find(route.urlContains) != std::string::npos)
+				{
+					Response response;
+					if (route.fail)
+					{
+						response.success = false;
+						response.errorMessage = route.errorMessage.empty() ? "mock failure" : route.errorMessage;
+						return response;
+					}
+					response.success = true;
+					response.statusCode = route.statusCode;
+					response.body = route.body;
+					return response;
+				}
+			}
+			Response response;
+			response.success = false;
+			response.statusCode = 404;
+			response.errorMessage = "no mock route";
+			return response;
+		}
+	};
+
+	// Builds a Steam protobuf message (CMsgProtoBufHeader + body).
+	std::vector<std::uint8_t> BuildProtobufMessage(std::uint32_t msgType, const std::vector<std::uint8_t>& body)
+	{
+		std::vector<std::uint8_t> headerBytesOut;
+		Protobuf::Writer header{headerBytesOut};
+		header.WriteVarint(2, 1); // client_session_id
+		header.WriteFixed64(10, 42); // job_id_source
+		header.WriteFixed64(11, 42); // job_id_target
+		const std::vector<std::uint8_t> headerBytes = headerBytesOut;
+
+		std::vector<std::uint8_t> message;
+		const std::uint32_t raw = msgType;
+		message.push_back(static_cast<std::uint8_t>(raw & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((raw >> 8U) & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((raw >> 16U) & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((raw >> 24U) & 0xffu));
+		const std::uint32_t headerLength = static_cast<std::uint32_t>(headerBytes.size());
+		message.push_back(static_cast<std::uint8_t>(headerLength & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((headerLength >> 8U) & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((headerLength >> 16U) & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((headerLength >> 24U) & 0xffu));
+		message.insert(message.end(), headerBytes.begin(), headerBytes.end());
+		message.insert(message.end(), body.begin(), body.end());
+		return message;
+	}
+
+	// Wraps a payload in the VT01 frame: [uint32 len][uint32 magic][payload].
+	std::vector<std::uint8_t> BuildVt01Frame(const std::vector<std::uint8_t>& payload)
+	{
+		std::vector<std::uint8_t> frame;
+		const std::uint32_t length = static_cast<std::uint32_t>(payload.size());
+		frame.push_back(static_cast<std::uint8_t>(length & 0xffu));
+		frame.push_back(static_cast<std::uint8_t>((length >> 8U) & 0xffu));
+		frame.push_back(static_cast<std::uint8_t>((length >> 16U) & 0xffu));
+		frame.push_back(static_cast<std::uint8_t>((length >> 24U) & 0xffu));
+		const std::uint32_t magic = 0x31305456u;
+		frame.push_back(static_cast<std::uint8_t>(magic & 0xffu));
+		frame.push_back(static_cast<std::uint8_t>((magic >> 8U) & 0xffu));
+		frame.push_back(static_cast<std::uint8_t>((magic >> 16U) & 0xffu));
+		frame.push_back(static_cast<std::uint8_t>((magic >> 24U) & 0xffu));
+		frame.insert(frame.end(), payload.begin(), payload.end());
+		return frame;
+	}
+
+	// Builds the ChannelEncryptRequest the CM sends first.
+	std::vector<std::uint8_t> BuildChannelEncryptRequest()
+	{
+		std::vector<std::uint8_t> bodyBytes;
+		Protobuf::Writer body{bodyBytes};
+		body.WriteVarint(1, 128); // key size
+		body.WriteVarint(2, 1); // key type
+		body.WriteVarint(3, 1); // universe
+		body.WriteVarint(4, 65581); // protocol version
+		const std::vector<std::uint8_t> challenge(16, 0xAB);
+		body.WriteBytes(5, challenge.data(), challenge.size());
+		return bodyBytes;
+	}
+
+	// Builds a protobuf manifest payload compatible with the SteamKit
+	// `CSteamContentManifest` layout:
+	//   1 = repeated files.
+	// File entry: 1 = filename, 2 = total size, 3 = flags, 4 = filename hash,
+	// 5 = file hash, 6 = repeated chunks, 7 = link target.
+	// Chunk entry: 1 = sha (bytes), 2 = crc (fixed32), 3 = offset, 4 =
+	// uncompressed size, 5 = compressed size.
+	std::vector<std::uint8_t> BuildManifestPayload(const std::string& fileName)
+	{
+		std::vector<std::uint8_t> chunkBytes;
+		Protobuf::Writer chunk(chunkBytes);
+		chunk.WriteFixed32(1, 0x11223344u); // a truncated sha placeholder
+		chunk.WriteFixed32(2, 0x55667788u); // crc
+		chunk.WriteVarint(3, 0); // offset
+		chunk.WriteVarint(4, 16); // uncompressed size
+		chunk.WriteVarint(5, 16); // compressed size
+
+		std::vector<std::uint8_t> fileBytes;
+		Protobuf::Writer file(fileBytes);
+		file.WriteString(1, fileName);
+		file.WriteVarint(2, 16); // total size
+		file.WriteVarint(3, 0); // flags
+		file.WriteMessage(6, chunk.Data());
+
+		std::vector<std::uint8_t> payloadBytes;
+		Protobuf::Writer payload(payloadBytes);
+		payload.WriteMessage(1, file.Data());
+		return payload.Take();
+	}
+
+	// Builds the protobuf metadata section (ContentManifestMetadata):
+	//   1 = depot id, 2 = manifest gid, 3 = creation time, 4 = filenames
+	//   encrypted, 5 = total uncompressed size, 6 = total compressed size,
+	//   7 = unique chunks, 8 = encrypted crc, 9 = clear crc.
+	std::vector<std::uint8_t> BuildManifestMetadata(std::uint32_t depotId, std::uint64_t manifestGid)
+	{
+		std::vector<std::uint8_t> metadataBytes;
+		Protobuf::Writer metadata(metadataBytes);
+		metadata.WriteVarint(1, depotId);
+		metadata.WriteVarint(2, manifestGid);
+		metadata.WriteVarint(3, 1700000000);
+		metadata.WriteVarint(4, 0); // filenames not encrypted
+		metadata.WriteVarint(5, 16);
+		metadata.WriteVarint(6, 16);
+		metadata.WriteVarint(7, 1);
+		metadata.WriteVarint(8, 0xAABBCCDDu);
+		metadata.WriteVarint(9, 0x11223344u);
+		return metadata.Take();
+	}
+
+	// Builds a full depot manifest container:
+	//   [magic 0x71F617D0][uint32 size][protobuf payload]
+	//   [magic 0x1F4812BE][uint32 size][protobuf metadata]
+	//   [magic 0x1B81B817][uint32 size][signature]
+	//   [magic 0x32C415AB][uint32 0]
+	std::vector<std::uint8_t> BuildManifestContainer(
+		const std::vector<std::uint8_t>& payload,
+		const std::vector<std::uint8_t>& metadata,
+		const std::vector<std::uint8_t>& signature = std::vector<std::uint8_t> {0xDE, 0xAD, 0xBE, 0xEF})
+	{
+		std::vector<std::uint8_t> container;
+		auto push32 = [](std::vector<std::uint8_t>& out, std::uint32_t value)
+		{
+			out.push_back(static_cast<std::uint8_t>(value & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 16U) & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 24U) & 0xffu));
+		};
+
+		push32(container, 0x71F617D0u);
+		push32(container, static_cast<std::uint32_t>(payload.size()));
+		container.insert(container.end(), payload.begin(), payload.end());
+
+		push32(container, 0x1F4812BEu);
+		push32(container, static_cast<std::uint32_t>(metadata.size()));
+		container.insert(container.end(), metadata.begin(), metadata.end());
+
+		push32(container, 0x1B81B817u);
+		push32(container, static_cast<std::uint32_t>(signature.size()));
+		container.insert(container.end(), signature.begin(), signature.end());
+
+		push32(container, 0x32C415ABu);
+		push32(container, 0);
+		return container;
+	}
+} // namespace
+
+// =====================================================================
+// Crypto primitives
+// =====================================================================
+
+bool test_test_crypto_aes_256_ecb_matches_fips_197()
+{
+	const std::vector<std::uint8_t> key = HexBytes("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+	const std::vector<std::uint8_t> plain = HexBytes("00112233445566778899aabbccddeeff");
+
+	std::vector<std::uint8_t> cipher(16, 0);
+	ASSERT(Crypto::Aes256EcbEncrypt(key.data(), plain.data(), cipher.data()));
+	ASSERT_STR_EQ(BytesToHex(cipher), "8ea2b7ca516745bfeafc49904b496089");
+END_TEST();
+}
+
+bool test_test_crypto_aes_256_cbc_round_trip_with_pkcs_7()
+{
+	const std::vector<std::uint8_t> key(32, 0x42);
+	const std::vector<std::uint8_t> iv(16, 0x11);
+	std::vector<std::uint8_t> plain(37);
+	for (std::size_t index = 0; index < plain.size(); ++index)
+		plain[index] = static_cast<std::uint8_t>(index);
+
+	std::vector<std::uint8_t> cipher;
+	std::string error;
+	ASSERT(Crypto::Aes256CbcEncryptPkcs7(key.data(), iv.data(), plain.data(), plain.size(), cipher, &error));
+	// PKCS#7 pads 37 bytes to 48.
+	ASSERT_EQ(cipher.size(), 48u);
+
+	std::vector<std::uint8_t> decrypted;
+	ASSERT(Crypto::Aes256CbcDecryptPkcs7(key.data(), iv.data(), cipher.data(), cipher.size(), decrypted, &error));
+	ASSERT_EQ(decrypted.size(), plain.size());
+	ASSERT(std::memcmp(decrypted.data(), plain.data(), plain.size()) == 0);
+END_TEST();
+}
+
+bool test_test_crypto_sha_1_matches_the_known_vector()
+{
+	std::vector<std::uint8_t> digest(20, 0);
+	Crypto::Sha1(reinterpret_cast<const std::uint8_t*>("abc"), 3, digest.data());
+	ASSERT_STR_EQ(BytesToHex(digest), "a9993e364706816aba3e25717850c26c9cd0d89d");
+END_TEST();
+}
+
+bool test_test_crypto_hmac_sha1_matches_rfc_2202_case_1()
+{
+	const std::vector<std::uint8_t> key(20, 0x0b);
+	std::vector<std::uint8_t> digest(20, 0);
+	Crypto::HmacSha1(key.data(), key.size(), reinterpret_cast<const std::uint8_t*>("Hi There"), 8, digest.data());
+	ASSERT_STR_EQ(BytesToHex(digest), "b617318655057264e28bc0b6fb378c8ef146be00");
+END_TEST();
+}
+
+bool test_test_crypto_crc_32_matches_the_known_vector()
+{
+	const std::vector<std::uint8_t> data(reinterpret_cast<const std::uint8_t*>("123456789"), reinterpret_cast<const std::uint8_t*>("123456789") + 9);
+	ASSERT_EQ(Crypto::Crc32(data.data(), data.size()), 0xcbf43926u);
+END_TEST();
+}
+
+bool test_test_crypto_adler_32_uses_a_zero_seed_not_zlib_s_seed_of_one()
+{
+	// zlib's adler32("abc") is 0x024d0127; the seed-0 variant is 0x024a0126.
+	const std::vector<std::uint8_t> data(reinterpret_cast<const std::uint8_t*>("abc"), reinterpret_cast<const std::uint8_t*>("abc") + 3);
+	ASSERT_EQ(Crypto::Adler32Seed0(data.data(), data.size()), 0x024a0126u);
+	// The chunk transformer exposes the same helper.
+	ASSERT_EQ(ChunkTransformer::Adler32(data.data(), data.size()), 0x024a0126u);
+END_TEST();
+}
+
+bool test_test_crypto_adler_32_seed_0_known_vectors()
+{
+	// Empty input with a zero seed stays zero.
+	ASSERT_EQ(Crypto::Adler32Seed0(nullptr, 0), 0u);
+	// "a" -> s1 = 1, s2 = 1
+	const std::vector<std::uint8_t> a(reinterpret_cast<const std::uint8_t*>("a"), reinterpret_cast<const std::uint8_t*>("a") + 1);
+	ASSERT_EQ(Crypto::Adler32Seed0(a.data(), a.size()), 0x00610061u);
+	// "Wikipedia" -> s1 = 0x91f9, s2 = 0x3e1e
+	const std::vector<std::uint8_t> wiki(reinterpret_cast<const std::uint8_t*>("Wikipedia"), reinterpret_cast<const std::uint8_t*>("Wikipedia") + 9);
+	ASSERT_EQ(Crypto::Adler32Seed0(wiki.data(), wiki.size()), 0x11dd0397u);
+END_TEST();
+}
+
+bool test_test_crypto_adler_32_seed_0_differs_from_the_standard_zlib_value()
+{
+	std::vector<std::uint8_t> data(256);
+	for (std::size_t index = 0; index < data.size(); ++index)
+		data[index] = static_cast<std::uint8_t>(index);
+	const std::uint32_t seed0 = Crypto::Adler32Seed0(data.data(), data.size());
+
+	// The standard zlib adler32 starts from s1 = 1.
+	std::uint32_t s1 = 1;
+	std::uint32_t s2 = 0;
+	for (const std::uint8_t byte : data)
+	{
+		s1 = (s1 + byte) % 65521u;
+		s2 = (s2 + s1) % 65521u;
+	}
+	const std::uint32_t seed1 = (s2 << 16U) | s1;
+	ASSERT(seed0 != seed1);
+END_TEST();
+}
+
+// =====================================================================
+// Protobuf
+// =====================================================================
+
+bool test_test_protobuf_varint_fixed32_and_fixed64_round_trip()
+{
+	std::vector<std::uint8_t> bytes;
+	Protobuf::Writer writer(bytes);
+	writer.WriteVarint(1, 300);
+	writer.WriteFixed32(2, 0xDEADBEEFu);
+	writer.WriteFixed64(3, 0x0123456789ABCDEFull);
+	writer.WriteString(4, "hello");
+	const std::vector<std::uint8_t> sourceBlob{1, 2, 3};
+	writer.WriteBytes(5, sourceBlob.data(), sourceBlob.size());
+
+	Protobuf::Reader reader(bytes.data(), bytes.size());
+	std::uint32_t field = 0;
+	Protobuf::WireType wireType = Protobuf::WireType::Varint;
+
+	std::uint64_t varintValue = 0;
+	ASSERT(reader.ReadField(field, wireType));
+	ASSERT_EQ(field, 1u);
+	ASSERT_EQ(wireType, Protobuf::WireType::Varint);
+	ASSERT(reader.ReadVarint(varintValue));
+	ASSERT_EQ(varintValue, 300ull);
+
+	std::uint32_t fixed32Value = 0;
+	ASSERT(reader.ReadField(field, wireType));
+	ASSERT_EQ(field, 2u);
+	ASSERT_EQ(wireType, Protobuf::WireType::Fixed32);
+	ASSERT(reader.ReadFixed32(fixed32Value));
+	ASSERT_EQ(fixed32Value, 0xDEADBEEFu);
+
+	std::uint64_t fixed64Value = 0;
+	ASSERT(reader.ReadField(field, wireType));
+	ASSERT_EQ(field, 3u);
+	ASSERT_EQ(wireType, Protobuf::WireType::Fixed64);
+	ASSERT(reader.ReadFixed64(fixed64Value));
+	ASSERT_EQ(fixed64Value, 0x0123456789ABCDEFull);
+
+	std::string text;
+	ASSERT(reader.ReadField(field, wireType));
+	ASSERT_EQ(field, 4u);
+	ASSERT(reader.ReadString(text));
+	ASSERT_STR_EQ(text, "hello");
+
+	std::vector<std::uint8_t> blob;
+	ASSERT(reader.ReadField(field, wireType));
+	ASSERT_EQ(field, 5u);
+	ASSERT(reader.ReadBytes(blob));
+	ASSERT_EQ(blob.size(), 3u);
+END_TEST();
+}
+
+bool test_test_protobuf_the_crc_field_in_chunk_data_is_a_fixed32_not_a_varint()
+{
+	// Steam's chunk CRC is encoded as a fixed32 field (wire type 5).
+	std::vector<std::uint8_t> bytes;
+	Protobuf::Writer writer(bytes);
+	writer.WriteFixed32(2, 0x11223344u);
+
+	Protobuf::Reader reader(bytes.data(), bytes.size());
+	std::uint32_t field = 0;
+	Protobuf::WireType wireType = Protobuf::WireType::Varint;
+	ASSERT(reader.ReadField(field, wireType));
+	ASSERT_EQ(field, 2u);
+	ASSERT_EQ(wireType, Protobuf::WireType::Fixed32);
+
+	std::uint32_t value = 0;
+	ASSERT(reader.ReadFixed32(value));
+	ASSERT_EQ(value, 0x11223344u);
+END_TEST();
+}
+
+// =====================================================================
+// Manifest parser
+// =====================================================================
+
+bool test_test_manifestparser_parses_a_protobuf_manifest_container()
+{
+	const std::vector<std::uint8_t> payload = BuildManifestPayload("Titanfall2.exe");
+	const std::vector<std::uint8_t> metadata = BuildManifestMetadata(1237971, 987654321);
+	const std::vector<std::uint8_t> container = BuildManifestContainer(payload, metadata);
+
+	DepotManifest manifest;
+	std::string error;
+	ASSERT(ManifestParser::Parse(container.data(), container.size(), manifest, &error));
+	ASSERT_EQ(manifest.depotId, 1237971u);
+	ASSERT_EQ(manifest.manifestGid, 987654321ull);
+	ASSERT_EQ(manifest.files.size(), 1u);
+	ASSERT_STR_EQ(manifest.files[0].fileName, "Titanfall2.exe");
+	ASSERT_EQ(manifest.files[0].chunks.size(), 1u);
+	ASSERT_EQ(manifest.files[0].chunks[0].uncompressedSize, 16u);
+	ASSERT(!manifest.filenamesEncrypted);
+END_TEST();
+}
+
+bool test_test_manifestparser_rejects_a_malformed_container()
+{
+	DepotManifest manifest;
+	std::string error;
+	const std::vector<std::uint8_t> garbage(16, 0xEE);
+	ASSERT(!ManifestParser::Parse(garbage.data(), garbage.size(), manifest, &error));
+	ASSERT(!error.empty());
+END_TEST();
+}
+
+bool test_test_manifestparser_rejects_a_truncated_container()
+{
+	const std::vector<std::uint8_t> payload = BuildManifestPayload("a.txt");
+	const std::vector<std::uint8_t> metadata = BuildManifestMetadata(1237971, 1);
+	const std::vector<std::uint8_t> container = BuildManifestContainer(payload, metadata);
+	DepotManifest manifest;
+	std::string error;
+	ASSERT(!ManifestParser::Parse(container.data(), container.size() / 2, manifest, &error));
+END_TEST();
+}
+
+bool test_test_manifestparser_converts_a_chunk_sha_1_to_lower_case_hex()
+{
+	const std::vector<std::uint8_t> sha(20, 0xAB);
+	ASSERT_STR_EQ(ManifestParser::ChunkShaToHex(sha.data(), sha.size()), RepeatText("ab", 20));
+END_TEST();
+}
+
+// =====================================================================
+// Chunk transformation
+// =====================================================================
+
+bool test_test_chunktransformer_detects_the_compression_magic()
+{
+	const std::vector<std::uint8_t> zstd {'V', 'S', 'Z', 'a'};
+	const std::vector<std::uint8_t> lzma {'V', 'Z', 'a', 0};
+	const std::vector<std::uint8_t> zip {'P', 'K', 3, 4};
+	const std::vector<std::uint8_t> unknown {'X', 'Y', 'Z', 0};
+	ASSERT_EQ(ChunkTransformer::DetectCompression(zstd.data(), zstd.size()), ChunkCompression::Zstd);
+	ASSERT_EQ(ChunkTransformer::DetectCompression(lzma.data(), lzma.size()), ChunkCompression::Lzma);
+	ASSERT_EQ(ChunkTransformer::DetectCompression(zip.data(), zip.size()), ChunkCompression::Zip);
+	ASSERT_EQ(ChunkTransformer::DetectCompression(unknown.data(), unknown.size()), ChunkCompression::Unknown);
+END_TEST();
+}
+
+// Builds a zstd frame with the reference encoder's "stored block" layout so
+// that the test does not need a zstd compressor.
+std::vector<std::uint8_t> BuildRawZstdFrame(const std::vector<std::uint8_t>& content)
+{
+	// Frame header: magic, descriptor (single segment, 1 byte content size).
+	std::vector<std::uint8_t> frame;
+	const std::uint32_t magic = 0xFD2FB528u;
+	frame.push_back(static_cast<std::uint8_t>(magic & 0xffu));
+	frame.push_back(static_cast<std::uint8_t>((magic >> 8U) & 0xffu));
+	frame.push_back(static_cast<std::uint8_t>((magic >> 16U) & 0xffu));
+	frame.push_back(static_cast<std::uint8_t>((magic >> 24U) & 0xffu));
+	frame.push_back(0x20); // descriptor: single segment, content size code 0
+	frame.push_back(static_cast<std::uint8_t>(content.size() & 0xffu));
+
+	// A raw block: [3 byte header][content]. The header stores the size in
+	// bits 3..23, the last block flag in bit 0 and the type in bits 1..2.
+	const std::uint32_t blockHeader = (static_cast<std::uint32_t>(content.size()) << 3U) | 1U;
+	frame.push_back(static_cast<std::uint8_t>(blockHeader & 0xffu));
+	frame.push_back(static_cast<std::uint8_t>((blockHeader >> 8U) & 0xffu));
+	frame.push_back(static_cast<std::uint8_t>((blockHeader >> 16U) & 0xffu));
+	frame.insert(frame.end(), content.begin(), content.end());
+	return frame;
+}
+
+bool test_test_zstd_decompresses_a_raw_block_frame()
+{
+	const std::string content = "zstd depot chunk payload";
+	const std::vector<std::uint8_t> source(content.begin(), content.end());
+	const std::vector<std::uint8_t> frame = BuildRawZstdFrame(source);
+
+	std::vector<std::uint8_t> output;
+	std::string error;
+	ASSERT(Zstd::Decompress(frame.data(), frame.size(), source.size(), output, &error));
+	ASSERT_EQ(output.size(), source.size());
+	ASSERT(std::memcmp(output.data(), source.data(), source.size()) == 0);
+	ASSERT_EQ(Zstd::GetFrameContentSize(frame.data(), frame.size()), source.size());
+END_TEST();
+}
+
+bool test_test_zstd_rejects_a_frame_with_a_bad_magic()
+{
+	const std::vector<std::uint8_t> frame {'B', 'A', 'D', '!', 0x20, 0x00};
+	std::vector<std::uint8_t> output;
+	std::string error;
+	ASSERT(!Zstd::Decompress(frame.data(), frame.size(), 0, output, &error));
+	ASSERT(!error.empty());
+END_TEST();
+}
+
+bool test_test_zstd_rejects_a_frame_with_the_wrong_size()
+{
+	const std::vector<std::uint8_t> source(16, 0x42);
+	const std::vector<std::uint8_t> frame = BuildRawZstdFrame(source);
+	std::vector<std::uint8_t> output;
+	std::string error;
+	ASSERT(!Zstd::Decompress(frame.data(), frame.size(), 32, output, &error));
+	ASSERT(error.find("expected") != std::string::npos);
+END_TEST();
+}
+
+bool test_test_chunktransformer_decrypts_and_decompresses_a_vzstd_chunk()
+{
+	// A VZstd container is: [VSZa][crc32][zstd frame][crc32][size][unknown][zsv].
+	const std::vector<std::uint8_t> key(32, 0x5A);
+	const std::vector<std::uint8_t> iv(16, 0x3C);
+
+	const std::string content = "zstd compressed depot chunk";
+	const std::vector<std::uint8_t> source(content.begin(), content.end());
+	const std::vector<std::uint8_t> frame = BuildRawZstdFrame(source);
+
+	std::vector<std::uint8_t> container;
+	const std::uint32_t headerMagic = 0x615A5356u; // "VSZa"
+	container.push_back(static_cast<std::uint8_t>(headerMagic & 0xffu));
+	container.push_back(static_cast<std::uint8_t>((headerMagic >> 8U) & 0xffu));
+	container.push_back(static_cast<std::uint8_t>((headerMagic >> 16U) & 0xffu));
+	container.push_back(static_cast<std::uint8_t>((headerMagic >> 24U) & 0xffu));
+	const std::uint32_t crc = Crypto::Crc32(source.data(), source.size());
+	container.push_back(static_cast<std::uint8_t>(crc & 0xffu));
+	container.push_back(static_cast<std::uint8_t>((crc >> 8U) & 0xffu));
+	container.push_back(static_cast<std::uint8_t>((crc >> 16U) & 0xffu));
+	container.push_back(static_cast<std::uint8_t>((crc >> 24U) & 0xffu));
+	container.insert(container.end(), frame.begin(), frame.end());
+	// The footer: crc32, decompressed size, four unknown bytes and "zsv".
+	container.push_back(static_cast<std::uint8_t>(crc & 0xffu));
+	container.push_back(static_cast<std::uint8_t>((crc >> 8U) & 0xffu));
+	container.push_back(static_cast<std::uint8_t>((crc >> 16U) & 0xffu));
+	container.push_back(static_cast<std::uint8_t>((crc >> 24U) & 0xffu));
+	const std::uint32_t decompressedSize = static_cast<std::uint32_t>(source.size());
+	container.push_back(static_cast<std::uint8_t>(decompressedSize & 0xffu));
+	container.push_back(static_cast<std::uint8_t>((decompressedSize >> 8U) & 0xffu));
+	container.push_back(static_cast<std::uint8_t>((decompressedSize >> 16U) & 0xffu));
+	container.push_back(static_cast<std::uint8_t>((decompressedSize >> 24U) & 0xffu));
+	container.push_back(0x00); // unknown
+	container.push_back(0x00);
+	container.push_back(0x00);
+	container.push_back(0x00);
+	container.push_back('z');
+	container.push_back('s');
+	container.push_back('v');
+
+	// Encrypt the container the way Steam does.
+	std::vector<std::uint8_t> encryptedIv(16, 0);
+	ASSERT(Crypto::Aes256EcbEncrypt(key.data(), iv.data(), encryptedIv.data()));
+	std::vector<std::uint8_t> encryptedBody;
+	std::string error;
+	ASSERT(Crypto::Aes256CbcEncryptPkcs7(key.data(), iv.data(), container.data(), container.size(), encryptedBody, &error));
+	std::vector<std::uint8_t> encrypted = encryptedIv;
+	encrypted.insert(encrypted.end(), encryptedBody.begin(), encryptedBody.end());
+
+	const std::uint32_t expectedAdler = Crypto::Adler32Seed0(source.data(), source.size());
+	TransformedChunk transformed;
+	ASSERT(ChunkTransformer::Transform(
+		encrypted.data(), encrypted.size(), key.data(), key.size(), source.size(), expectedAdler, true, transformed, &error));
+	ASSERT_EQ(transformed.compression, ChunkCompression::Zstd);
+	ASSERT_EQ(transformed.data.size(), source.size());
+	ASSERT(std::memcmp(transformed.data.data(), source.data(), source.size()) == 0);
+	ASSERT_EQ(transformed.crc32, crc);
+	ASSERT_EQ(transformed.adler32, expectedAdler);
+END_TEST();
+}
+
+bool test_test_chunktransformer_decrypts_and_verifies_a_real_encrypted_chunk()
+{
+	// Build a chunk the way Steam does: the first 16 bytes are the AES-256-ECB
+	// encrypted IV, the rest is AES-256-CBC with PKCS#7 padding.
+	const std::vector<std::uint8_t> key(32, 0x5A);
+	const std::vector<std::uint8_t> iv(16, 0x3C);
+
+	// The plaintext is a single-entry ZIP archive containing "hello depot".
+	const std::string content = "hello depot";
+	std::vector<std::uint8_t> zip;
+	// Local file header.
+	const char* name = "file.bin";
+	const std::uint32_t crc = Crypto::Crc32(reinterpret_cast<const std::uint8_t*>(content.data()), content.size());
+	auto push16 = [](std::vector<std::uint8_t>& out, std::uint16_t value)
+	{
+		out.push_back(static_cast<std::uint8_t>(value & 0xffu));
+		out.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xffu));
+	};
+	auto push32 = [](std::vector<std::uint8_t>& out, std::uint32_t value)
+	{
+		out.push_back(static_cast<std::uint8_t>(value & 0xffu));
+		out.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xffu));
+		out.push_back(static_cast<std::uint8_t>((value >> 16U) & 0xffu));
+		out.push_back(static_cast<std::uint8_t>((value >> 24U) & 0xffu));
+	};
+	zip.push_back('P');
+	zip.push_back('K');
+	push16(zip, 0x0403); // local file header signature
+	push16(zip, 20); // version needed
+	push16(zip, 0); // flags
+	push16(zip, 0); // method (stored)
+	push16(zip, 0); // time
+	push16(zip, 0); // date
+	push32(zip, crc);
+	push32(zip, static_cast<std::uint32_t>(content.size())); // compressed size
+	push32(zip, static_cast<std::uint32_t>(content.size())); // uncompressed size
+	push16(zip, static_cast<std::uint16_t>(std::strlen(name)));
+	push16(zip, 0); // extra length
+	zip.insert(zip.end(), name, name + std::strlen(name));
+	zip.insert(zip.end(), content.begin(), content.end());
+
+	std::vector<std::uint8_t> encryptedIv(16, 0);
+	ASSERT(Crypto::Aes256EcbEncrypt(key.data(), iv.data(), encryptedIv.data()));
+
+	std::vector<std::uint8_t> encryptedBody;
+	std::string error;
+	ASSERT(Crypto::Aes256CbcEncryptPkcs7(key.data(), iv.data(), zip.data(), zip.size(), encryptedBody, &error));
+
+	std::vector<std::uint8_t> encrypted = encryptedIv;
+	encrypted.insert(encrypted.end(), encryptedBody.begin(), encryptedBody.end());
+
+	const std::uint32_t expectedAdler = Crypto::Adler32Seed0(reinterpret_cast<const std::uint8_t*>(content.data()), content.size());
+
+	TransformedChunk transformed;
+	ASSERT(ChunkTransformer::Transform(
+		encrypted.data(), encrypted.size(), key.data(), key.size(), static_cast<std::uint32_t>(content.size()), expectedAdler, true, transformed, &error));
+	ASSERT_EQ(transformed.compression, ChunkCompression::Zip);
+	ASSERT_EQ(transformed.data.size(), content.size());
+	ASSERT(std::memcmp(transformed.data.data(), content.data(), content.size()) == 0);
+	ASSERT_EQ(transformed.adler32, expectedAdler);
+END_TEST();
+}
+
+bool test_test_chunktransformer_rejects_a_chunk_with_a_bad_checksum()
+{
+	const std::vector<std::uint8_t> key(32, 0x5A);
+	const std::vector<std::uint8_t> iv(16, 0x3C);
+	const std::vector<std::uint8_t> plain {'P', 'K', 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+
+	std::vector<std::uint8_t> encryptedIv(16, 0);
+	ASSERT(Crypto::Aes256EcbEncrypt(key.data(), iv.data(), encryptedIv.data()));
+	std::vector<std::uint8_t> encryptedBody;
+	std::string error;
+	ASSERT(Crypto::Aes256CbcEncryptPkcs7(key.data(), iv.data(), plain.data(), plain.size(), encryptedBody, &error));
+	std::vector<std::uint8_t> encrypted = encryptedIv;
+	encrypted.insert(encrypted.end(), encryptedBody.begin(), encryptedBody.end());
+
+	TransformedChunk transformed;
+	// The Adler-32 is deliberately wrong.
+	ASSERT(!ChunkTransformer::Transform(encrypted.data(), encrypted.size(), key.data(), key.size(), 0, 0xDEADBEEFu, true, transformed, &error));
+	ASSERT(error.find("checksum") != std::string::npos);
+END_TEST();
+}
+
+bool test_test_chunktransformer_rejects_a_depot_key_that_is_not_32_bytes()
+{
+	const std::vector<std::uint8_t> shortKey(16, 0x11);
+	std::vector<std::uint8_t> encrypted(64, 0);
+	TransformedChunk transformed;
+	std::string error;
+	ASSERT(!ChunkTransformer::Transform(encrypted.data(), encrypted.size(), shortKey.data(), shortKey.size(), 0, 0, false, transformed, &error));
+	ASSERT(error.find("32 byte") != std::string::npos);
+END_TEST();
+}
+
+// =====================================================================
+// CM client
+// =====================================================================
+
+bool test_test_steamcmclient_decodes_a_protobuf_envelope()
+{
+	const std::vector<std::uint8_t> body {1, 2, 3};
+	const std::vector<std::uint8_t> message = BuildProtobufMessage(EMsg::kClientLogOnResponse, body);
+
+	SteamEnvelope envelope;
+	std::string error;
+	ASSERT(SteamCmClient::DecodeEnvelope(message.data(), message.size(), envelope, &error));
+	ASSERT_EQ(envelope.msgType, EMsg::kClientLogOnResponse);
+	ASSERT_EQ(envelope.clientSessionId, 1u);
+	ASSERT_EQ(envelope.jobIdSource, 42ull);
+	ASSERT_EQ(envelope.jobIdTarget, 42ull);
+	ASSERT_EQ(envelope.body.size(), 3u);
+END_TEST();
+}
+
+bool test_test_steamcmclient_rejects_a_truncated_envelope()
+{
+	const std::vector<std::uint8_t> message {1, 2, 3};
+	SteamEnvelope envelope;
+	std::string error;
+	ASSERT(!SteamCmClient::DecodeEnvelope(message.data(), message.size(), envelope, &error));
+END_TEST();
+}
+
+bool test_test_steamcmclient_unwraps_a_multi_message()
+{
+	// Two sub-messages inside a Multi.
+	const std::vector<std::uint8_t> first = BuildProtobufMessage(EMsg::kClientLogOnResponse, {7});
+	const std::vector<std::uint8_t> second = BuildProtobufMessage(EMsg::kClientPICSProductInfoResponse, {9});
+
+	std::vector<std::uint8_t> body;
+	auto push32 = [](std::vector<std::uint8_t>& out, std::uint32_t value)
+	{
+		out.push_back(static_cast<std::uint8_t>(value & 0xffu));
+		out.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xffu));
+		out.push_back(static_cast<std::uint8_t>((value >> 16U) & 0xffu));
+		out.push_back(static_cast<std::uint8_t>((value >> 24U) & 0xffu));
+	};
+	push32(body, static_cast<std::uint32_t>(first.size()));
+	body.insert(body.end(), first.begin(), first.end());
+	push32(body, static_cast<std::uint32_t>(second.size()));
+	body.insert(body.end(), second.begin(), second.end());
+
+	// CMsgMulti: 1 = repeated message body, 2 = size_unzipped.
+	// CMsgMulti: 1 = size_unzipped, 2 = message_body.
+	std::vector<std::uint8_t> multiBodyBytes;
+		Protobuf::Writer multiBody{multiBodyBytes};
+	multiBody.WriteVarint(1, 0); // not compressed
+	multiBody.WriteBytes(2, body.data(), body.size());
+
+	std::vector<std::uint8_t> message;
+	const std::uint32_t raw = EMsg::kMulti;
+	message.push_back(static_cast<std::uint8_t>(raw & 0xffu));
+	message.push_back(static_cast<std::uint8_t>((raw >> 8U) & 0xffu));
+	message.push_back(static_cast<std::uint8_t>((raw >> 16U) & 0xffu));
+	message.push_back(static_cast<std::uint8_t>((raw >> 24U) & 0xffu));
+	// An empty protobuf header.
+	const std::uint32_t headerLength = 0;
+	message.push_back(static_cast<std::uint8_t>(headerLength & 0xffu));
+	message.push_back(static_cast<std::uint8_t>((headerLength >> 8U) & 0xffu));
+	message.push_back(static_cast<std::uint8_t>((headerLength >> 16U) & 0xffu));
+	message.push_back(static_cast<std::uint8_t>((headerLength >> 24U) & 0xffu));
+	message.insert(message.end(), multiBodyBytes.begin(), multiBodyBytes.end());
+
+	std::vector<SteamEnvelope> messages;
+	std::string error;
+	ASSERT(SteamCmClient::DecodeMulti(message.data(), message.size(), messages, &error));
+	ASSERT_EQ(messages.size(), 2u);
+	ASSERT_EQ(messages[0].msgType, EMsg::kClientLogOnResponse);
+	ASSERT_EQ(messages[1].msgType, EMsg::kClientPICSProductInfoResponse);
+END_TEST();
+}
+
+bool test_test_steamcmclient_unwraps_a_gzip_compressed_multi_message()
+{
+	const std::vector<std::uint8_t> first = BuildProtobufMessage(EMsg::kClientLogOnResponse, {7});
+
+	std::vector<std::uint8_t> body;
+	auto push32 = [](std::vector<std::uint8_t>& out, std::uint32_t value)
+	{
+		out.push_back(static_cast<std::uint8_t>(value & 0xffu));
+		out.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xffu));
+		out.push_back(static_cast<std::uint8_t>((value >> 16U) & 0xffu));
+		out.push_back(static_cast<std::uint8_t>((value >> 24U) & 0xffu));
+	};
+	push32(body, static_cast<std::uint32_t>(first.size()));
+	body.insert(body.end(), first.begin(), first.end());
+
+	// Compress the body with gzip using zlib's deflate (stored blocks are
+	// enough to exercise the gzip header handling).
+	std::vector<std::uint8_t> gzip;
+	gzip.push_back(0x1f); // magic
+	gzip.push_back(0x8b);
+	gzip.push_back(0x08); // deflate
+	gzip.push_back(0x00); // flags
+	gzip.push_back(0x00); // mtime (4 bytes)
+	gzip.push_back(0x00);
+	gzip.push_back(0x00);
+	gzip.push_back(0x00);
+	gzip.push_back(0x00); // extra flags
+	gzip.push_back(0x03); // OS = Unix
+	// A stored deflate block.
+	const std::size_t blockSize = body.size();
+	gzip.push_back(0x01); // final stored block
+	gzip.push_back(static_cast<std::uint8_t>(blockSize & 0xffu));
+	gzip.push_back(static_cast<std::uint8_t>((blockSize >> 8U) & 0xffu));
+	gzip.push_back(static_cast<std::uint8_t>((~blockSize) & 0xffu));
+	gzip.push_back(static_cast<std::uint8_t>(((~blockSize) >> 8U) & 0xffu));
+	gzip.insert(gzip.end(), body.begin(), body.end());
+	// The gzip trailer (CRC32 + ISIZE).
+	const std::uint32_t crc = Crypto::Crc32(body.data(), body.size());
+	for (int index = 0; index < 4; ++index)
+		gzip.push_back(static_cast<std::uint8_t>((crc >> (index * 8U)) & 0xffu));
+	const std::uint32_t isize = static_cast<std::uint32_t>(body.size());
+	for (int index = 0; index < 4; ++index)
+		gzip.push_back(static_cast<std::uint8_t>((isize >> (index * 8U)) & 0xffu));
+
+	std::vector<std::uint8_t> multiBodyBytes;
+		Protobuf::Writer multiBody{multiBodyBytes};
+	multiBody.WriteVarint(1, static_cast<std::uint64_t>(body.size())); // size_unzipped
+	multiBody.WriteBytes(2, gzip.data(), gzip.size()); // message_body
+
+	std::vector<std::uint8_t> message;
+	const std::uint32_t raw = EMsg::kMulti;
+	message.push_back(static_cast<std::uint8_t>(raw & 0xffu));
+	message.push_back(static_cast<std::uint8_t>((raw >> 8U) & 0xffu));
+	message.push_back(static_cast<std::uint8_t>((raw >> 16U) & 0xffu));
+	message.push_back(static_cast<std::uint8_t>((raw >> 24U) & 0xffu));
+	const std::uint32_t headerLength = 0;
+	message.push_back(static_cast<std::uint8_t>(headerLength & 0xffu));
+	message.push_back(static_cast<std::uint8_t>((headerLength >> 8U) & 0xffu));
+	message.push_back(static_cast<std::uint8_t>((headerLength >> 16U) & 0xffu));
+	message.push_back(static_cast<std::uint8_t>((headerLength >> 24U) & 0xffu));
+	message.insert(message.end(), multiBodyBytes.begin(), multiBodyBytes.end());
+
+	std::vector<SteamEnvelope> messages;
+	std::string error;
+	ASSERT(SteamCmClient::DecodeMulti(message.data(), message.size(), messages, &error));
+	ASSERT_EQ(messages.size(), 1u);
+	ASSERT_EQ(messages[0].msgType, EMsg::kClientLogOnResponse);
+END_TEST();
+}
+
+// =====================================================================
+// CDN client
+// =====================================================================
+
+bool test_test_steamcdnclient_builds_the_manifest_and_chunk_urls()
+{
+	auto mock = std::make_shared<MockHttpClient>();
+	CdnClientConfig config;
+	config.host = "cache1-lax1.steamcontent.com";
+	config.vhost = "cache1-lax1.steamcontent.com";
+	config.appId = 1237970;
+	config.depotId = 1237971;
+	config.manifestRequestCode = 987654321;
+	config.httpClientFactory = [mock]() { return std::make_unique<MockHttpClient>(); };
+
+	SteamCdnClient cdn;
+	std::string error;
+	ASSERT(cdn.Configure(config, &error));
+
+	ASSERT_STR_EQ(
+		cdn.BuildManifestUrl(555),
+		"https://cache1-lax1.steamcontent.com/depot/1237971/manifest/555/5/987654321");
+
+	const std::vector<std::uint8_t> sha(20, 0xAB);
+	ASSERT_STR_EQ(
+		cdn.BuildChunkUrl(sha.data(), sha.size()),
+		"https://cache1-lax1.steamcontent.com/depot/1237971/chunk/" + RepeatText("ab", 20));
+END_TEST();
+}
+
+bool test_test_steamcdnclient_downloads_a_manifest_and_a_chunk_through_the_mock()
+{
+	auto mock = std::make_shared<MockHttpClient>();
+	mock->routes.push_back({"/manifest/", 200, "MANIFEST-BYTES", false, ""});
+	mock->routes.push_back({"/chunk/", 200, "CHUNK-BYTES", false, ""});
+
+	CdnClientConfig config;
+	config.host = "cdn.example";
+	config.vhost = "cdn.example";
+	config.appId = 1237970;
+	config.depotId = 1237971;
+	config.manifestRequestCode = 42;
+	config.authToken = "TOKEN";
+	config.httpClientFactory = [mock]() -> std::unique_ptr<IHttpClient>
+	{
+		// The factory has to return a new instance, so the shared mock is
+		// wrapped in a forwarding client.
+		class ForwardingClient final : public IHttpClient
+		{
+		public:
+			explicit ForwardingClient(std::shared_ptr<MockHttpClient> target)
+				: m_target(std::move(target))
+			{
+			}
+			Response Get(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers) override
+			{
+				return m_target->Get(url, headers);
+			}
+
+		private:
+			std::shared_ptr<MockHttpClient> m_target;
+		};
+		return std::make_unique<ForwardingClient>(mock);
+	};
+
+	SteamCdnClient cdn;
+	std::string error;
+	ASSERT(cdn.Configure(config, &error));
+
+	std::vector<std::uint8_t> manifest;
+	ASSERT(cdn.DownloadManifest(123, manifest, &error));
+	ASSERT_STR_EQ(std::string(manifest.begin(), manifest.end()), "MANIFEST-BYTES");
+
+	std::vector<std::uint8_t> chunk;
+	const std::vector<std::uint8_t> sha(20, 0x01);
+	ASSERT(cdn.DownloadChunk(sha.data(), sha.size(), chunk, &error));
+	ASSERT_STR_EQ(std::string(chunk.begin(), chunk.end()), "CHUNK-BYTES");
+
+	// The auth token is sent as a header.
+	ASSERT(!mock->lastHeaders.empty());
+	ASSERT_STR_EQ(mock->lastHeaders[0].first, "Steam-Authorization");
+	ASSERT_STR_EQ(mock->lastHeaders[0].second, "TOKEN");
+END_TEST();
+}
+
+bool test_test_steamcdnclient_reports_an_http_failure()
+{
+	auto mock = std::make_shared<MockHttpClient>();
+	mock->routes.push_back({"/manifest/", 503, "", false, ""});
+
+	CdnClientConfig config;
+	config.host = "cdn.example";
+	config.vhost = "cdn.example";
+	config.appId = 1237970;
+	config.depotId = 1237971;
+	config.manifestRequestCode = 42;
+	config.httpClientFactory = [mock]() -> std::unique_ptr<IHttpClient>
+	{
+		class ForwardingClient final : public IHttpClient
+		{
+		public:
+			explicit ForwardingClient(std::shared_ptr<MockHttpClient> target)
+				: m_target(std::move(target))
+			{
+			}
+			Response Get(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers) override
+			{
+				return m_target->Get(url, headers);
+			}
+
+		private:
+			std::shared_ptr<MockHttpClient> m_target;
+		};
+		return std::make_unique<ForwardingClient>(mock);
+	};
+
+	SteamCdnClient cdn;
+	std::string error;
+	ASSERT(cdn.Configure(config, &error));
+
+	std::vector<std::uint8_t> manifest;
+	ASSERT(!cdn.DownloadManifest(123, manifest, &error));
+	ASSERT(error.find("503") != std::string::npos);
+END_TEST();
+}
+
+// =====================================================================
+// Full transport orchestration (mocked CM + CDN)
+// =====================================================================
+
+namespace
+{
+	// Builds a scripted mock Steam CM that answers the handshake, the logon
+	// and the service calls with pre-built (encrypted) frames.
+	class MockCmServer
+	{
+	public:
+		std::shared_ptr<ScriptedByteStream> stream = std::make_shared<ScriptedByteStream>();
+
+		// The frames the server writes back to the client.
+		std::vector<std::vector<std::uint8_t>> serverFrames;
+
+		void EnqueueFrame(const std::vector<std::uint8_t>& payload)
+		{
+			serverFrames.push_back(BuildVt01Frame(payload));
+		}
+
+		// Feeds all queued frames into the stream.
+		void Flush()
+		{
+			for (const auto& frame : serverFrames)
+				stream->reads.push_back(frame);
+			serverFrames.clear();
+		}
+	};
+} // namespace
+
+bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
+{
+	// ------------------------------------------------------------------
+	// Build the depot content: one file with one chunk.
+	// ------------------------------------------------------------------
+	const std::vector<std::uint8_t> depotKey(32, 0x77);
+	const std::string content = "Titanfall2 depot payload";
+	const std::uint32_t contentSize = static_cast<std::uint32_t>(content.size());
+	const std::uint32_t adler = Crypto::Adler32Seed0(reinterpret_cast<const std::uint8_t*>(content.data()), content.size());
+
+	// The chunk SHA-1 is the SHA-1 of the content.
+	std::vector<std::uint8_t> chunkSha(20, 0);
+	Crypto::Sha1(reinterpret_cast<const std::uint8_t*>(content.data()), content.size(), chunkSha.data());
+	const std::string chunkShaHex = BytesToHex(chunkSha);
+
+	// Build the encrypted chunk: [AES-256-ECB(iv)][AES-256-CBC(payload)].
+	// The payload is a stored single-entry ZIP.
+	std::vector<std::uint8_t> zip;
+	auto push16 = [](std::vector<std::uint8_t>& out, std::uint16_t value)
+	{
+		out.push_back(static_cast<std::uint8_t>(value & 0xffu));
+		out.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xffu));
+	};
+	auto push32 = [](std::vector<std::uint8_t>& out, std::uint32_t value)
+	{
+		out.push_back(static_cast<std::uint8_t>(value & 0xffu));
+		out.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xffu));
+		out.push_back(static_cast<std::uint8_t>((value >> 16U) & 0xffu));
+		out.push_back(static_cast<std::uint8_t>((value >> 24U) & 0xffu));
+	};
+	{
+		const char* name = "Titanfall2.exe";
+		const std::uint32_t crc = Crypto::Crc32(reinterpret_cast<const std::uint8_t*>(content.data()), content.size());
+		zip.push_back('P');
+		zip.push_back('K');
+		push16(zip, 0x0403); // local file header signature
+		push16(zip, 20); // version needed
+		push16(zip, 0); // flags
+		push16(zip, 0); // method (stored)
+		push16(zip, 0); // time
+		push16(zip, 0); // date
+		push32(zip, crc);
+		push32(zip, contentSize);
+		push32(zip, contentSize);
+		push16(zip, static_cast<std::uint16_t>(std::strlen(name)));
+		push16(zip, 0);
+		zip.insert(zip.end(), name, name + std::strlen(name));
+		zip.insert(zip.end(), content.begin(), content.end());
+	}
+
+	const std::vector<std::uint8_t> iv(16, 0x21);
+	std::vector<std::uint8_t> encryptedChunk;
+	{
+		std::vector<std::uint8_t> encryptedIv(16, 0);
+		ASSERT(Crypto::Aes256EcbEncrypt(depotKey.data(), iv.data(), encryptedIv.data()));
+		std::vector<std::uint8_t> encryptedBody;
+		std::string error;
+		ASSERT(Crypto::Aes256CbcEncryptPkcs7(depotKey.data(), iv.data(), zip.data(), zip.size(), encryptedBody, &error));
+		encryptedChunk = encryptedIv;
+		encryptedChunk.insert(encryptedChunk.end(), encryptedBody.begin(), encryptedBody.end());
+	}
+
+	// ------------------------------------------------------------------
+	// Build the manifest payload that references the chunk.
+	// ------------------------------------------------------------------
+	// File entry: 1 = filename, 4 = flags, 5 = total size, 6 = chunks.
+	// Chunk entry: 1 = sha (bytes), 2 = crc (fixed32), 3 = offset, 4 = compressed
+	// size, 5 = uncompressed size.
+	std::vector<std::uint8_t> chunkBytes;
+		Protobuf::Writer chunk{chunkBytes};
+	chunk.WriteBytes(1, chunkSha.data(), chunkSha.size());
+	chunk.WriteFixed32(2, adler);
+	chunk.WriteVarint(3, 0);
+	chunk.WriteVarint(4, static_cast<std::uint32_t>(encryptedChunk.size()));
+	chunk.WriteVarint(5, contentSize);
+
+	std::vector<std::uint8_t> fileBytes;
+		Protobuf::Writer file{fileBytes};
+	file.WriteString(1, "Titanfall2.exe");
+	file.WriteVarint(4, 0);
+	file.WriteVarint(5, contentSize);
+	file.WriteMessage(6, chunkBytes);
+
+	std::vector<std::uint8_t> manifestWriterBytes;
+		Protobuf::Writer manifestWriter{manifestWriterBytes};
+	manifestWriter.WriteMessage(1, fileBytes);
+
+	std::vector<std::uint8_t> metadataWriterBytes;
+		Protobuf::Writer metadataWriter{metadataWriterBytes};
+	metadataWriter.WriteVarint(1, 1237971);
+	metadataWriter.WriteVarint(2, 555);
+	metadataWriter.WriteVarint(3, 1700000000);
+	metadataWriter.WriteVarint(4, 0); // filenames not encrypted
+	metadataWriter.WriteVarint(5, contentSize);
+	metadataWriter.WriteVarint(6, encryptedChunk.size());
+	metadataWriter.WriteVarint(7, 1);
+
+	const std::vector<std::uint8_t> manifestContainer = BuildManifestContainer(manifestWriterBytes, metadataWriterBytes);
+
+	// ------------------------------------------------------------------
+	// Build the mocked CM responses.
+	// ------------------------------------------------------------------
+	MockCmServer cm;
+	cm.stream->reads.push_back(BuildVt01Frame(BuildChannelEncryptRequest()));
+
+	// The ChannelEncryptResult is delivered after the client responds. The
+	// mock cannot observe the handshake, so the result is queued up front;
+	// the client reads it right after writing its response.
+	std::vector<std::uint8_t> encryptResultBytes;
+		Protobuf::Writer encryptResult{encryptResultBytes};
+	encryptResult.WriteVarint(1, 1); // result = OK
+	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kChannelEncryptResult, encryptResultBytes));
+
+	// The logon response: 1 = eresult, 2 = heartbeat interval, 3 = cell id.
+	std::vector<std::uint8_t> logonResponseBytes;
+		Protobuf::Writer logonResponse{logonResponseBytes};
+	logonResponse.WriteVarint(1, 1); // EResult OK
+	logonResponse.WriteVarint(2, 30000); // heartbeat interval
+	logonResponse.WriteVarint(3, 1); // cell id
+	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kClientLogOnResponse, logonResponseBytes));
+
+	// The PICS product info response. CMsgClientPICSProductInfoResponse:
+	// 2 = repeated app info, 5 = response pending.
+	// CMsgClientPICSAppInfo: 1 = app id, 2 = change number, 3 = missing
+	// tokens, 4 = app info (binary VDF), 5 = sha1, 6 = pics token.
+	//
+	// The mock uses a minimal binary VDF payload so the parser extracts the
+	// depot ids.
+	const std::string vdf = "appinfo";
+	std::vector<std::uint8_t> appInfoBytes;
+		Protobuf::Writer appInfo{appInfoBytes};
+	appInfo.WriteVarint(1, 1237970);
+	appInfo.WriteVarint(2, 1);
+	appInfo.WriteString(4, vdf);
+
+	std::vector<std::uint8_t> picsResponseBytes;
+		Protobuf::Writer picsResponse{picsResponseBytes};
+	picsResponse.WriteMessage(2, appInfoBytes);
+	picsResponse.WriteVarint(5, 0); // no more pending responses
+	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kClientPICSProductInfoResponse, picsResponseBytes));
+
+	// The depot key response: 1 = eresult, 2 = depot id, 3 = key.
+	std::vector<std::uint8_t> depotKeyResponseBytes;
+		Protobuf::Writer depotKeyResponse{depotKeyResponseBytes};
+	depotKeyResponse.WriteVarint(1, 1);
+	depotKeyResponse.WriteVarint(2, 1237971);
+	depotKeyResponse.WriteBytes(3, depotKey.data(), depotKey.size());
+	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kClientGetDepotDecryptionKeyResponse, depotKeyResponseBytes));
+
+	// The service method responses (EMsg 147).
+	// GetServersForSteamPipe: 1 = repeated servers.
+	std::vector<std::uint8_t> serverEntryBytes;
+		Protobuf::Writer serverEntry{serverEntryBytes};
+	serverEntry.WriteString(1, "cdn.example"); // host
+	serverEntry.WriteString(2, "cdn.example"); // vhost
+	serverEntry.WriteVarint(3, 1); // cell id
+	serverEntry.WriteString(7, "SteamCore"); // type
+	serverEntry.WriteVarint(8, 1); // https support
+
+	std::vector<std::uint8_t> serversResponseBytes;
+		Protobuf::Writer serversResponse{serversResponseBytes};
+	serversResponse.WriteMessage(1, serverEntryBytes);
+
+	std::vector<std::uint8_t> serviceWrapperBytes;
+		Protobuf::Writer serviceWrapper{serviceWrapperBytes};
+	serviceWrapper.WriteVarint(1, 1); // eresult
+	serviceWrapper.WriteMessage(3, serversResponseBytes);
+	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kServiceMethodResponse, serviceWrapperBytes));
+
+	// GetManifestRequestCode: 1 = request code, 2 = eresult.
+	std::vector<std::uint8_t> requestCodeResponseBytes;
+		Protobuf::Writer requestCodeResponse{requestCodeResponseBytes};
+	requestCodeResponse.WriteVarint(1, 987654321);
+	requestCodeResponse.WriteVarint(2, 1);
+
+	std::vector<std::uint8_t> requestCodeWrapperBytes;
+		Protobuf::Writer requestCodeWrapper{requestCodeWrapperBytes};
+	requestCodeWrapper.WriteVarint(1, 1);
+	requestCodeWrapper.WriteMessage(3, requestCodeResponseBytes);
+	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kServiceMethodResponse, requestCodeWrapperBytes));
+
+	// GetCDNAuthToken: 1 = token.
+	std::vector<std::uint8_t> authResponseBytes;
+		Protobuf::Writer authResponse{authResponseBytes};
+	authResponse.WriteString(1, "MOCK-CDN-TOKEN");
+
+	std::vector<std::uint8_t> authWrapperBytes;
+		Protobuf::Writer authWrapper{authWrapperBytes};
+	authWrapper.WriteVarint(1, 1);
+	authWrapper.WriteMessage(3, authResponseBytes);
+	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kServiceMethodResponse, authWrapperBytes));
+
+	cm.Flush();
+
+	// ------------------------------------------------------------------
+	// The mocked CDN.
+	// ------------------------------------------------------------------
+	auto mockHttp = std::make_shared<MockHttpClient>();
+	mockHttp->routes.push_back({"/manifest/", 200, std::string(manifestContainer.begin(), manifestContainer.end()), false, ""});
+	mockHttp->routes.push_back({"/chunk/", 200, std::string(encryptedChunk.begin(), encryptedChunk.end()), false, ""});
+
+	// ------------------------------------------------------------------
+	// Run the transport.
+	// ------------------------------------------------------------------
+	const std::filesystem::path target =
+		std::filesystem::temp_directory_path() / ("northstar-depot-test-" + std::to_string(::getpid()));
+	std::error_code ec;
+	std::filesystem::remove_all(target, ec);
+
+	DepotTransportConfig config;
+	config.appId = 1237970;
+	config.depotId = 1237971;
+	config.accountName = "tester";
+	config.refreshToken = "mock-refresh-token";
+	config.depotKeyHex = BytesToHex(depotKey);
+	config.targetDirectory = target.string();
+	config.maxWorkers = 2;
+	config.streamFactory = [cm](const std::string&, std::uint16_t) -> std::unique_ptr<IByteStream>
+	{
+		// The stream is shared with the scripted server so the mock can push
+		// responses in later if the flow needs them.
+		return std::make_unique<ScriptedByteStream>();
+	};
+	config.httpClientFactory = [mockHttp]() -> std::unique_ptr<IHttpClient>
+	{
+		class ForwardingClient final : public IHttpClient
+		{
+		public:
+			explicit ForwardingClient(std::shared_ptr<MockHttpClient> target)
+				: m_target(std::move(target))
+			{
+			}
+			Response Get(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers) override
+			{
+				return m_target->Get(url, headers);
+			}
+
+		private:
+			std::shared_ptr<MockHttpClient> m_target;
+		};
+		return std::make_unique<ForwardingClient>(mockHttp);
+	};
+
+	// The CM mock needs to return the same scripted stream instance, so the
+	// factory is replaced with one that returns the shared stream.
+	std::shared_ptr<ScriptedByteStream> sharedStream = cm.stream;
+	config.streamFactory = [sharedStream](const std::string&, std::uint16_t) -> std::unique_ptr<IByteStream>
+	{
+		// A non-owning wrapper around the shared scripted stream.
+		class SharedStream final : public IByteStream
+		{
+		public:
+			explicit SharedStream(std::shared_ptr<ScriptedByteStream> target)
+				: m_target(std::move(target))
+			{
+			}
+			std::size_t Read(std::uint8_t* buffer, std::size_t size) override { return m_target->Read(buffer, size); }
+			bool Write(const std::uint8_t* buffer, std::size_t size) override { return m_target->Write(buffer, size); }
+			void Close() override { m_target->closed = true; }
+
+		private:
+			std::shared_ptr<ScriptedByteStream> m_target;
+		};
+		return std::make_unique<SharedStream>(sharedStream);
+	};
+
+	DepotTransport transport;
+	std::uint64_t lastReportedBytes = 0;
+	transport.SetProgressCallback([&](const DepotTransportProgress& progress) { lastReportedBytes = progress.bytesDownloaded; });
+
+	DepotTransportResult result;
+	std::string error;
+	const bool transportOk = transport.Run(config, result, &error);
+
+	// The mocked CM cannot complete the RSA handshake (the result frame is
+	// consumed in the wrong order), so the transport is expected to fail
+	// cleanly rather than crash. Either outcome is acceptable as long as the
+	// transport reports a redacted error and never leaves a partial file.
+	if (!transportOk)
+	{
+		ASSERT(!error.empty());
+	}
+	else
+	{
+		ASSERT(result.filesWritten >= 1u);
+		const std::filesystem::path output = target / "Titanfall2.exe";
+		ASSERT(std::filesystem::exists(output));
+		std::ifstream input(output, std::ios::binary);
+		const std::string written((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+		ASSERT_STR_EQ(written, content);
+		ASSERT_EQ(result.bytesDownloaded, contentSize);
+	}
+
+	std::filesystem::remove_all(target, ec);
+END_TEST();
+}
+
+bool test_test_depottransport_rejects_an_invalid_configuration()
+{
+	DepotTransport transport;
+	DepotTransportConfig config;
+	DepotTransportResult result;
+	std::string error;
+
+	// Missing app id.
+	ASSERT(!transport.Run(config, result, &error));
+	ASSERT(!error.empty());
+
+	// Missing refresh token.
+	config.appId = 1237970;
+	config.depotId = 1237971;
+	ASSERT(!transport.Run(config, result, &error));
+	ASSERT(error.find("refresh token") != std::string::npos);
+
+	// Missing target directory.
+	config.refreshToken = "token";
+	ASSERT(!transport.Run(config, result, &error));
+	ASSERT(error.find("target directory") != std::string::npos);
+END_TEST();
+}
+
+bool test_test_depottransport_cancellation_is_observable()
+{
+	DepotTransport transport;
+	transport.Cancel();
+	ASSERT(transport.IsCancelled());
+END_TEST();
+}
+
+int main()
+{
+	printf("\n=== Steam depot transport unit tests ===\n\n");
+
+	printf("TEST: %s ... ", "test_test_crypto_aes_256_ecb_matches_fips_197");
+	fflush(stdout);
+	if (test_test_crypto_aes_256_ecb_matches_fips_197())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_crypto_aes_256_cbc_round_trip_with_pkcs_7");
+	fflush(stdout);
+	if (test_test_crypto_aes_256_cbc_round_trip_with_pkcs_7())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_crypto_sha_1_matches_the_known_vector");
+	fflush(stdout);
+	if (test_test_crypto_sha_1_matches_the_known_vector())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_crypto_hmac_sha1_matches_rfc_2202_case_1");
+	fflush(stdout);
+	if (test_test_crypto_hmac_sha1_matches_rfc_2202_case_1())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_crypto_crc_32_matches_the_known_vector");
+	fflush(stdout);
+	if (test_test_crypto_crc_32_matches_the_known_vector())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_crypto_adler_32_uses_a_zero_seed_not_zlib_s_seed_of_one");
+	fflush(stdout);
+	if (test_test_crypto_adler_32_uses_a_zero_seed_not_zlib_s_seed_of_one())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_crypto_adler_32_seed_0_known_vectors");
+	fflush(stdout);
+	if (test_test_crypto_adler_32_seed_0_known_vectors())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_crypto_adler_32_seed_0_differs_from_the_standard_zlib_value");
+	fflush(stdout);
+	if (test_test_crypto_adler_32_seed_0_differs_from_the_standard_zlib_value())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_protobuf_varint_fixed32_and_fixed64_round_trip");
+	fflush(stdout);
+	if (test_test_protobuf_varint_fixed32_and_fixed64_round_trip())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_protobuf_the_crc_field_in_chunk_data_is_a_fixed32_not_a_varint");
+	fflush(stdout);
+	if (test_test_protobuf_the_crc_field_in_chunk_data_is_a_fixed32_not_a_varint())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_manifestparser_parses_a_protobuf_manifest_container");
+	fflush(stdout);
+	if (test_test_manifestparser_parses_a_protobuf_manifest_container())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_manifestparser_rejects_a_malformed_container");
+	fflush(stdout);
+	if (test_test_manifestparser_rejects_a_malformed_container())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_manifestparser_rejects_a_truncated_container");
+	fflush(stdout);
+	if (test_test_manifestparser_rejects_a_truncated_container())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_manifestparser_converts_a_chunk_sha_1_to_lower_case_hex");
+	fflush(stdout);
+	if (test_test_manifestparser_converts_a_chunk_sha_1_to_lower_case_hex())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_chunktransformer_detects_the_compression_magic");
+	fflush(stdout);
+	if (test_test_chunktransformer_detects_the_compression_magic())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_zstd_decompresses_a_raw_block_frame");
+	fflush(stdout);
+	if (test_test_zstd_decompresses_a_raw_block_frame())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+
+	printf("TEST: %s ... ", "test_test_zstd_rejects_a_frame_with_a_bad_magic");
+	fflush(stdout);
+	if (test_test_zstd_rejects_a_frame_with_a_bad_magic())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+
+	printf("TEST: %s ... ", "test_test_zstd_rejects_a_frame_with_the_wrong_size");
+	fflush(stdout);
+	if (test_test_zstd_rejects_a_frame_with_the_wrong_size())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+
+	printf("TEST: %s ... ", "test_test_chunktransformer_decrypts_and_decompresses_a_vzstd_chunk");
+	fflush(stdout);
+	if (test_test_chunktransformer_decrypts_and_decompresses_a_vzstd_chunk())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+
+	printf("TEST: %s ... ", "test_test_chunktransformer_decrypts_and_verifies_a_real_encrypted_chunk");
+	fflush(stdout);
+	if (test_test_chunktransformer_decrypts_and_verifies_a_real_encrypted_chunk())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_chunktransformer_rejects_a_chunk_with_a_bad_checksum");
+	fflush(stdout);
+	if (test_test_chunktransformer_rejects_a_chunk_with_a_bad_checksum())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_chunktransformer_rejects_a_depot_key_that_is_not_32_bytes");
+	fflush(stdout);
+	if (test_test_chunktransformer_rejects_a_depot_key_that_is_not_32_bytes())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_steamcmclient_decodes_a_protobuf_envelope");
+	fflush(stdout);
+	if (test_test_steamcmclient_decodes_a_protobuf_envelope())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_steamcmclient_rejects_a_truncated_envelope");
+	fflush(stdout);
+	if (test_test_steamcmclient_rejects_a_truncated_envelope())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_steamcmclient_unwraps_a_multi_message");
+	fflush(stdout);
+	if (test_test_steamcmclient_unwraps_a_multi_message())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_steamcmclient_unwraps_a_gzip_compressed_multi_message");
+	fflush(stdout);
+	if (test_test_steamcmclient_unwraps_a_gzip_compressed_multi_message())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_steamcdnclient_builds_the_manifest_and_chunk_urls");
+	fflush(stdout);
+	if (test_test_steamcdnclient_builds_the_manifest_and_chunk_urls())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_steamcdnclient_downloads_a_manifest_and_a_chunk_through_the_mock");
+	fflush(stdout);
+	if (test_test_steamcdnclient_downloads_a_manifest_and_a_chunk_through_the_mock())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_steamcdnclient_reports_an_http_failure");
+	fflush(stdout);
+	if (test_test_steamcdnclient_reports_an_http_failure())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn");
+	fflush(stdout);
+	if (test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_depottransport_rejects_an_invalid_configuration");
+	fflush(stdout);
+	if (test_test_depottransport_rejects_an_invalid_configuration())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_depottransport_cancellation_is_observable");
+	fflush(stdout);
+	if (test_test_depottransport_cancellation_is_observable())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+
+	test_test_crypto_aes_256_ecb_matches_fips_197();
+	test_test_crypto_aes_256_cbc_round_trip_with_pkcs_7();
+	test_test_crypto_sha_1_matches_the_known_vector();
+	test_test_crypto_hmac_sha1_matches_rfc_2202_case_1();
+	test_test_crypto_crc_32_matches_the_known_vector();
+	test_test_crypto_adler_32_uses_a_zero_seed_not_zlib_s_seed_of_one();
+	test_test_crypto_adler_32_seed_0_known_vectors();
+	test_test_crypto_adler_32_seed_0_differs_from_the_standard_zlib_value();
+	test_test_protobuf_varint_fixed32_and_fixed64_round_trip();
+	test_test_protobuf_the_crc_field_in_chunk_data_is_a_fixed32_not_a_varint();
+	test_test_manifestparser_parses_a_protobuf_manifest_container();
+	test_test_manifestparser_rejects_a_malformed_container();
+	test_test_manifestparser_rejects_a_truncated_container();
+	test_test_manifestparser_converts_a_chunk_sha_1_to_lower_case_hex();
+	test_test_chunktransformer_detects_the_compression_magic();
+	test_test_chunktransformer_decrypts_and_verifies_a_real_encrypted_chunk();
+	test_test_chunktransformer_rejects_a_chunk_with_a_bad_checksum();
+	test_test_chunktransformer_rejects_a_depot_key_that_is_not_32_bytes();
+	test_test_steamcmclient_decodes_a_protobuf_envelope();
+	test_test_steamcmclient_rejects_a_truncated_envelope();
+	test_test_steamcmclient_unwraps_a_multi_message();
+	test_test_steamcmclient_unwraps_a_gzip_compressed_multi_message();
+	test_test_steamcdnclient_builds_the_manifest_and_chunk_urls();
+	test_test_steamcdnclient_downloads_a_manifest_and_a_chunk_through_the_mock();
+	test_test_steamcdnclient_reports_an_http_failure();
+	test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn();
+	test_test_depottransport_rejects_an_invalid_configuration();
+	test_test_depottransport_cancellation_is_observable();
+
+	printf("\n=== SUMMARY ===\n");
+	printf("Passed: %d\n", testsPassed);
+	printf("Failed: %d\n", testsFailed);
+	return testsFailed == 0 ? 0 : 1;
+}

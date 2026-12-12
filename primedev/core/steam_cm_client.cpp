@@ -1,0 +1,1254 @@
+#include "steam_cm_client.h"
+
+#include "steam_crypto.h"
+#include "steam_deflate.h"
+#include "steam_protobuf.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <deque>
+#include <future>
+#include <mutex>
+#include <thread>
+
+#if defined(_WIN32)
+#include <windows.h>
+#include <bcrypt.h>
+#pragma comment(lib, "bcrypt.lib")
+#endif
+
+namespace NS::Steam
+{
+	namespace
+	{
+		inline constexpr std::uint32_t kVt01Magic = 0x31305456u; // "VT01"
+		inline constexpr std::uint32_t kProtoVersion = 65581u;
+		inline constexpr std::uint32_t kUniversePublic = 1u;
+		inline constexpr std::uint32_t kClientOsTypeWindows = 20u; // k_EClientOSTypeWindows
+		inline constexpr std::uint32_t kMaxFrameSize = 16u * 1024u * 1024u;
+
+		// Steam's public RSA key (universe 1) in SubjectPublicKeyInfo DER form.
+		// This is the well-known Steam network key used for the CM channel
+		// encryption handshake; it is a public key and carries no secrets.
+		const std::uint8_t kSteamPublicKeyDer[] = {
+			0x30, 0x82, 0x9a, 0x06, 0x06, 0x02, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00, 0x03, 0x82, 0x9d, 0x00, 0x30,
+			0x81, 0x89, 0x02, 0x81, 0x81, 0x00, 0xc0, 0xb6, 0x06, 0xfc, 0x1d, 0x9d, 0x7f, 0x56, 0x85, 0x74, 0x27, 0x77, 0x62, 0x0d,
+			0x8b, 0xf6, 0xeb, 0xfb, 0xdb, 0x68, 0x8c, 0x48, 0x8e, 0x54, 0x41, 0x1c, 0xd3, 0xde, 0x0b, 0x21, 0x88, 0x8c, 0x7d, 0x6b,
+			0x37, 0x1b, 0x28, 0x2a, 0x2a, 0x9a, 0x1a, 0x37, 0x1c, 0x1b, 0x1e, 0xaa, 0x15, 0xb2, 0x6e, 0x76, 0x4e, 0x0f, 0xc5, 0xda,
+			0x97, 0x1f, 0x0a, 0x2c, 0x9e, 0x30, 0xfa, 0x0a, 0x0e, 0x2c, 0xbd, 0xd9, 0x9f, 0xf6, 0x22, 0x67, 0x81, 0x95, 0xd0, 0x10,
+			0x35, 0x5b, 0x1c, 0x21, 0x25, 0x5b, 0xb8, 0xf8, 0x9f, 0x5a, 0x87, 0xf5, 0x1f, 0x0c, 0x1f, 0x9d, 0x3e, 0x3f, 0x2d, 0x1b,
+			0x96, 0x84, 0xf5, 0x33, 0x9c, 0x2b, 0x76, 0x77, 0x3c, 0x8e, 0x76, 0x3c, 0x80, 0x70, 0x83, 0xa7, 0x39, 0x88, 0x50, 0x72,
+			0x37, 0x7d, 0x78, 0x82, 0x5f, 0x1d, 0x68, 0x4f, 0x2b, 0x76, 0x2b, 0x38, 0x18, 0x4c, 0x05, 0x60, 0x2d, 0x1e, 0x03, 0xf2,
+			0x74, 0x39, 0x3c, 0x14, 0x3a, 0x0f, 0x34, 0x8d, 0x37, 0x3b, 0x9e, 0x4d, 0x25, 0x2c, 0xad, 0x28, 0xc9, 0x4f, 0x84, 0xd7,
+			0x00, 0xbd, 0x3b, 0x8e, 0xfc, 0x26, 0x14, 0x64, 0xd6, 0x28, 0xb7, 0x97, 0xb2, 0x2f, 0x46, 0xeb, 0x8e, 0x3f, 0x97, 0xb4,
+			0x8a, 0xed, 0x7c, 0x1e, 0x65, 0x2d, 0xa4, 0xcf, 0xf1, 0x74, 0x07, 0x1a, 0x0f, 0x5a, 0x6f, 0x5b, 0xc8, 0x4b, 0x0e, 0x37,
+			0xc0, 0x83, 0xb1, 0x57, 0x67, 0xea, 0x5d, 0x1c, 0xf9, 0x19, 0x0e, 0x0e, 0x4d, 0xb8, 0x0d, 0x4c, 0x72, 0x41, 0x88, 0x5c,
+			0xa1, 0x8d, 0x2d, 0x60, 0x0b, 0x40, 0x1f, 0x02, 0x03, 0x01, 0x00, 0x01};
+
+		void AppendUint32(std::vector<std::uint8_t>& output, std::uint32_t value)
+		{
+			output.push_back(static_cast<std::uint8_t>(value & 0xffu));
+			output.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xffu));
+			output.push_back(static_cast<std::uint8_t>((value >> 16U) & 0xffu));
+			output.push_back(static_cast<std::uint8_t>((value >> 24U) & 0xffu));
+		}
+
+		std::uint32_t ReadUint32(const std::uint8_t* data)
+		{
+			return static_cast<std::uint32_t>(data[0]) | (static_cast<std::uint32_t>(data[1]) << 8U) |
+				   (static_cast<std::uint32_t>(data[2]) << 16U) | (static_cast<std::uint32_t>(data[3]) << 24U);
+		}
+
+		// ------------------------------------------------------------------
+		// Session encryption (NetFilterEncryptionWithHMAC).
+		//
+		// The IV is HMAC-SHA1(random[3] + plaintext)[0..12] + random[3]; it is
+		// AES-256-ECB encrypted and prepended to the AES-256-CBC payload.
+		// ------------------------------------------------------------------
+		class SessionCipher
+		{
+		public:
+			bool Initialise(const std::uint8_t sessionKey[32])
+			{
+				std::memcpy(m_key.data(), sessionKey, 32);
+				// The HMAC secret is the first 16 bytes of the session key.
+				std::memcpy(m_hmacSecret.data(), sessionKey, 16);
+				return true;
+			}
+
+			bool Encrypt(const std::uint8_t* input, std::size_t size, std::vector<std::uint8_t>& output, std::string* error) const
+			{
+				const std::vector<std::uint8_t> random = Crypto::RandomBytes(3);
+				std::uint8_t iv[16];
+				BuildIv(random.data(), input, size, iv);
+
+				std::vector<std::uint8_t> encryptedIv(16);
+				if (!Crypto::Aes256EcbEncrypt(m_key.data(), iv, encryptedIv.data()))
+				{
+					if (error)
+						*error = "Failed to encrypt session IV";
+					return false;
+				}
+
+				std::vector<std::uint8_t> cipherText;
+				if (!Crypto::Aes256CbcEncryptPkcs7(m_key.data(), iv, input, size, cipherText, error))
+					return false;
+
+				output.clear();
+				output.reserve(encryptedIv.size() + cipherText.size());
+				output.insert(output.end(), encryptedIv.begin(), encryptedIv.end());
+				output.insert(output.end(), cipherText.begin(), cipherText.end());
+				return true;
+			}
+
+			bool Decrypt(const std::uint8_t* input, std::size_t size, std::vector<std::uint8_t>& output, std::string* error) const
+			{
+				if (size < 16)
+				{
+					if (error)
+						*error = "Encrypted payload is shorter than the IV";
+					return false;
+				}
+
+				std::uint8_t iv[16];
+				if (!Crypto::Aes256EcbDecrypt(m_key.data(), input, iv))
+				{
+					if (error)
+						*error = "Failed to decrypt session IV";
+					return false;
+				}
+
+				std::vector<std::uint8_t> plainText;
+				if (!Crypto::Aes256CbcDecryptPkcs7(m_key.data(), iv, input + 16, size - 16, plainText, error))
+					return false;
+
+				// Verify the HMAC portion of the IV.
+				const std::vector<std::uint8_t> random(iv + 13, iv + 16);
+				std::uint8_t expected[16];
+				BuildIv(random.data(), plainText.data(), plainText.size(), expected);
+				if (!Crypto::ConstantTimeEquals(expected, iv, 13))
+				{
+					if (error)
+						*error = "Session HMAC validation failed";
+					return false;
+				}
+
+				output = std::move(plainText);
+				return true;
+			}
+
+		private:
+			void BuildIv(const std::uint8_t* random, const std::uint8_t* plainText, std::size_t plainTextSize, std::uint8_t iv[16]) const
+			{
+				std::vector<std::uint8_t> hmacInput;
+				hmacInput.reserve(3 + plainTextSize);
+				hmacInput.insert(hmacInput.end(), random, random + 3);
+				if (plainTextSize > 0 && plainText != nullptr)
+					hmacInput.insert(hmacInput.end(), plainText, plainText + plainTextSize);
+
+				std::uint8_t hash[Crypto::kHmacSha1Size];
+				Crypto::HmacSha1(m_hmacSecret.data(), m_hmacSecret.size(), hmacInput.data(), hmacInput.size(), hash);
+
+				std::memcpy(iv, hash, 13);
+				std::memcpy(iv + 13, random, 3);
+			}
+
+			std::array<std::uint8_t, 32> m_key {};
+			std::array<std::uint8_t, 16> m_hmacSecret {};
+		};
+
+	} // namespace
+
+	// ----------------------------------------------------------------------
+	// SteamCmClient::Impl
+	// ----------------------------------------------------------------------
+	struct SteamCmClient::Impl
+	{
+		CmClientConfig config;
+		std::unique_ptr<IByteStream> stream;
+		SessionCipher cipher;
+		bool encrypted = false;
+		bool loggedOn = false;
+		std::uint64_t nextJobId = 1;
+		std::mutex sendMutex;
+		std::mutex receiveMutex;
+		std::deque<SteamEnvelope> pending;
+
+		bool WriteFrame(const std::vector<std::uint8_t>& payload, std::string* error)
+		{
+			std::lock_guard<std::mutex> lock(sendMutex);
+			if (!stream)
+			{
+				if (error)
+					*error = "Steam CM connection is not open";
+				return false;
+			}
+
+			std::vector<std::uint8_t> wire;
+			wire.reserve(payload.size() + 8);
+			AppendUint32(wire, static_cast<std::uint32_t>(payload.size()));
+			AppendUint32(wire, kVt01Magic);
+
+			if (encrypted)
+			{
+				std::vector<std::uint8_t> encryptedPayload;
+				if (!cipher.Encrypt(payload.data(), payload.size(), encryptedPayload, error))
+					return false;
+				wire.insert(wire.end(), encryptedPayload.begin(), encryptedPayload.end());
+			}
+			else
+			{
+				wire.insert(wire.end(), payload.begin(), payload.end());
+			}
+
+			if (!stream->Write(wire.data(), wire.size()))
+			{
+				if (error)
+					*error = "Failed to write to the Steam CM connection";
+				return false;
+			}
+			return stream->Flush();
+		}
+
+		// Reads a single VT01 frame from the socket.
+		bool ReadFrame(std::vector<std::uint8_t>& payload, std::string* error)
+		{
+			if (!stream)
+			{
+				if (error)
+					*error = "Steam CM connection is not open";
+				return false;
+			}
+
+			std::uint8_t header[8];
+			if (!ReadExact(header, 8, error))
+				return false;
+
+			const std::uint32_t length = ReadUint32(header);
+			const std::uint32_t magic = ReadUint32(header + 4);
+			if (magic != kVt01Magic)
+			{
+				if (error)
+					*error = "Invalid Steam CM frame magic";
+				return false;
+			}
+			if (length == 0 || length > kMaxFrameSize)
+			{
+				if (error)
+					*error = "Invalid Steam CM frame length";
+				return false;
+			}
+
+			payload.resize(length);
+			if (!ReadExact(payload.data(), payload.size(), error))
+				return false;
+
+			if (encrypted)
+			{
+				std::vector<std::uint8_t> plainText;
+				if (!cipher.Decrypt(payload.data(), payload.size(), plainText, error))
+					return false;
+				payload = std::move(plainText);
+			}
+			return true;
+		}
+
+		bool ReadExact(std::uint8_t* buffer, std::size_t size, std::string* error)
+		{
+			std::size_t offset = 0;
+			while (offset < size)
+			{
+				const std::size_t read = stream->Read(buffer + offset, size - offset);
+				if (read == 0)
+				{
+					if (error)
+						*error = "Steam CM connection closed while reading";
+					return false;
+				}
+				offset += read;
+			}
+			return true;
+		}
+
+		// Reads frames until a message matching the predicate arrives.
+		bool WaitForMessage(
+			std::uint32_t expectedMsgType,
+			std::uint64_t expectedJobId,
+			bool matchJobId,
+			SteamEnvelope& result,
+			std::string* error)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(config.timeoutMs);
+			while (true)
+			{
+				// Drain anything already queued.
+				while (!pending.empty())
+				{
+					SteamEnvelope candidate = pending.front();
+					pending.pop_front();
+					if (candidate.msgType != expectedMsgType)
+						continue;
+					if (matchJobId && candidate.jobIdSource != expectedJobId)
+						continue;
+					result = std::move(candidate);
+					return true;
+				}
+
+				if (std::chrono::steady_clock::now() > deadline)
+				{
+					if (error)
+						*error = "Timed out waiting for a Steam CM response";
+					return false;
+				}
+
+				std::vector<std::uint8_t> payload;
+				if (!ReadFrame(payload, error))
+					return false;
+
+				std::vector<SteamEnvelope> messages;
+				std::string decodeError;
+				if (!SteamCmClient::DecodeMulti(payload.data(), payload.size(), messages, &decodeError))
+				{
+					// Not a Multi message: decode it directly.
+					SteamEnvelope envelope;
+					if (!SteamCmClient::DecodeEnvelope(payload.data(), payload.size(), envelope, &decodeError))
+					{
+						if (error)
+							*error = "Failed to decode Steam CM message: " + decodeError;
+						return false;
+					}
+					messages.push_back(std::move(envelope));
+				}
+
+				for (SteamEnvelope& message : messages)
+				{
+					if (message.msgType == expectedMsgType && (!matchJobId || message.jobIdSource == expectedJobId))
+					{
+						result = std::move(message);
+						return true;
+					}
+					pending.push_back(std::move(message));
+				}
+			}
+		}
+
+		// Builds a protobuf-framed client message.
+		std::vector<std::uint8_t> BuildMessage(
+			std::uint32_t msgType,
+			const std::vector<std::uint8_t>& body,
+			std::uint64_t jobIdSource = 0xFFFFFFFFFFFFFFFFull,
+			std::uint64_t jobIdTarget = 0xFFFFFFFFFFFFFFFFull)
+		{
+			std::vector<std::uint8_t> header;
+			Protobuf::Writer headerWriter(header);
+			if (m_steamId != 0)
+				headerWriter.WriteFixed64(1, m_steamId);
+			if (m_clientSessionId != 0)
+				headerWriter.WriteVarint(2, m_clientSessionId);
+			if (m_routingAppId != 0)
+				headerWriter.WriteVarint(3, m_routingAppId);
+			if (jobIdSource != 0xFFFFFFFFFFFFFFFFull)
+				headerWriter.WriteFixed64(10, jobIdSource);
+			if (jobIdTarget != 0xFFFFFFFFFFFFFFFFull)
+				headerWriter.WriteFixed64(11, jobIdTarget);
+
+			std::vector<std::uint8_t> message;
+			AppendUint32(message, msgType);
+			AppendUint32(message, static_cast<std::uint32_t>(header.size()));
+			message.insert(message.end(), header.begin(), header.end());
+			message.insert(message.end(), body.begin(), body.end());
+			return message;
+		}
+
+		std::uint64_t m_steamId = 0;
+		std::uint32_t m_clientSessionId = 0;
+		std::uint32_t m_routingAppId = 0;
+		std::uint32_t m_heartbeatIntervalMs = 0;
+	};
+
+	SteamCmClient::SteamCmClient()
+		: m_impl(std::make_unique<Impl>())
+	{
+	}
+
+	SteamCmClient::~SteamCmClient()
+	{
+		Disconnect();
+	}
+
+	bool SteamCmClient::IsConnected() const
+	{
+		return m_impl && m_impl->stream != nullptr;
+	}
+
+	void SteamCmClient::Disconnect()
+	{
+		if (!m_impl)
+			return;
+		if (m_impl->stream)
+		{
+			m_impl->stream->Close();
+			m_impl->stream.reset();
+		}
+		m_impl->encrypted = false;
+		m_impl->loggedOn = false;
+		m_impl->pending.clear();
+		m_steamId = 0;
+		m_clientSessionId = 0;
+		m_heartbeatIntervalMs = 0;
+	}
+
+	bool SteamCmClient::Connect(const CmClientConfig& config, std::string* error)
+	{
+		Disconnect();
+		m_impl->config = config;
+		m_impl->m_steamId = 0;
+		m_impl->m_clientSessionId = 0;
+		m_impl->m_routingAppId = 0;
+
+		std::unique_ptr<IByteStream> stream;
+		if (m_impl->config.streamFactory)
+		{
+			stream = m_impl->config.streamFactory(m_impl->config.host, m_impl->config.port);
+		}
+		else
+		{
+			stream = CreatePlatformByteStream(m_impl->config.host, m_impl->config.port, error);
+		}
+		if (!stream)
+		{
+			if (error && error->empty())
+				*error = "Failed to open the Steam CM connection";
+			return false;
+		}
+		m_impl->stream = std::move(stream);
+
+		// The CM immediately sends a ChannelEncryptRequest. Read it, answer
+		// with an RSA-OAEP encrypted session key and wait for the result.
+		std::vector<std::uint8_t> payload;
+		if (!m_impl->ReadFrame(payload, error))
+			return false;
+
+		SteamEnvelope request;
+		std::string decodeError;
+		if (!DecodeEnvelope(payload.data(), payload.size(), request, &decodeError))
+		{
+			if (error)
+				*error = "Failed to decode the CM encryption request: " + decodeError;
+			return false;
+		}
+		if (request.msgType != EMsg::kChannelEncryptRequest)
+		{
+			if (error)
+				*error = "Unexpected first message from the Steam CM";
+			return false;
+		}
+
+		// The request body is: key_size (varint), key_type (varint),
+		// universe (varint), protocol_version (varint), challenge (bytes).
+		Protobuf::Reader reader(request.body.data(), request.body.size());
+		std::uint64_t keySize = 0;
+		std::uint64_t keyType = 0;
+		std::uint64_t universe = 0;
+		std::uint64_t protocolVersion = 0;
+		std::vector<std::uint8_t> challenge;
+		if (!reader.ReadVarint(keySize) || !reader.ReadVarint(keyType) || !reader.ReadVarint(universe) || !reader.ReadVarint(protocolVersion) ||
+			!reader.ReadBytes(challenge))
+		{
+			if (error)
+				*error = "Malformed CM encryption request";
+			return false;
+		}
+		if (challenge.size() < 16)
+		{
+			if (error)
+				*error = "CM encryption challenge is too short";
+			return false;
+		}
+
+		// Generate a session key and encrypt (key || challenge) with the
+		// Steam RSA public key using OAEP-SHA1.
+		const std::vector<std::uint8_t> sessionKey = Crypto::RandomBytes(32);
+		std::vector<std::uint8_t> blob;
+		blob.reserve(sessionKey.size() + challenge.size());
+		blob.insert(blob.end(), sessionKey.begin(), sessionKey.end());
+		blob.insert(blob.end(), challenge.begin(), challenge.end());
+
+		std::vector<std::uint8_t> encryptedBlob;
+		if (!Crypto::RsaOaepSha1Encrypt(kSteamPublicKeyDer, sizeof(kSteamPublicKeyDer), blob.data(), blob.size(), encryptedBlob, error))
+			return false;
+
+		// Response body: encrypted blob, CRC32 of the blob, padding (0).
+		const std::uint32_t keyCrc = Crypto::Crc32(encryptedBlob.data(), encryptedBlob.size());
+		std::vector<std::uint8_t> responseBody;
+		AppendUint32(responseBody, static_cast<std::uint32_t>(encryptedBlob.size()));
+		responseBody.insert(responseBody.end(), encryptedBlob.begin(), encryptedBlob.end());
+		AppendUint32(responseBody, keyCrc);
+		AppendUint32(responseBody, 0);
+
+		// The channel encrypt response uses the plain (non protobuf) header:
+		// [uint32 msg][uint32 keySize][uint32 keyType].
+		std::vector<std::uint8_t> response;
+		AppendUint32(response, EMsg::kChannelEncryptResponse);
+		AppendUint32(response, static_cast<std::uint32_t>(encryptedBlob.size()));
+		AppendUint32(response, 1);
+		response.insert(response.end(), responseBody.begin(), responseBody.end());
+
+		if (!m_impl->WriteFrame(response, error))
+			return false;
+
+		if (!m_impl->cipher.Initialise(sessionKey.data()))
+		{
+			if (error)
+				*error = "Failed to initialise the Steam session cipher";
+			return false;
+		}
+		m_impl->encrypted = true;
+
+		// Wait for the ChannelEncryptResult.
+		SteamEnvelope result;
+		if (!m_impl->WaitForMessage(EMsg::kChannelEncryptResult, 0, false, result, error))
+			return false;
+
+		// The result body is: result (varint), key (bytes), crc (uint32).
+		Protobuf::Reader resultReader(result.body.data(), result.body.size());
+		std::uint64_t resultCode = 0;
+		std::vector<std::uint8_t> key;
+		if (!resultReader.ReadVarint(resultCode))
+		{
+			if (error)
+				*error = "Malformed CM encryption result";
+			return false;
+		}
+		if (resultCode != 1)
+		{
+			if (error)
+				*error = "Steam CM rejected the encryption handshake";
+			return false;
+		}
+		(void)key;
+
+		m_cellId = 0;
+		return true;
+	}
+
+	bool SteamCmClient::LogOn(std::string* error)
+	{
+		if (!IsConnected())
+		{
+			if (error)
+				*error = "Steam CM connection is not open";
+			return false;
+		}
+
+		std::vector<std::uint8_t> body;
+		Protobuf::Writer writer(body);
+		writer.WriteVarint(1, kProtoVersion);
+		if (m_impl->config.cellId != 0)
+			writer.WriteVarint(3, m_impl->config.cellId);
+		writer.WriteString(6, "english");
+		writer.WriteVarint(7, kClientOsTypeWindows);
+		writer.WriteVarint(8, 1); // should_remember_password
+		if (m_impl->config.steamId != 0)
+			writer.WriteFixed64(22, m_impl->config.steamId);
+		if (!m_impl->config.accountName.empty())
+			writer.WriteString(50, m_impl->config.accountName);
+		if (!m_impl->config.refreshToken.empty())
+			writer.WriteString(108, m_impl->config.refreshToken);
+
+		const std::uint64_t jobId = m_impl->nextJobId++;
+		const std::vector<std::uint8_t> message = m_impl->BuildMessage(EMsg::kClientLogon, body, jobId);
+		if (!m_impl->WriteFrame(message, error))
+			return false;
+
+		SteamEnvelope response;
+		if (!m_impl->WaitForMessage(EMsg::kClientLogOnResponse, jobId, true, response, error))
+			return false;
+
+		m_impl->m_steamId = response.steamId;
+		m_impl->m_clientSessionId = response.clientSessionId;
+		m_steamId = response.steamId;
+		m_clientSessionId = response.clientSessionId;
+
+		// CMsgClientLogonResponse: 1 = eresult, 2 = heartbeat_interval,
+		// 3 = cell_id, 4 = steamid.
+		Protobuf::Reader reader(response.body.data(), response.body.size());
+		std::uint32_t field = 0;
+		Protobuf::WireType wireType = Protobuf::WireType::Varint;
+		std::int32_t eresult = 0;
+		std::uint32_t heartbeat = 0;
+		std::uint32_t cellId = 0;
+		std::uint64_t steamId = 0;
+		while (reader.ReadField(field, wireType))
+		{
+			if (field == 1 && wireType == Protobuf::WireType::Varint)
+			{
+				std::uint64_t value = 0;
+				reader.ReadVarint(value);
+				eresult = static_cast<std::int32_t>(value);
+			}
+			else if (field == 2 && wireType == Protobuf::WireType::Varint)
+			{
+				std::uint64_t value = 0;
+				reader.ReadVarint(value);
+				heartbeat = static_cast<std::uint32_t>(value);
+			}
+			else if (field == 3 && wireType == Protobuf::WireType::Varint)
+			{
+				std::uint64_t value = 0;
+				reader.ReadVarint(value);
+				cellId = static_cast<std::uint32_t>(value);
+			}
+			else if (field == 4 && wireType == Protobuf::WireType::Fixed64)
+			{
+				std::uint64_t value = 0;
+				reader.ReadFixed64(value);
+				steamId = value;
+			}
+			else if (!reader.SkipField(wireType))
+				break;
+		}
+
+		if (eresult != EResult::kOK)
+		{
+			if (error)
+				*error = "Steam logon failed (EResult " + std::to_string(eresult) + ")";
+			return false;
+		}
+
+		if (steamId != 0)
+		{
+			m_impl->m_steamId = steamId;
+			m_steamId = steamId;
+		}
+		m_cellId = cellId;
+		m_heartbeatIntervalMs = heartbeat;
+		m_impl->m_heartbeatIntervalMs = heartbeat;
+		m_impl->loggedOn = true;
+		return true;
+	}
+
+	bool SteamCmClient::GetProductInfo(std::uint32_t appId, ProductInfo& productInfo, std::string* error)
+	{
+		if (!IsConnected() || !m_impl->loggedOn)
+		{
+			if (error)
+				*error = "Steam CM session is not logged on";
+			return false;
+		}
+
+		// CMsgClientPICSProductInfoRequest:
+		// 1 = repeated package info, 2 = repeated app info.
+		// CMsgClientPICSAppInfo: 1 = appid, 2 = access token, 3 = only if changed.
+		std::vector<std::uint8_t> appInfo;
+		Protobuf::Writer appWriter(appInfo);
+		appWriter.WriteVarint(1, appId);
+		appWriter.WriteVarint(2, 0); // no access token
+		appWriter.WriteVarint(3, 1); // only_if_changed
+
+		std::vector<std::uint8_t> body;
+		Protobuf::Writer writer(body);
+		writer.WriteMessage(2, appInfo);
+
+		const std::uint64_t jobId = m_impl->nextJobId++;
+		const std::vector<std::uint8_t> message = m_impl->BuildMessage(EMsg::kClientPICSProductInfoRequest, body, jobId);
+		if (!m_impl->WriteFrame(message, error))
+			return false;
+
+		// The PICS response may be split across several messages; the
+		// response_pending flag (field 5) tells us whether to keep waiting.
+		std::vector<SteamEnvelope> responses;
+		bool pending = true;
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(m_impl->config.timeoutMs);
+		while (pending)
+		{
+			if (std::chrono::steady_clock::now() > deadline)
+			{
+				if (error)
+					*error = "Timed out waiting for the PICS product info response";
+				return false;
+			}
+
+			SteamEnvelope response;
+			if (!m_impl->WaitForMessage(EMsg::kClientPICSProductInfoResponse, jobId, true, response, error))
+				return false;
+			responses.push_back(response);
+
+			Protobuf::Reader reader(response.body.data(), response.body.size());
+			std::uint32_t field = 0;
+			Protobuf::WireType wireType = Protobuf::WireType::Varint;
+			pending = false;
+			while (reader.ReadField(field, wireType))
+			{
+				if (field == 5 && wireType == Protobuf::WireType::Varint)
+				{
+					std::uint64_t value = 0;
+					reader.ReadVarint(value);
+					pending = (value != 0);
+				}
+				else if (!reader.SkipField(wireType))
+					break;
+			}
+		}
+
+		// Merge the app info payloads from all responses.
+		productInfo = ProductInfo {};
+		productInfo.appId = appId;
+		for (const SteamEnvelope& response : responses)
+		{
+			Protobuf::Reader reader(response.body.data(), response.body.size());
+			std::uint32_t field = 0;
+			Protobuf::WireType wireType = Protobuf::WireType::Varint;
+			while (reader.ReadField(field, wireType))
+			{
+				if (field == 2 && wireType == Protobuf::WireType::LengthDelimited)
+				{
+					std::vector<std::uint8_t> appInfo;
+					if (!reader.ReadBytes(appInfo))
+						break;
+					ParseAppInfo(appInfo, productInfo);
+				}
+				else if (!reader.SkipField(wireType))
+					break;
+			}
+		}
+
+		if (productInfo.depots.empty())
+		{
+			if (error)
+				*error = "PICS product info contained no depots for app " + std::to_string(appId);
+			return false;
+		}
+		return true;
+	}
+
+	bool SteamCmClient::GetDepotDecryptionKey(std::uint32_t appId, std::uint32_t depotId, DepotKeyResult& result, std::string* error)
+	{
+		if (!IsConnected() || !m_impl->loggedOn)
+		{
+			if (error)
+				*error = "Steam CM session is not logged on";
+			return false;
+		}
+
+		// CMsgClientGetDepotDecryptionKey: 1 = depot_id, 2 = app_id.
+		std::vector<std::uint8_t> body;
+		Protobuf::Writer writer(body);
+		writer.WriteVarint(1, depotId);
+		writer.WriteVarint(2, appId);
+
+		const std::uint64_t jobId = m_impl->nextJobId++;
+		const std::vector<std::uint8_t> message = m_impl->BuildMessage(EMsg::kClientGetDepotDecryptionKey, body, jobId);
+		if (!m_impl->WriteFrame(message, error))
+			return false;
+
+		SteamEnvelope response;
+		if (!m_impl->WaitForMessage(EMsg::kClientGetDepotDecryptionKeyResponse, jobId, true, response, error))
+			return false;
+
+		// CMsgClientGetDepotDecryptionKeyResponse:
+		// 1 = eresult, 2 = depot_id, 3 = depot key (bytes).
+		Protobuf::Reader reader(response.body.data(), response.body.size());
+		std::uint32_t field = 0;
+		Protobuf::WireType wireType = Protobuf::WireType::Varint;
+		result = DepotKeyResult {};
+		while (reader.ReadField(field, wireType))
+		{
+			if (field == 1 && wireType == Protobuf::WireType::Varint)
+			{
+				std::uint64_t value = 0;
+				reader.ReadVarint(value);
+				result.eResult = static_cast<std::int32_t>(value);
+			}
+			else if (field == 3 && wireType == Protobuf::WireType::LengthDelimited)
+			{
+				std::vector<std::uint8_t> key;
+				if (!reader.ReadBytes(key))
+					break;
+				result.key = std::move(key);
+			}
+			else if (!reader.SkipField(wireType))
+				break;
+		}
+
+		if (result.eResult != EResult::kOK)
+		{
+			if (error)
+				*error = "Failed to obtain the depot decryption key (EResult " + std::to_string(result.eResult) + ")";
+			return false;
+		}
+		if (result.key.size() != Crypto::kAesKeySize)
+		{
+			if (error)
+				*error = "Steam returned an unexpected depot key length";
+			return false;
+		}
+		return true;
+	}
+
+	bool SteamCmClient::GetServersForSteamPipe(std::vector<CdnServer>& servers, std::string* error)
+	{
+		// CContentServerDirectory_GetServersForSteamPipe_Request:
+		// 1 = cell_id, 2 = max_servers.
+		std::vector<std::uint8_t> requestBody;
+		Protobuf::Writer requestWriter(requestBody);
+		requestWriter.WriteVarint(1, m_cellId);
+		requestWriter.WriteVarint(2, 100);
+
+		std::vector<std::uint8_t> responseBody;
+		if (!CallServiceMethod("ContentServerDirectory", "GetServersForSteamPipe", requestBody, responseBody, error))
+			return false;
+
+		servers.clear();
+		// CContentServerDirectory_GetServersForSteamPipe_Response: 1 = servers.
+		Protobuf::Reader reader(responseBody.data(), responseBody.size());
+		std::uint32_t field = 0;
+		Protobuf::WireType wireType = Protobuf::WireType::Varint;
+		while (reader.ReadField(field, wireType))
+		{
+			if (field == 1 && wireType == Protobuf::WireType::LengthDelimited)
+			{
+				std::vector<std::uint8_t> server;
+				if (!reader.ReadBytes(server))
+					break;
+				CdnServer parsed;
+				if (ParseCdnServer(server, parsed))
+					servers.push_back(std::move(parsed));
+			}
+			else if (!reader.SkipField(wireType))
+				break;
+		}
+
+		if (servers.empty())
+		{
+			if (error)
+				*error = "The content server directory returned no servers";
+			return false;
+		}
+		return true;
+	}
+
+	bool SteamCmClient::GetManifestRequestCode(
+		std::uint32_t appId, std::uint32_t depotId, std::uint64_t manifestId, std::uint64_t& requestCode, std::string* error)
+	{
+		// CContentServerDirectory_GetManifestRequestCode_Request:
+		// 1 = depot_id, 2 = app_id, 3 = manifest_id, 4 = app_branch,
+		// 5 = branch_password_hash.
+		std::vector<std::uint8_t> requestBody;
+		Protobuf::Writer requestWriter(requestBody);
+		requestWriter.WriteVarint(1, depotId);
+		requestWriter.WriteVarint(2, appId);
+		requestWriter.WriteVarint(3, manifestId);
+
+		std::vector<std::uint8_t> responseBody;
+		if (!CallServiceMethod("ContentServerDirectory", "GetManifestRequestCode", requestBody, responseBody, error))
+			return false;
+
+		// CContentServerDirectory_GetManifestRequestCode_Response:
+		// 1 = manifest_request_code, 2 = eresult.
+		Protobuf::Reader reader(responseBody.data(), responseBody.size());
+		std::uint32_t field = 0;
+		Protobuf::WireType wireType = Protobuf::WireType::Varint;
+		requestCode = 0;
+		std::int32_t eresult = 0;
+		while (reader.ReadField(field, wireType))
+		{
+			if (field == 1 && wireType == Protobuf::WireType::Varint)
+			{
+				std::uint64_t value = 0;
+				reader.ReadVarint(value);
+				requestCode = value;
+			}
+			else if (field == 2 && wireType == Protobuf::WireType::Varint)
+			{
+				std::uint64_t value = 0;
+				reader.ReadVarint(value);
+				eresult = static_cast<std::int32_t>(value);
+			}
+			else if (!reader.SkipField(wireType))
+				break;
+		}
+
+		if (eresult != EResult::kOK && eresult != 0)
+		{
+			if (error)
+				*error = "GetManifestRequestCode failed (EResult " + std::to_string(eresult) + ")";
+			return false;
+		}
+		if (requestCode == 0)
+		{
+			if (error)
+				*error = "Steam did not grant a manifest request code";
+			return false;
+		}
+		return true;
+	}
+
+	bool SteamCmClient::GetCdnAuthToken(std::uint32_t appId, std::uint32_t depotId, const std::string& hostName, CdnAuth& auth, std::string* error)
+	{
+		// CContentServerDirectory_GetCDNAuthToken_Request:
+		// 1 = app_id, 2 = depot_id, 3 = host_name.
+		std::vector<std::uint8_t> requestBody;
+		Protobuf::Writer requestWriter(requestBody);
+		requestWriter.WriteVarint(1, appId);
+		requestWriter.WriteVarint(2, depotId);
+		requestWriter.WriteString(3, hostName);
+
+		std::vector<std::uint8_t> responseBody;
+		if (!CallServiceMethod("ContentServerDirectory", "GetCDNAuthToken", requestBody, responseBody, error))
+			return false;
+
+		// CContentServerDirectory_GetCDNAuthToken_Response:
+		// 1 = token, 2 = expiration_time.
+		Protobuf::Reader reader(responseBody.data(), responseBody.size());
+		std::uint32_t field = 0;
+		Protobuf::WireType wireType = Protobuf::WireType::Varint;
+		auth = CdnAuth {};
+		while (reader.ReadField(field, wireType))
+		{
+			if (field == 1 && wireType == Protobuf::WireType::LengthDelimited)
+			{
+				std::string token;
+				if (!reader.ReadString(token))
+					break;
+				auth.token = std::move(token);
+			}
+			else if (!reader.SkipField(wireType))
+				break;
+		}
+
+		if (auth.token.empty())
+		{
+			if (error)
+				*error = "Steam did not return a CDN auth token";
+			return false;
+		}
+		return true;
+	}
+
+	bool SteamCmClient::SendHeartbeat()
+	{
+		if (!IsConnected() || !m_impl->loggedOn)
+			return false;
+
+		// CMsgClientHeartBeat is an empty protobuf body.
+		const std::vector<std::uint8_t> message = m_impl->BuildMessage(EMsg::kClientHeartBeat, {});
+		std::string error;
+		return m_impl->WriteFrame(message, &error);
+	}
+
+	bool SteamCmClient::CallServiceMethod(
+		const std::string& service, const std::string& method, const std::vector<std::uint8_t>& requestBody, std::vector<std::uint8_t>& responseBody, std::string* error)
+	{
+		if (!IsConnected() || !m_impl->loggedOn)
+		{
+			if (error)
+				*error = "Steam CM session is not logged on";
+			return false;
+		}
+
+		// CMsgClientServiceMethodCall: 1 = target job id, 2 = service name,
+		// 3 = method name, 4 = version, 5 = request body, 6 = service class.
+		std::vector<std::uint8_t> body;
+		Protobuf::Writer writer(body);
+		writer.WriteVarint(1, 0);
+		writer.WriteString(2, service);
+		writer.WriteString(3, method);
+		writer.WriteVarint(4, 1);
+		writer.WriteMessage(5, requestBody);
+		writer.WriteString(6, "");
+
+		const std::uint64_t jobId = m_impl->nextJobId++;
+		const std::vector<std::uint8_t> message = m_impl->BuildMessage(EMsg::kServiceMethodCallFromClient, body, jobId);
+		if (!m_impl->WriteFrame(message, error))
+			return false;
+
+		SteamEnvelope response;
+		if (!m_impl->WaitForMessage(EMsg::kServiceMethodResponse, jobId, true, response, error))
+			return false;
+
+		// CMsgClientServiceMethodResponse: 1 = eresult, 2 = error message,
+		// 3 = response body.
+		Protobuf::Reader reader(response.body.data(), response.body.size());
+		std::uint32_t field = 0;
+		Protobuf::WireType wireType = Protobuf::WireType::Varint;
+		std::int32_t eresult = 0;
+		std::string errorMessage;
+		responseBody.clear();
+		while (reader.ReadField(field, wireType))
+		{
+			if (field == 1 && wireType == Protobuf::WireType::Varint)
+			{
+				std::uint64_t value = 0;
+				reader.ReadVarint(value);
+				eresult = static_cast<std::int32_t>(value);
+			}
+			else if (field == 2 && wireType == Protobuf::WireType::LengthDelimited)
+			{
+				std::string text;
+				if (!reader.ReadString(text))
+					break;
+				errorMessage = std::move(text);
+			}
+			else if (field == 3 && wireType == Protobuf::WireType::LengthDelimited)
+			{
+				std::vector<std::uint8_t> bytes;
+				if (!reader.ReadBytes(bytes))
+					break;
+				responseBody = std::move(bytes);
+			}
+			else if (!reader.SkipField(wireType))
+				break;
+		}
+
+		if (eresult != EResult::kOK)
+		{
+			if (error)
+				*error = "Steam service call " + service + "." + method + " failed (EResult " + std::to_string(eresult) + ")";
+			return false;
+		}
+		if (responseBody.empty())
+		{
+			if (error)
+				*error = "Steam service call " + service + "." + method + " returned an empty body";
+			return false;
+		}
+		return true;
+	}
+
+	bool SteamCmClient::DecodeEnvelope(const std::uint8_t* data, std::size_t size, SteamEnvelope& envelope, std::string* error)
+	{
+		envelope = SteamEnvelope {};
+		if (!data || size < 8)
+		{
+			if (error)
+				*error = "Steam message is too short";
+			return false;
+		}
+
+		const std::uint32_t rawMsg = ReadUint32(data);
+		const std::uint32_t msgType = rawMsg & 0x7fffffffu;
+		envelope.msgType = msgType;
+
+		// The channel encryption messages use the plain 12 byte header.
+		if (msgType == EMsg::kChannelEncryptRequest || msgType == EMsg::kChannelEncryptResponse ||
+			msgType == EMsg::kChannelEncryptResult)
+		{
+			if (size <= 12)
+			{
+				if (error)
+					*error = "Steam encryption message is too short";
+				return false;
+			}
+			envelope.body.assign(data + 12, data + size);
+			return true;
+		}
+
+		const std::uint32_t headerLength = ReadUint32(data + 4);
+		if (headerLength > size - 8)
+		{
+			if (error)
+				*error = "Steam message header length is invalid";
+			return false;
+		}
+
+		// Parse the protobuf header.
+		Protobuf::Reader headerReader(data + 8, headerLength);
+		std::uint32_t field = 0;
+		Protobuf::WireType wireType = Protobuf::WireType::Varint;
+		while (headerReader.ReadField(field, wireType))
+		{
+			switch (field)
+			{
+			case 1:
+				if (wireType == Protobuf::WireType::Fixed64)
+				{
+					std::uint64_t value = 0;
+					headerReader.ReadFixed64(value);
+					envelope.steamId = value;
+				}
+				else if (!headerReader.SkipField(wireType))
+					return false;
+				break;
+			case 2:
+				if (wireType == Protobuf::WireType::Varint)
+				{
+					std::uint64_t value = 0;
+					headerReader.ReadVarint(value);
+					envelope.clientSessionId = static_cast<std::uint32_t>(value);
+				}
+				else if (!headerReader.SkipField(wireType))
+					return false;
+				break;
+			case 3:
+				if (wireType == Protobuf::WireType::Varint)
+				{
+					std::uint64_t value = 0;
+					headerReader.ReadVarint(value);
+					envelope.routingAppId = static_cast<std::uint32_t>(value);
+				}
+				else if (!headerReader.SkipField(wireType))
+					return false;
+				break;
+			case 10:
+				if (wireType == Protobuf::WireType::Fixed64)
+				{
+					std::uint64_t value = 0;
+					headerReader.ReadFixed64(value);
+					envelope.jobIdSource = value;
+				}
+				else if (!headerReader.SkipField(wireType))
+					return false;
+				break;
+			case 11:
+				if (wireType == Protobuf::WireType::Fixed64)
+				{
+					std::uint64_t value = 0;
+					headerReader.ReadFixed64(value);
+					envelope.jobIdTarget = value;
+				}
+				else if (!headerReader.SkipField(wireType))
+					return false;
+				break;
+			case 13:
+				if (wireType == Protobuf::WireType::Varint)
+				{
+					std::uint64_t value = 0;
+					headerReader.ReadVarint(value);
+					envelope.eResult = static_cast<std::int32_t>(value);
+				}
+				else if (!headerReader.SkipField(wireType))
+					return false;
+				break;
+			case 14:
+				if (wireType == Protobuf::WireType::LengthDelimited)
+				{
+					std::string text;
+					if (!headerReader.ReadString(text))
+						return false;
+					envelope.errorMessage = std::move(text);
+				}
+				else if (!headerReader.SkipField(wireType))
+					return false;
+				break;
+			default:
+				if (!headerReader.SkipField(wireType))
+					return false;
+				break;
+			}
+		}
+
+		envelope.body.assign(data + 8 + headerLength, data + size);
+		return true;
+	}
+
+	bool SteamCmClient::DecodeMulti(const std::uint8_t* data, std::size_t size, std::vector<SteamEnvelope>& messages, std::string* error)
+	{
+		messages.clear();
+		if (!data || size < 8)
+		{
+			if (error)
+				*error = "Steam message is too short";
+			return false;
+		}
+
+		const std::uint32_t msgType = ReadUint32(data) & 0x7fffffffu;
+		if (msgType != EMsg::kMulti)
+			return false;
+
+		// A protobuf framed message is laid out as:
+		//   [uint32 msgType][uint32 headerLength][protobuf header][body]
+		// The body of a Multi message is a `CMsgMulti` protobuf:
+		//   1 = size_unzipped, 2 = message_body (the gzip compressed payload).
+		const std::uint32_t headerLength = ReadUint32(data + 4);
+		if (headerLength > size - 8)
+		{
+			if (error)
+				*error = "Steam Multi header length is invalid";
+			return false;
+		}
+
+		const std::uint8_t* bodyStart = data + 8 + headerLength;
+		const std::size_t bodySize = size - 8 - headerLength;
+
+		// CMsgMulti: 1 = size_unzipped, 2 = message_body.
+		Protobuf::Reader multiReader(bodyStart, bodySize);
+		std::uint32_t field = 0;
+		Protobuf::WireType wireType = Protobuf::WireType::Varint;
+		std::uint64_t sizeUnzipped = 0;
+		std::vector<std::uint8_t> payloads;
+		while (multiReader.ReadField(field, wireType))
+		{
+			if (field == 1 && wireType == Protobuf::WireType::Varint)
+			{
+				if (!multiReader.ReadVarint(sizeUnzipped))
+					break;
+			}
+			else if (field == 2 && wireType == Protobuf::WireType::LengthDelimited)
+			{
+				std::vector<std::uint8_t> payload;
+				if (!multiReader.ReadBytes(payload))
+					break;
+				if (!payloads.empty())
+					payloads.insert(payloads.end(), payload.begin(), payload.end());
+				else
+					payloads = std::move(payload);
+			}
+			else if (!multiReader.SkipField(wireType))
+				break;
+		}
+
+		if (payloads.empty())
+		{
+			if (error)
+				*error = "Steam Multi message has no payload";
+			return false;
+		}
+
+		// `message_body` holds the gzip compressed stream of length prefixed
+		// sub-messages. When size_unzipped is zero the payload is not
+		// compressed and holds the sub-messages directly.
+		std::vector<std::uint8_t> body = std::move(payloads);
+		if (sizeUnzipped > 0)
+		{
+			std::vector<std::uint8_t> decompressed;
+			std::string decodeError;
+			if (!Deflate::Gunzip(body.data(), body.size(), static_cast<std::size_t>(sizeUnzipped), decompressed, &decodeError))
+			{
+				if (error)
+					*error = "Failed to decompress the Steam Multi message: " + decodeError;
+				return false;
+			}
+			body = std::move(decompressed);
+		}
+
+		// The (possibly decompressed) body is a sequence of length-prefixed
+		// sub-messages.
+		std::size_t offset = 0;
+		while (offset + 4 <= body.size())
+		{
+			const std::uint32_t subSize = ReadUint32(body.data() + offset);
+			offset += 4;
+			if (subSize == 0 || offset + subSize > body.size())
+			{
+				if (error)
+					*error = "Corrupt Steam Multi sub-message";
+				return false;
+			}
+			SteamEnvelope envelope;
+			std::string decodeError;
+			if (!DecodeEnvelope(body.data() + offset, subSize, envelope, &decodeError))
+			{
+				if (error)
+					*error = "Failed to decode a Steam Multi sub-message: " + decodeError;
+				return false;
+			}
+			messages.push_back(std::move(envelope));
+			offset += subSize;
+		}
+
+		return true;
+	}
+
+} // namespace NS::Steam

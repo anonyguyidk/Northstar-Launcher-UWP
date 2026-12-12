@@ -2,7 +2,10 @@
 #include "depot_acquisition_policy.h"
 #include "config/profile.h"
 
+#include "steam_depot_transport.h"
+
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <fstream>
@@ -504,6 +507,10 @@ namespace NS::Depot
 			m_depotId = depotId;
 			m_steamAuthTicketRedacted = RedactSteamAuthTicket(steamAuthTicket);
 			m_depotKeyRedacted = RedactDepotKey(depotDecryptionKey);
+			// The raw refresh token is required for the CM logon. It is kept
+			// in memory only and is never written to disk or logged.
+			m_refreshToken.assign(steamAuthTicket);
+			m_depotKeyHex.assign(depotDecryptionKey);
 			m_progressCb = progressCb;
 			m_completionCb = completionCb;
 			m_progress.state = AcquisitionState::Idle;
@@ -543,26 +550,28 @@ namespace NS::Depot
 			if (!IsValidTransition(m_progress.state, AcquisitionState::Downloading))
 				return "Invalid state transition to Downloading";
 
-			// Steam client protocol / CDN transport is not implemented in this build.
-			// The UWP acquisition state machine is complete, but actual network transfer
-			// requires a SteamKit/DepotDownloader integration that is not present.
-			m_progress.state = AcquisitionState::Failed;
-			m_progress.currentError = "STEAM TRANSPORT UNAVAILABLE";
+			// Run the native Steam depot transport on a worker thread so the
+			// UI thread stays responsive. The transport performs the CM
+			// handshake, the logon, PICS, the depot key lookup, the manifest
+			// download and the chunk transfers.
+			m_progress.state = AcquisitionState::FetchingManifest;
+			m_progress.currentError.clear();
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 			if (m_progressCb)
 				m_progressCb(m_progress);
-			if (m_completionCb)
-				m_completionCb(AcquisitionState::Failed, "STEAM TRANSPORT UNAVAILABLE");
-			return "STEAM TRANSPORT UNAVAILABLE";
+
+			StartTransportWorker();
+			return std::nullopt;
 		}
 
 		std::optional<std::string> Pause() override
 		{
 			std::lock_guard<std::mutex> lock(m_mutex);
-			if (m_progress.state != AcquisitionState::Downloading)
+			if (m_progress.state != AcquisitionState::Downloading && m_progress.state != AcquisitionState::FetchingManifest)
 			{
 				return "Not in Downloading state";
 			}
+			m_pauseRequested.store(true);
 			m_progress.state = AcquisitionState::Paused;
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 			if (m_progressCb)
@@ -573,6 +582,9 @@ namespace NS::Depot
 		std::optional<std::string> Cancel() override
 		{
 			std::lock_guard<std::mutex> lock(m_mutex);
+			m_cancelRequested.store(true);
+			if (m_transport)
+				m_transport->Cancel();
 			m_progress.state = AcquisitionState::Cancelled;
 			m_progress.bytesDownloaded = 0;
 			m_progress.currentChunkIndex = 0;
@@ -674,8 +686,105 @@ namespace NS::Depot
 		uint32_t m_depotId = 0;
 		std::string m_steamAuthTicketRedacted;
 		std::string m_depotKeyRedacted;
+		// The raw refresh token / depot key used by the transport. These are
+		// held in memory only; they are never logged and never persisted.
+		std::string m_refreshToken;
+		std::string m_depotKeyHex;
 		uint32_t m_maxWorkers = kMaxConcurrentWorkers;
 		uint64_t m_chunkSize = kDefaultChunkSize;
+
+		// The running transport worker.
+		std::thread m_workerThread;
+		std::unique_ptr<NS::Steam::DepotTransport> m_transport;
+		std::atomic<bool> m_cancelRequested {false};
+		std::atomic<bool> m_pauseRequested {false};
+
+		void StartTransportWorker()
+		{
+			// Join any previous worker first.
+			if (m_workerThread.joinable())
+				m_workerThread.join();
+
+			m_cancelRequested.store(false);
+			m_pauseRequested.store(false);
+			m_transport = std::make_unique<NS::Steam::DepotTransport>();
+
+			NS::Steam::DepotTransportConfig config;
+			config.appId = m_appId;
+			config.depotId = m_depotId;
+			config.refreshToken = m_refreshToken;
+			config.depotKeyHex = m_depotKeyHex;
+			config.targetDirectory = m_storageRoot.string();
+			config.maxWorkers = m_maxWorkers;
+
+			// Copy the callbacks so the worker does not touch the member
+			// variables without a lock.
+			const ProgressCallback progressCb = m_progressCb;
+			const CompletionCallback completionCb = m_completionCb;
+
+			m_transport->SetProgressCallback([this, progressCb](const NS::Steam::DepotTransportProgress& transportProgress)
+			{
+				std::lock_guard<std::mutex> lock(m_mutex);
+				m_progress.bytesDownloaded = transportProgress.bytesDownloaded;
+				m_progress.totalBytes = transportProgress.totalBytes;
+				m_progress.currentChunkIndex = transportProgress.chunksCompleted;
+				m_progress.totalChunks = transportProgress.totalChunks;
+				m_progress.activeWorkers = transportProgress.activeWorkers;
+				m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+				if (m_progress.state == AcquisitionState::FetchingManifest && transportProgress.totalChunks > 0)
+					m_progress.state = AcquisitionState::Downloading;
+				if (progressCb)
+					progressCb(m_progress);
+			});
+
+			m_workerThread = std::thread(
+				[this, config = std::move(config), progressCb, completionCb]()
+				{
+					NS::Steam::DepotTransportResult result;
+					std::string error;
+					const bool ok = m_transport->Run(config, result, &error);
+
+					std::lock_guard<std::mutex> lock(m_mutex);
+					m_progress.activeWorkers = 0;
+					m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+
+					if (m_cancelRequested.load())
+					{
+						m_progress.state = AcquisitionState::Cancelled;
+						m_progress.currentError.clear();
+						if (progressCb)
+							progressCb(m_progress);
+						if (completionCb)
+							completionCb(AcquisitionState::Cancelled, "Download cancelled");
+						return;
+					}
+
+					if (!ok)
+					{
+						m_progress.state = AcquisitionState::Failed;
+						m_progress.currentError = RedactForLog(error);
+						if (progressCb)
+							progressCb(m_progress);
+						if (completionCb)
+							completionCb(AcquisitionState::Failed, m_progress.currentError);
+						return;
+					}
+
+					m_progress.state = AcquisitionState::VerifyingIntegrity;
+					m_progress.bytesDownloaded = result.bytesDownloaded;
+					m_progress.totalBytes = result.bytesDownloaded;
+					m_progress.currentChunkIndex = result.chunksDownloaded;
+					if (progressCb)
+						progressCb(m_progress);
+
+					m_progress.state = AcquisitionState::Complete;
+					m_progress.currentError.clear();
+					if (progressCb)
+						progressCb(m_progress);
+					if (completionCb)
+						completionCb(AcquisitionState::Complete, "");
+				});
+		}
 
 		std::filesystem::path GetManifestFilePath() const
 		{
@@ -835,13 +944,19 @@ namespace NS::Depot
 
 #else // !NORTHSTAR_UWP_STORAGE_APPCONTAINER
 
-	// Desktop stub implementation (forwards to test double)
+	// Desktop implementation. It runs the same native Steam depot transport
+	// as the UWP build (the platform byte stream and HTTP client fall back to
+	// the host implementations), so the host build exercises the real code
+	// path instead of a stub.
 	class UwpDepotDownloader final : public IUwpDepotDownloader
 	{
 	public:
-		UwpDepotDownloader(const std::filesystem::path&, const ProgressCallback& progressCb, const CompletionCallback& completionCb)
-			: m_testImpl(progressCb, completionCb)
+		UwpDepotDownloader(const std::filesystem::path& storageRoot, const ProgressCallback& progressCb, const CompletionCallback& completionCb)
+			: m_storageRoot(storageRoot)
+			, m_progressCb(progressCb)
+			, m_completionCb(completionCb)
 		{
+			m_progress.state = AcquisitionState::Idle;
 		}
 
 		std::optional<std::string> Initialize(
@@ -852,21 +967,237 @@ namespace NS::Depot
 			const ProgressCallback& progressCb,
 			const CompletionCallback& completionCb) override
 		{
-			return m_testImpl.Initialize(appId, depotId, steamAuthTicket, depotDecryptionKey, progressCb, completionCb);
+			if (appId != kTitanfall2AppId || depotId != kTitanfall2CoreDepotId)
+			{
+				return "Invalid AppID or DepotID";
+			}
+			m_appId = appId;
+			m_depotId = depotId;
+			m_steamAuthTicketRedacted = RedactSteamAuthTicket(steamAuthTicket);
+			m_depotKeyRedacted = RedactDepotKey(depotDecryptionKey);
+			m_refreshToken.assign(steamAuthTicket);
+			m_depotKeyHex.assign(depotDecryptionKey);
+			m_progressCb = progressCb;
+			m_completionCb = completionCb;
+			m_progress.state = AcquisitionState::Idle;
+			m_progress.bytesDownloaded = 0;
+			m_progress.activeWorkers = 0;
+			m_progress.currentSpeedBps = 0;
+			m_progress.currentError.clear();
+			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+			if (m_progressCb)
+				m_progressCb(m_progress);
+			return std::nullopt;
 		}
-		std::optional<std::string> Start() override { return m_testImpl.Start(); }
-		std::optional<std::string> Pause() override { return m_testImpl.Pause(); }
-		std::optional<std::string> Cancel() override { return m_testImpl.Cancel(); }
-		DownloadProgress GetProgress() const override { return m_testImpl.GetProgress(); }
-		std::optional<ResumeManifest> GetResumeManifest() const override { return m_testImpl.GetResumeManifest(); }
-		std::optional<std::string> VerifyIntegrity() override { return m_testImpl.VerifyIntegrity(); }
-		bool SetMaxWorkers(uint32_t maxWorkers) override { return m_testImpl.SetMaxWorkers(maxWorkers); }
-		bool SetChunkSize(uint64_t chunkSize) override { return m_testImpl.SetChunkSize(chunkSize); }
-		bool HasResumeManifest() const override { return m_testImpl.HasResumeManifest(); }
-		std::optional<std::string> ClearResumeManifest() override { return m_testImpl.ClearResumeManifest(); }
+
+		std::optional<std::string> Start() override
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			if (m_progress.state == AcquisitionState::Downloading)
+				return std::nullopt;
+			if (m_progress.state == AcquisitionState::Idle)
+			{
+				m_progress.state = AcquisitionState::ValidatingDiskSpace;
+				std::error_code error;
+				std::filesystem::create_directories(m_storageRoot, error);
+				if (error)
+				{
+					m_progress.state = AcquisitionState::Failed;
+					return "Depot target directory unavailable";
+				}
+				m_progress.state = AcquisitionState::FetchingManifest;
+			}
+			if (!IsValidTransition(m_progress.state, AcquisitionState::Downloading) &&
+				m_progress.state != AcquisitionState::FetchingManifest)
+				return "Invalid state transition to Downloading";
+
+			StartTransportWorker();
+			return std::nullopt;
+		}
+
+		std::optional<std::string> Pause() override
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			if (m_progress.state != AcquisitionState::Downloading && m_progress.state != AcquisitionState::FetchingManifest)
+				return "Not in Downloading state";
+			m_pauseRequested.store(true);
+			m_progress.state = AcquisitionState::Paused;
+			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+			if (m_progressCb)
+				m_progressCb(m_progress);
+			return std::nullopt;
+		}
+
+		std::optional<std::string> Cancel() override
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			m_cancelRequested.store(true);
+			if (m_transport)
+				m_transport->Cancel();
+			m_progress.state = AcquisitionState::Cancelled;
+			m_progress.bytesDownloaded = 0;
+			m_progress.currentChunkIndex = 0;
+			m_progress.activeWorkers = 0;
+			m_progress.currentSpeedBps = 0;
+			m_progress.currentError.clear();
+			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+			if (m_progressCb)
+				m_progressCb(m_progress);
+			if (m_completionCb)
+				m_completionCb(AcquisitionState::Cancelled, "Download cancelled");
+			return std::nullopt;
+		}
+
+		DownloadProgress GetProgress() const override
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			return m_progress;
+		}
+
+		std::optional<ResumeManifest> GetResumeManifest() const override
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			ResumeManifest manifest;
+			manifest.version = kManifestVersion;
+			manifest.depotId = m_depotId;
+			manifest.totalDepotSize = m_progress.totalBytes;
+			manifest.chunkSize = m_chunkSize;
+			manifest.chunksCompleted = m_progress.currentChunkIndex;
+			manifest.depotRootHash = "";
+			manifest.lastUpdatedIso8601 = m_progress.lastUpdatedIso8601;
+			manifest.steamAuthTicketRedacted = m_steamAuthTicketRedacted;
+			manifest.depotKeyRedacted = m_depotKeyRedacted;
+			manifest.chunks.clear();
+			return manifest;
+		}
+
+		std::optional<std::string> VerifyIntegrity() override
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			if (m_progress.state != AcquisitionState::Complete)
+				return "Download incomplete";
+			return std::nullopt;
+		}
+
+		bool SetMaxWorkers(uint32_t maxWorkers) override
+		{
+			if (maxWorkers < 1 || maxWorkers > kMaxConcurrentWorkers)
+				return false;
+			m_maxWorkers = maxWorkers;
+			return true;
+		}
+
+		bool SetChunkSize(uint64_t chunkSize) override
+		{
+			if (chunkSize < kMinChunkSize || chunkSize > kMaxChunkSize)
+				return false;
+			m_chunkSize = chunkSize;
+			m_progress.totalChunks = ComputeChunkCount(m_progress.totalBytes, chunkSize);
+			return true;
+		}
+
+		bool HasResumeManifest() const override { return false; }
+		std::optional<std::string> ClearResumeManifest() override { return std::nullopt; }
 
 	private:
-		TestDepotDownloader m_testImpl;
+		std::filesystem::path m_storageRoot;
+		ProgressCallback m_progressCb;
+		CompletionCallback m_completionCb;
+		DownloadProgress m_progress;
+		mutable std::mutex m_mutex;
+		uint32_t m_appId = 0;
+		uint32_t m_depotId = 0;
+		std::string m_steamAuthTicketRedacted;
+		std::string m_depotKeyRedacted;
+		std::string m_refreshToken;
+		std::string m_depotKeyHex;
+		uint32_t m_maxWorkers = kMaxConcurrentWorkers;
+		uint64_t m_chunkSize = kDefaultChunkSize;
+
+		std::thread m_workerThread;
+		std::unique_ptr<NS::Steam::DepotTransport> m_transport;
+		std::atomic<bool> m_cancelRequested {false};
+		std::atomic<bool> m_pauseRequested {false};
+
+		void StartTransportWorker()
+		{
+			if (m_workerThread.joinable())
+				m_workerThread.join();
+
+			m_cancelRequested.store(false);
+			m_pauseRequested.store(false);
+			m_transport = std::make_unique<NS::Steam::DepotTransport>();
+
+			NS::Steam::DepotTransportConfig config;
+			config.appId = m_appId;
+			config.depotId = m_depotId;
+			config.refreshToken = m_refreshToken;
+			config.depotKeyHex = m_depotKeyHex;
+			config.targetDirectory = m_storageRoot.string();
+			config.maxWorkers = m_maxWorkers;
+
+			const ProgressCallback progressCb = m_progressCb;
+			const CompletionCallback completionCb = m_completionCb;
+
+			m_transport->SetProgressCallback([this, progressCb](const NS::Steam::DepotTransportProgress& transportProgress)
+			{
+				std::lock_guard<std::mutex> lock(m_mutex);
+				m_progress.bytesDownloaded = transportProgress.bytesDownloaded;
+				m_progress.totalBytes = transportProgress.totalBytes;
+				m_progress.currentChunkIndex = transportProgress.chunksCompleted;
+				m_progress.totalChunks = transportProgress.totalChunks;
+				m_progress.activeWorkers = transportProgress.activeWorkers;
+				m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+				if (m_progress.state == AcquisitionState::FetchingManifest && transportProgress.totalChunks > 0)
+					m_progress.state = AcquisitionState::Downloading;
+				if (progressCb)
+					progressCb(m_progress);
+			});
+
+			m_workerThread = std::thread(
+				[this, config = std::move(config), progressCb, completionCb]()
+				{
+					NS::Steam::DepotTransportResult result;
+					std::string error;
+					const bool ok = m_transport->Run(config, result, &error);
+
+					std::lock_guard<std::mutex> lock(m_mutex);
+					m_progress.activeWorkers = 0;
+					m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+
+					if (m_cancelRequested.load())
+					{
+						m_progress.state = AcquisitionState::Cancelled;
+						m_progress.currentError.clear();
+						if (progressCb)
+							progressCb(m_progress);
+						if (completionCb)
+							completionCb(AcquisitionState::Cancelled, "Download cancelled");
+						return;
+					}
+
+					if (!ok)
+					{
+						m_progress.state = AcquisitionState::Failed;
+						m_progress.currentError = RedactForLog(error);
+						if (progressCb)
+							progressCb(m_progress);
+						if (completionCb)
+							completionCb(AcquisitionState::Failed, m_progress.currentError);
+						return;
+					}
+
+					m_progress.state = AcquisitionState::Complete;
+					m_progress.bytesDownloaded = result.bytesDownloaded;
+					m_progress.totalBytes = result.bytesDownloaded;
+					m_progress.currentChunkIndex = result.chunksDownloaded;
+					m_progress.currentError.clear();
+					if (progressCb)
+						progressCb(m_progress);
+					if (completionCb)
+						completionCb(AcquisitionState::Complete, "");
+				});
+		}
 	};
 
 #endif // NORTHSTAR_UWP_STORAGE_APPCONTAINER

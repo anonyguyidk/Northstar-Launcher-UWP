@@ -1,0 +1,151 @@
+#pragma once
+
+// Native Steam Content Manager client for the UWP depot transport.
+//
+// Uses Windows.Networking.Sockets.StreamSocket so it runs inside an
+// AppContainer (no raw sockets, no WinSock). The protocol implementation is
+// platform independent so it can be unit tested on the host toolchain.
+
+#include "steam_transport_types.h"
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace NS::Steam
+{
+	// Abstraction over the byte stream so the CM protocol can be tested with
+	// mocked transports. The UWP build supplies a StreamSocket implementation;
+	// the host tests supply in-memory pipes.
+	class IByteStream
+	{
+	public:
+		virtual ~IByteStream() = default;
+
+		// Reads up to `size` bytes. Returns the number of bytes read; 0 means
+		// the peer closed the connection.
+		virtual std::size_t Read(std::uint8_t* buffer, std::size_t size) = 0;
+
+		// Writes exactly `size` bytes. Returns false on failure.
+		virtual bool Write(const std::uint8_t* buffer, std::size_t size) = 0;
+
+		// Flushes any buffered writes.
+		virtual bool Flush() { return true; }
+
+		virtual void Close() {}
+	};
+
+	// Factory for the platform byte stream. Returns nullptr on failure.
+	using ByteStreamFactory = std::function<std::unique_ptr<IByteStream>(const std::string& host, std::uint16_t port)>;
+
+	// Creates the platform byte stream. On Windows this uses
+	// Windows.Networking.Sockets.StreamSocket so it is AppContainer safe; on
+	// other platforms it uses a BSD socket (host builds / unit tests only).
+	std::unique_ptr<IByteStream> CreatePlatformByteStream(const std::string& host, std::uint16_t port, std::string* error);
+
+	// Configuration for a Steam CM connection.
+	struct CmClientConfig
+	{
+		std::string host = "ext1-sea1.steamserver.net";
+		std::uint16_t port = 27017;
+		// Steam account name (used for the logon request).
+		std::string accountName;
+		// The stored refresh token. Never logged.
+		std::string refreshToken;
+		// Optional client supplied SteamID (0 means "not supplied").
+		std::uint64_t steamId = 0;
+		// Preferred cell id (0 = let the server pick).
+		std::uint32_t cellId = 0;
+		// Milliseconds to wait for the CM to answer a request.
+		std::uint32_t timeoutMs = 30000;
+		// Overrides the default StreamSocket factory (used by tests).
+		ByteStreamFactory streamFactory;
+	};
+
+	// Native Steam Content Manager client.
+	class SteamCmClient
+	{
+	public:
+		SteamCmClient();
+		~SteamCmClient();
+
+		SteamCmClient(const SteamCmClient&) = delete;
+		SteamCmClient& operator=(const SteamCmClient&) = delete;
+
+		// Connects to the CM and performs the RSA-OAEP channel encryption
+		// handshake. Must succeed before any other call.
+		bool Connect(const CmClientConfig& config, std::string* error);
+
+		// Closes the connection and releases all session state.
+		void Disconnect();
+
+		bool IsConnected() const;
+
+		// Logs on with the configured refresh token.
+		bool LogOn(std::string* error);
+
+		// Requests product info for the given app id (PICS).
+		bool GetProductInfo(std::uint32_t appId, ProductInfo& productInfo, std::string* error);
+
+		// Requests the 32 byte depot decryption key.
+		bool GetDepotDecryptionKey(std::uint32_t appId, std::uint32_t depotId, DepotKeyResult& result, std::string* error);
+
+		// Calls ContentServerDirectory::GetServersForSteamPipe.
+		bool GetServersForSteamPipe(std::vector<CdnServer>& servers, std::string* error);
+
+		// Calls ContentServerDirectory::GetManifestRequestCode.
+		bool GetManifestRequestCode(
+			std::uint32_t appId, std::uint32_t depotId, std::uint64_t manifestId, std::uint64_t& requestCode, std::string* error);
+
+		// Calls ContentServerDirectory::GetCDNAuthToken.
+		bool GetCdnAuthToken(std::uint32_t appId, std::uint32_t depotId, const std::string& hostName, CdnAuth& auth, std::string* error);
+
+		// Sends a heartbeat (used by the background keep-alive thread).
+		bool SendHeartbeat();
+
+		// The negotiated heartbeat interval in milliseconds (0 when unknown).
+		std::uint32_t HeartbeatIntervalMs() const { return m_heartbeatIntervalMs; }
+
+		// The steam id assigned by the CM after a successful logon.
+		std::uint64_t SteamId() const { return m_steamId; }
+
+		// The session id assigned by the CM after a successful logon.
+		std::uint32_t ClientSessionId() const { return m_clientSessionId; }
+
+		// The cell id reported by the CM.
+		std::uint32_t CellId() const { return m_cellId; }
+
+		// Exposed for unit testing: decodes a raw CM frame payload into a
+		// message envelope (handles the protobuf header and Multi unwrapping).
+		static bool DecodeEnvelope(const std::uint8_t* data, std::size_t size, SteamEnvelope& envelope, std::string* error);
+
+		// Exposed for unit testing: unwraps a Multi message payload into the
+		// individual sub-messages.
+		static bool DecodeMulti(
+			const std::uint8_t* data, std::size_t size, std::vector<SteamEnvelope>& messages, std::string* error);
+
+		// Exposed for unit testing: parses a CMsgClientPICSAppInfo payload.
+		static void ParseAppInfo(const std::vector<std::uint8_t>& data, ProductInfo& productInfo);
+
+		// Exposed for unit testing: parses a content server directory record.
+		static bool ParseCdnServer(const std::vector<std::uint8_t>& data, CdnServer& server);
+
+	private:
+		// Calls a Steam unified messaging service method.
+		bool CallServiceMethod(
+			const std::string& service,
+			const std::string& method,
+			const std::vector<std::uint8_t>& requestBody,
+			std::vector<std::uint8_t>& responseBody,
+			std::string* error);
+
+		struct Impl;
+		std::unique_ptr<Impl> m_impl;
+		std::uint32_t m_heartbeatIntervalMs = 0;
+		std::uint64_t m_steamId = 0;
+		std::uint32_t m_clientSessionId = 0;
+		std::uint32_t m_cellId = 0;
+	};
+} // namespace NS::Steam
