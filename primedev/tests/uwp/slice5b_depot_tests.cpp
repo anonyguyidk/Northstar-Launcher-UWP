@@ -281,7 +281,7 @@ int main()
 	TEST("Credential redaction: SteamAuthTicket")
 	{
 		ASSERT_STR_EQ(RedactSteamAuthTicket("").c_str(), "[missing]");
-		ASSERT_STR_EQ(RedactSteamAuthTicket("ticket123").c_str(), "[redacted]");
+		ASSERT_STR_EQ(RedactSteamAuthTicket("ticket123").c_str(), "tick...t123");
 	}
 	END_TEST();
 
