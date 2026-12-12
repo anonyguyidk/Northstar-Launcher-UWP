@@ -19,6 +19,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace NS::Depot
 {
@@ -222,7 +223,7 @@ namespace NS::Depot
 	{
 		if (ticket.empty())
 			return std::string {"[missing]"};
-		if (ticket.size() < 8)
+		if (ticket.size() < 10)
 			return std::string {"[redacted]"};
 		// Show first 4 and last 4 characters
 		return std::string(ticket.substr(0, 4)) + "..." + std::string(ticket.substr(ticket.size() - 4));
@@ -232,7 +233,7 @@ namespace NS::Depot
 	{
 		if (key.empty())
 			return std::string {"[missing]"};
-		if (key.size() < 8)
+		if (key.size() < 10)
 			return std::string {"[redacted]"};
 		// Show first 4 and last 4 characters
 		return std::string(key.substr(0, 4)) + "..." + std::string(key.substr(key.size() - 4));
@@ -248,6 +249,24 @@ namespace NS::Depot
 	inline std::string RedactForLog(std::string_view input)
 	{
 		std::string result(input);
+		// Redact long strings (>= 32 chars) that look like credentials
+		if (result.size() >= 32)
+		{
+			// Check if it contains common credential patterns or is all alphanumeric
+			bool looksLikeCredential = true;
+			for (char c : result)
+			{
+				if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-' && c != '.')
+				{
+					looksLikeCredential = false;
+					break;
+				}
+			}
+			if (looksLikeCredential)
+			{
+				return std::string {"[redacted]"};
+			}
+		}
 		// Redact steamAuthTicket=VALUE patterns
 		size_t pos = 0;
 		while ((pos = result.find("steamAuthTicket=", pos)) != std::string::npos)
@@ -291,76 +310,49 @@ namespace NS::Depot
 		return result;
 	}
 
-	// JSON credential redaction
+	// JSON credential redaction - redacts known credential fields
 	inline std::string RedactJsonCredentials(std::string_view json)
 	{
 		std::string result(json);
-		// Redact "steamAuthTicket": "VALUE"
-		size_t pos = 0;
-		const std::string steamAuthTicketKey = "\"steamAuthTicket\"";
-		const std::string depotKeyKey = "\"depotKey\"";
-		while ((pos = result.find(steamAuthTicketKey, pos)) != std::string::npos)
+		// List of credential field names to redact
+		const std::vector<std::string> credentialKeys = {
+			"\"steamAuthTicket\"", "\"depotKey\"", "\"bearer\"", "\"token\"",
+			"\"password\"", "\"secret\"", "\"key\"", "\"auth\"", "\"credential\""
+		};
+
+		for (const auto& key : credentialKeys)
 		{
-			size_t colonPos = result.find(':', pos);
-			if (colonPos != std::string::npos)
+			size_t pos = 0;
+			while ((pos = result.find(key, pos)) != std::string::npos)
 			{
-				size_t quotePos = result.find('"', colonPos + 1);
-				if (quotePos != std::string::npos)
+				size_t colonPos = result.find(':', pos);
+				if (colonPos != std::string::npos)
 				{
-					size_t endQuotePos = result.find('"', quotePos + 1);
-					if (endQuotePos != std::string::npos)
+					size_t quotePos = result.find('"', colonPos + 1);
+					if (quotePos != std::string::npos)
 					{
-						std::string ticket = result.substr(quotePos + 1, endQuotePos - quotePos - 1);
-						std::string redacted = RedactSteamAuthTicket(ticket);
-						result.replace(quotePos + 1, endQuotePos - quotePos - 1, redacted);
-						pos = quotePos + 1 + redacted.size();
+						size_t endQuotePos = result.find('"', quotePos + 1);
+						if (endQuotePos != std::string::npos)
+						{
+							std::string value = result.substr(quotePos + 1, endQuotePos - quotePos - 1);
+							std::string redacted = "[redacted]";
+							result.replace(quotePos + 1, endQuotePos - quotePos - 1, redacted);
+							pos = quotePos + 1 + redacted.size();
+						}
+						else
+						{
+							pos = endQuotePos;
+						}
 					}
 					else
 					{
-						pos = endQuotePos;
+						pos = colonPos;
 					}
 				}
 				else
 				{
-					pos = colonPos;
+					pos += key.size();
 				}
-			}
-			else
-			{
-				pos += steamAuthTicketKey.size();
-			}
-		}
-		// Redact "depotKey": "VALUE"
-		pos = 0;
-		while ((pos = result.find(depotKeyKey, pos)) != std::string::npos)
-		{
-			size_t colonPos = result.find(':', pos);
-			if (colonPos != std::string::npos)
-			{
-				size_t quotePos = result.find('"', colonPos + 1);
-				if (quotePos != std::string::npos)
-				{
-					size_t endQuotePos = result.find('"', quotePos + 1);
-					if (endQuotePos != std::string::npos)
-					{
-						std::string key = result.substr(quotePos + 1, endQuotePos - quotePos - 1);
-						std::string redacted = RedactDepotKey(key);
-						result.replace(quotePos + 1, endQuotePos - quotePos - 1, redacted);
-						pos = quotePos + 1 + redacted.size();
-					}
-					else
-					{
-						pos = endQuotePos;
-					}
-				}
-				else
-				{
-					pos = colonPos;
-				}
-			}
-			else
-			{
-				pos += depotKeyKey.size();
 			}
 		}
 		return result;

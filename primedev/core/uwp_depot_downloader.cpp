@@ -16,7 +16,7 @@
 #include <sstream>
 #include <thread>
 
-#if defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+#if NORTHSTAR_UWP_STORAGE_APPCONTAINER
 #include <winrt/base.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.Storage.Streams.h>
@@ -31,7 +31,7 @@ namespace NS::Depot
 		inline constexpr std::string_view kManifestFilename = "depot_resume_manifest.json";
 
 		// Generate ISO 8601 timestamp
-		std::string GenerateIso8601Timestamp()
+		[[maybe_unused]] std::string GenerateIso8601Timestamp()
 		{
 			auto now = std::chrono::system_clock::now();
 			auto time_t = std::chrono::system_clock::to_time_t(now);
@@ -304,20 +304,39 @@ namespace NS::Depot
 	} // anonymous namespace
 
 	std::optional<ResumeManifest> DeserializeResumeManifest(std::string_view json)
-	{
-		ResumeManifest manifest;
-		manifest.version = ExtractJsonUint32(json, "version");
-		manifest.depotId = ExtractJsonUint32(json, "depotId");
-		manifest.totalDepotSize = ExtractJsonUint64(json, "totalDepotSize");
-		manifest.chunkSize = ExtractJsonUint64(json, "chunkSize");
-		manifest.chunksCompleted = ExtractJsonUint64(json, "chunksCompleted");
-		manifest.depotRootHash = ExtractJsonString(json, "depotRootHash");
-		manifest.lastUpdatedIso8601 = ExtractJsonString(json, "lastUpdatedIso8601");
-		manifest.steamAuthTicketRedacted = ExtractJsonString(json, "steamAuthTicketRedacted");
-		manifest.depotKeyRedacted = ExtractJsonString(json, "depotKeyRedacted");
-		manifest.chunks = ParseChunksArray(json);
-		return manifest;
-	}
+{
+	// Handle empty or invalid JSON
+	if (json.empty())
+		return std::nullopt;
+
+	// Check for basic JSON structure
+	if (json.find("{") == std::string_view::npos || json.find("}") == std::string_view::npos)
+		return std::nullopt;
+
+	// Extract version first to validate
+	uint32_t version = ExtractJsonUint32(json, "version");
+	if (version != kManifestVersion)
+		return std::nullopt;
+
+	// Check for required fields
+	if (json.find("depotId") == std::string_view::npos ||
+		json.find("totalDepotSize") == std::string_view::npos ||
+		json.find("chunkSize") == std::string_view::npos)
+		return std::nullopt;
+
+	ResumeManifest manifest;
+	manifest.version = version;
+	manifest.depotId = ExtractJsonUint32(json, "depotId");
+	manifest.totalDepotSize = ExtractJsonUint64(json, "totalDepotSize");
+	manifest.chunkSize = ExtractJsonUint64(json, "chunkSize");
+	manifest.chunksCompleted = ExtractJsonUint64(json, "chunksCompleted");
+	manifest.depotRootHash = ExtractJsonString(json, "depotRootHash");
+	manifest.lastUpdatedIso8601 = ExtractJsonString(json, "lastUpdatedIso8601");
+	manifest.steamAuthTicketRedacted = ExtractJsonString(json, "steamAuthTicketRedacted");
+	manifest.depotKeyRedacted = ExtractJsonString(json, "depotKeyRedacted");
+	manifest.chunks = ParseChunksArray(json);
+	return manifest;
+}
 
 	// Progress formatting helpers (platform-independent)
 	std::string FormatBytes(uint64_t bytes)
@@ -548,7 +567,7 @@ namespace NS::Depot
 	};
 
 	// UWP Implementation
-#if defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+#if NORTHSTAR_UWP_STORAGE_APPCONTAINER
 
 	class UwpDepotDownloader final : public IUwpDepotDownloader
 	{
@@ -910,7 +929,7 @@ namespace NS::Depot
 
 			try
 			{
-#if defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+#if NORTHSTAR_UWP_STORAGE_APPCONTAINER
 				// Use Windows.Storage APIs for UWP (synchronous via .get())
 				using namespace winrt::Windows::Storage;
 				using namespace winrt::Windows::Storage::Streams;
@@ -958,7 +977,7 @@ namespace NS::Depot
 			std::string json;
 			try
 			{
-#if defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+#if NORTHSTAR_UWP_STORAGE_APPCONTAINER
 				using namespace winrt::Windows::Storage;
 				using namespace winrt::Windows::Storage::Streams;
 
@@ -1015,7 +1034,7 @@ namespace NS::Depot
 			std::filesystem::path manifestPath = GetManifestFilePath();
 			try
 			{
-#if defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+#if NORTHSTAR_UWP_STORAGE_APPCONTAINER
 				using namespace winrt::Windows::Storage;
 
 				auto localFolder = ApplicationData::Current().LocalFolder();
@@ -1041,7 +1060,7 @@ namespace NS::Depot
 		}
 	};
 
-#else // !NORTHSTAR_UWP_STORAGE_APPCONTAINER
+#else // NORTHSTAR_UWP_STORAGE_APPCONTAINER == 0
 
 	// Desktop implementation. It runs the same native Steam depot transport
 	// as the UWP build (the platform byte stream and HTTP client fall back to
@@ -1330,13 +1349,13 @@ namespace NS::Depot
 		}
 	};
 
-#endif // NORTHSTAR_UWP_STORAGE_APPCONTAINER
+#endif // NORTHSTAR_UWP_STORAGE_APPCONTAINER == 1
 
 	// Factory functions
 	std::unique_ptr<IUwpDepotDownloader> CreateUwpDepotDownloader(
 		const std::filesystem::path& storageRoot, const ProgressCallback& progressCb, const CompletionCallback& completionCb)
 	{
-#if defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+#if NORTHSTAR_UWP_STORAGE_APPCONTAINER
 		return std::make_unique<UwpDepotDownloader>(storageRoot, progressCb, completionCb);
 #else
 		return std::make_unique<UwpDepotDownloader>(storageRoot, progressCb, completionCb);

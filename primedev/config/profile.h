@@ -16,10 +16,14 @@
 // MSVC /ZW selects WINAPI_FAMILY_PC_APP, the Xbox GDK selects
 // WINAPI_FAMILY_GAMES. windows.h (and therefore winapifamily.h) must be
 // included before this header for the SDK based detection to work.
-#if defined(NORTHSTAR_UWP_APPCONTAINER) ||                                                                                                 \
-	(defined(WINAPI_FAMILY) && defined(WINAPI_FAMILY_PC_APP) && WINAPI_FAMILY == WINAPI_FAMILY_PC_APP) ||                                  \
+// Respect explicit definition from command line or build system.
+// Only define if not already explicitly set on command line.
+#if !defined(NORTHSTAR_UWP_APPCONTAINER) && !defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
+#if (defined(WINAPI_FAMILY) && defined(WINAPI_FAMILY_PC_APP) && WINAPI_FAMILY == WINAPI_FAMILY_PC_APP) ||                                  \
 	(defined(WINAPI_FAMILY) && defined(WINAPI_FAMILY_GAMES) && WINAPI_FAMILY == WINAPI_FAMILY_GAMES)
+#define NORTHSTAR_UWP_APPCONTAINER 1
 #define NORTHSTAR_UWP_STORAGE_APPCONTAINER 1
+#endif
 #endif
 
 // The desktop profile prefix. In the UWP build this stays an empty sentinel:
