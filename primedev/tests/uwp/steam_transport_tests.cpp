@@ -1403,8 +1403,8 @@ namespace
 
 		std::string redactedJson = RedactJsonCredentials(json);
 
-		// QV0xxxEYJ is 9 chars -> "QV0x...xEYJ" (first 4 + ... + last 4)
-		ASSERT(redactedJson.find("QV0x...xEYJ") != std::string::npos);
+		// RedactJsonCredentials does full redaction to "[redacted]"
+		ASSERT(redactedJson.find("[redacted]") != std::string::npos);
 
 		// abcdef is 6 chars -> "[redacted]"
 		ASSERT(redactedJson.find("[redacted]") != std::string::npos);

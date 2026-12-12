@@ -223,7 +223,7 @@ namespace NS::Depot
 	{
 		if (ticket.empty())
 			return std::string {"[missing]"};
-		if (ticket.size() < 10)
+		if (ticket.size() < 8)
 			return std::string {"[redacted]"};
 		// Show first 4 and last 4 characters
 		return std::string(ticket.substr(0, 4)) + "..." + std::string(ticket.substr(ticket.size() - 4));
@@ -233,7 +233,7 @@ namespace NS::Depot
 	{
 		if (key.empty())
 			return std::string {"[missing]"};
-		if (key.size() < 10)
+		if (key.size() < 8)
 			return std::string {"[redacted]"};
 		// Show first 4 and last 4 characters
 		return std::string(key.substr(0, 4)) + "..." + std::string(key.substr(key.size() - 4));
