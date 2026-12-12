@@ -57,8 +57,10 @@ namespace northstar::uwp
 			using namespace winrt::Windows::Networking::Connectivity;
 
 			std::string best;
-			for (const auto& hn : NetworkInformation::GetHostNames())
+			auto hostNames = NetworkInformation::GetHostNames();
+			for (uint32_t i = 0; i < hostNames.Size(); ++i)
 			{
+				const auto hn = hostNames.GetAt(i);
 				if (hn.IPInformation() == nullptr)
 					continue;
 				const auto type = hn.IPInformation()->NetworkAdapter().IanaInterfaceType();
