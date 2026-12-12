@@ -29,7 +29,7 @@ g++ -std=c++20 -Wall -Wextra -Werror -pedantic \
     "$REPO_ROOT/primedev/core/steam_cdn_client.cpp" \
     "$REPO_ROOT/primedev/core/steam_http_curl.cpp" \
     "$REPO_ROOT/primedev/core/steam_depot_transport.cpp" \
-    -o "$BINARY" -lz -lssl -lcrypto
+    -o "$BINARY" -lz -lssl -lcrypto -lcurl
 
 "$BINARY"
 
