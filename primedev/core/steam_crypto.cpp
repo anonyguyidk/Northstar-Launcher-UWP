@@ -487,7 +487,7 @@ namespace NS::Steam::Crypto
 		std::size_t offset = 0;
 		while (offset < size)
 		{
-			const std::size_t count = std::min(kNMax, size - offset);
+			const std::size_t count = (std::min)(kNMax, size - offset);
 			for (std::size_t index = 0; index < count; ++index)
 			{
 				s1 += data[offset + index];
