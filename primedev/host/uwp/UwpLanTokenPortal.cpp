@@ -14,11 +14,8 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <iphlpapi.h>
 #include <bcrypt.h>
-
-#include <winrt/Windows.Foundation.h>
-#include <winrt/Windows.Networking.h>
-#include <winrt/Windows.Networking.Connectivity.h>
 
 #include <atomic>
 #include <chrono>
@@ -32,6 +29,7 @@
 
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "bcrypt.lib")
+#pragma comment(lib, "iphlpapi.lib")
 
 namespace northstar::uwp
 {
@@ -51,37 +49,70 @@ namespace northstar::uwp
 			return buf;
 		}
 
+		// LAN IPv4 discovery via Win32 GetAdaptersAddresses.
+		// NetworkInformation (C++/WinRT) is NOT supported on Xbox per Microsoft
+		// (UWP features not supported on Xbox), so use the Win32 API instead.
+		// Matches the jadyx network_portal.cpp pattern: Ethernet/Wi-Fi adapters
+		// that are up, gateway-equipped adapters first, RFC1918/link-local only.
 		std::string GetLanIp()
 		{
-			using namespace winrt::Windows::Networking;
-			using namespace winrt::Windows::Networking::Connectivity;
-
-			std::string best;
-			winrt::Windows::Foundation::Collections::IVectorView<HostName> hostNames = NetworkInformation::GetHostNames();
-			for (uint32_t i = 0; i < hostNames.Size(); ++i)
+			std::vector<uint8_t> data(16 * 1024);
+			ULONG size = static_cast<ULONG>(data.size());
+			ULONG result = 0;
+			for (int attempt = 0; attempt < 4; ++attempt)
 			{
-				HostName hn = hostNames.GetAt(i);
-				auto ipInfo = hn.IPInformation();
-				if (!ipInfo)
-					continue;
-				const auto type = ipInfo.NetworkAdapter().IanaInterfaceType();
-				if (type != 6 && type != 71)
-					continue;
-				const auto ip = hn.CanonicalName();
-				if (ip.empty())
-					continue;
-				std::wstring w(ip.c_str());
-				std::string s(w.begin(), w.end());
-				if (s.rfind("169.254.", 0) == 0)
-					continue;
-				if (s.rfind("127.", 0) == 0)
-					continue;
-				best = s;
-				break;
+				result = GetAdaptersAddresses(
+					AF_INET,
+					GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER | GAA_FLAG_INCLUDE_GATEWAYS,
+					nullptr,
+					reinterpret_cast<IP_ADAPTER_ADDRESSES*>(data.data()),
+					&size);
+				if (result != ERROR_BUFFER_OVERFLOW)
+					break;
+				if (size > 1024 * 1024)
+					return "127.0.0.1";
+				data.resize(size);
 			}
-			if (best.empty())
-				best = "127.0.0.1";
-			return best;
+			if (result != NO_ERROR)
+				return "127.0.0.1";
+
+			std::string bestWithGateway;
+			std::string bestAny;
+			for (auto* a = reinterpret_cast<const IP_ADAPTER_ADDRESSES*>(data.data()); a; a = a->Next)
+			{
+				if (a->OperStatus != IfOperStatusUp)
+					continue;
+				if (a->IfType != IF_TYPE_ETHERNET_CSMACD && a->IfType != IF_TYPE_IEEE80211)
+					continue;
+				for (auto* u = a->FirstUnicastAddress; u; u = u->Next)
+				{
+					if (!u->Address.lpSockaddr || u->Address.lpSockaddr->sa_family != AF_INET)
+						continue;
+					if (u->DadState != IpDadStatePreferred && u->DadState != IpDadStateDeprecated)
+						continue;
+					const auto* ip = &reinterpret_cast<const sockaddr_in*>(u->Address.lpSockaddr)->sin_addr;
+					const uint32_t v = ntohl(ip->s_addr);
+					// Skip loopback; keep RFC1918 + link-local only.
+					if ((v >> 24) == 127)
+						continue;
+					const bool rfc1918 = (v >> 24) == 10 || (v >> 20) == 0xac1 || (v >> 16) == 0xc0a8;
+					const bool linkLocal = (v >> 16) == 0xa9fe;
+					if (!rfc1918 && !linkLocal)
+						continue;
+					char address[INET_ADDRSTRLEN] = {};
+					if (!InetNtopA(AF_INET, const_cast<in_addr*>(ip), address, sizeof(address)))
+						continue;
+					if (bestAny.empty())
+						bestAny = address;
+					if (a->FirstGatewayAddress != nullptr && bestWithGateway.empty())
+						bestWithGateway = address;
+				}
+			}
+			if (!bestWithGateway.empty())
+				return bestWithGateway;
+			if (!bestAny.empty())
+				return bestAny;
+			return "127.0.0.1";
 		}
 
 		std::string BuildUrl(const std::string& ip, int port)

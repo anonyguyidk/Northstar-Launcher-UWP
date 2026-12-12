@@ -89,6 +89,7 @@ if(NORTHSTAR_UWP)
                 xinputuap.lib
                 ws2_32.lib
                 bcrypt.lib
+                iphlpapi.lib
         )
     # Required for Xbox Dev Mode UWP activation: stamp the PE as an AppContainer executable, matching a Visual Studio
     # UWP build. Without this the shell can fail before wWinMain and before the LocalFolder entry trace is created.
