@@ -14,6 +14,7 @@
 #endif
 
 #if defined(NS_STEAM_HAS_CURL)
+      (void)error;
 #include <curl/curl.h>
 
 #include <cstring>
@@ -24,6 +25,7 @@ namespace NS::Steam
 	namespace
 	{
 #if defined(NS_STEAM_HAS_CURL)
+      (void)error;
 		size_t WriteCallback(char* data, size_t size, size_t count, void* userData)
 		{
 			std::string* output = static_cast<std::string*>(userData);
@@ -98,6 +100,7 @@ namespace NS::Steam
 	std::unique_ptr<IHttpClient> SteamCdnClient::CreatePlatformHttpClient(std::string* error)
 	{
 #if defined(NS_STEAM_HAS_CURL)
+      (void)error;
 		return std::make_unique<CurlHttpClient>();
 #else
 		if (error)
