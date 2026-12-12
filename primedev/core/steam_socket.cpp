@@ -62,14 +62,14 @@ namespace NS::Steam
 					return 0;
 				try
 				{
-					winrt::Windows::Storage::Streams::IBuffer winrtBuffer = winrt::Windows::Storage::Streams::Buffer(static_cast<std::uint32_t>(size));
-					const std::uint32_t read = m_socket.InputStream().ReadAsync(winrtBuffer, static_cast<std::uint32_t>(size), winrt::Windows::Storage::Streams::BufferInputStreamOptions::None).get();
-					if (read == 0)
+					winrt::Windows::Storage::Streams::DataReader reader(m_socket.InputStream());
+					const std::uint32_t bytesLoaded = reader.LoadAsync(static_cast<std::uint32_t>(size)).get();
+					if (bytesLoaded == 0)
 						return 0;
-					winrt::Windows::Storage::Streams::DataReader reader(winrtBuffer);
-					reader.LoadAsync(read).get();
-					reader.ReadBytes(buffer, read);
-					return read;
+					// ReadBytes returns an array; copy to our buffer
+					auto data = reader.ReadBytes(bytesLoaded);
+					std::memcpy(buffer, data.data(), bytesLoaded);
+					return static_cast<std::size_t>(bytesLoaded);
 				}
 				catch (...)
 				{
@@ -83,13 +83,11 @@ namespace NS::Steam
 					return true;
 				try
 				{
-					winrt::Windows::Storage::Streams::IBuffer winrtBuffer = winrt::Windows::Storage::Streams::Buffer(static_cast<std::uint32_t>(size));
-					winrt::Windows::Storage::Streams::DataWriter writer(winrtBuffer);
-					writer.WriteBytes(buffer, static_cast<std::uint32_t>(size));
+					winrt::Windows::Storage::Streams::DataWriter writer(m_socket.OutputStream());
+					// WriteBytes takes an array_view or pointer+size
+					writer.WriteBytes(winrt::array_view<const std::uint8_t>(buffer, size));
 					writer.StoreAsync().get();
 					writer.FlushAsync().get();
-					m_socket.OutputStream().WriteAsync(winrtBuffer).get();
-					m_socket.OutputStream().FlushAsync().get();
 					return true;
 				}
 				catch (...)
