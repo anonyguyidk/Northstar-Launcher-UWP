@@ -14,9 +14,7 @@
 #endif
 
 #if defined(NS_STEAM_HAS_CURL)
-      (void)error;
 #include <curl/curl.h>
-
 #include <cstring>
 #endif
 
@@ -25,7 +23,6 @@ namespace NS::Steam
 	namespace
 	{
 #if defined(NS_STEAM_HAS_CURL)
-      (void)error;
 		size_t WriteCallback(char* data, size_t size, size_t count, void* userData)
 		{
 			std::string* output = static_cast<std::string*>(userData);
@@ -48,44 +45,43 @@ namespace NS::Steam
 			{
 				Response response;
 				CURL* handle = curl_easy_init();
+
 				if (!handle)
 				{
-					response.errorMessage = "Failed to initialise libcurl";
+					response.success = false;
+					response.errorMessage = "curl_easy_init failed";
 					return response;
 				}
 
 				curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-				curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-				curl_easy_setopt(handle, CURLOPT_TIMEOUT, 60L);
-				curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 15L);
-				curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, 1L);
-				curl_easy_setopt(handle, CURLOPT_SSL_VERIFYHOST, 2L);
-				curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, &WriteCallback);
+				curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, WriteCallback);
 				curl_easy_setopt(handle, CURLOPT_WRITEDATA, &response.body);
+				curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
+				curl_easy_setopt(handle, CURLOPT_TIMEOUT, 30L);
+				curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 10L);
+				curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
+				curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
 
 				struct curl_slist* headerList = nullptr;
-				for (const auto& header : headers)
+				for (const auto& h : headers)
 				{
-					const std::string line = header.first + ": " + header.second;
-					headerList = curl_slist_append(headerList, line.c_str());
+					std::string header = h.first + ": " + h.second;
+					headerList = curl_slist_append(headerList, header.c_str());
 				}
 				if (headerList)
 					curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headerList);
 
-				const CURLcode code = curl_easy_perform(handle);
-				if (code == CURLE_OK)
+				CURLcode code = curl_easy_perform(handle);
+				long httpCode = 0;
+				curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &httpCode);
+
+				response.success = (code == CURLE_OK) && (httpCode >= 200 && httpCode < 300);
+				if (!response.success)
 				{
-					long status = 0;
-					curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
-					response.statusCode = static_cast<std::int32_t>(status);
-					response.success = (status >= 200 && status < 300);
-					if (!response.success)
-						response.errorMessage = "HTTP " + std::to_string(status);
-				}
-				else
-				{
-					response.success = false;
-					response.errorMessage = curl_easy_strerror(code);
+					if (code != CURLE_OK)
+						response.errorMessage = curl_easy_strerror(code);
+					else
+						response.errorMessage = "HTTP " + std::to_string(httpCode);
 				}
 
 				if (headerList)
@@ -100,7 +96,7 @@ namespace NS::Steam
 	std::unique_ptr<IHttpClient> SteamCdnClient::CreatePlatformHttpClient(std::string* error)
 	{
 #if defined(NS_STEAM_HAS_CURL)
-      (void)error;
+		(void)error;
 		return std::make_unique<CurlHttpClient>();
 #else
 		if (error)
