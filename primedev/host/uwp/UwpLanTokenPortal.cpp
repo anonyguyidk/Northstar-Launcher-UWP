@@ -645,7 +645,7 @@ namespace northstar::uwp
 					listener.BindServiceNameAsync(winrt::to_hstring(kPortalServiceName));
 
 				auto signal = std::make_shared<AsyncSignal>();
-				bind.Completed([signal](winrt::Windows::Foundation::IAsyncAction const&) { signal->Signal(); });
+				bind.Completed([signal](winrt::Windows::Foundation::IAsyncAction const&, winrt::Windows::Foundation::AsyncStatus) { signal->Signal(); });
 				{
 					std::lock_guard<std::mutex> lock(state->mtx);
 					state->bindSignal = signal;
