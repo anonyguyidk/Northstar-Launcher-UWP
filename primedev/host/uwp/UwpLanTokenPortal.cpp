@@ -57,13 +57,14 @@ namespace northstar::uwp
 			using namespace winrt::Windows::Networking::Connectivity;
 
 			std::string best;
-			winrt::Windows::Foundation::Collections::IVectorView<HostName> hostNames = NetworkInformation::GetHostNames();
+			auto hostNames = NetworkInformation::GetHostNames();
 			for (uint32_t i = 0; i < hostNames.Size(); ++i)
 			{
-				HostName hn = hostNames.GetAt(i);
-				if (hn.IPInformation() == nullptr)
+				auto hn = hostNames.GetAt(i);
+				auto ipInfo = hn.IPInformation();
+				if (!ipInfo)
 					continue;
-				const auto type = hn.IPInformation()->NetworkAdapter().IanaInterfaceType();
+				const auto type = ipInfo.NetworkAdapter().IanaInterfaceType();
 				if (type != 6 && type != 71)
 					continue;
 				const auto ip = hn.CanonicalName();
