@@ -525,6 +525,147 @@ int main()
 	END_TEST();
 
 	// ---------------------------------------------------------------
+	// Incremental parser edge cases
+	// ---------------------------------------------------------------
+	TEST("HttpRequestParser reports Incomplete while the headers are still arriving")
+	{
+		HttpRequestParser parser;
+		ASSERT(parser.Feed("POST /submit HTTP/1.1\r\nContent-Len") == PortalHttpStatus::Incomplete);
+		ASSERT(parser.Feed("gth: 10\r\n") == PortalHttpStatus::Incomplete);
+		ASSERT(parser.Feed("\r\n") == PortalHttpStatus::Incomplete);
+		ASSERT(parser.Feed("pin=123456") == PortalHttpStatus::Complete);
+		ASSERT(parser.Request().body == "pin=123456");
+	}
+	END_TEST();
+
+	TEST("HttpRequestParser accepts a body split one byte at a time after the headers")
+	{
+		const std::string raw = "POST /submit HTTP/1.1\r\nContent-Length: 10\r\n\r\npin=123456";
+		HttpRequestParser parser;
+		std::size_t headerEnd = raw.find("\r\n\r\n") + 4;
+		ASSERT(parser.Feed(raw.substr(0, headerEnd)) == PortalHttpStatus::Incomplete);
+		for (std::size_t i = headerEnd; i < raw.size(); ++i)
+		{
+			const PortalHttpStatus status = parser.Feed(raw.substr(i, 1));
+			if (i + 1 < raw.size())
+				ASSERT(status == PortalHttpStatus::Incomplete);
+			else
+				ASSERT(status == PortalHttpStatus::Complete);
+		}
+		ASSERT(parser.Request().body == "pin=123456");
+	}
+	END_TEST();
+
+	TEST("HttpRequestParser rejects a duplicate Content-Length header")
+	{
+		HttpRequestParser parser;
+		ASSERT(parser.Feed("POST /submit HTTP/1.1\r\nContent-Length: 4\r\nContent-Length: 4\r\n\r\nbody") ==
+			   PortalHttpStatus::Invalid);
+	}
+	END_TEST();
+
+	TEST("HttpRequestParser rejects a non-numeric Content-Length")
+	{
+		HttpRequestParser parser;
+		ASSERT(parser.Feed("POST /submit HTTP/1.1\r\nContent-Length: abc\r\n\r\n") == PortalHttpStatus::Invalid);
+	}
+	END_TEST();
+
+	TEST("HttpRequestParser rejects a body larger than the declared Content-Length cap")
+	{
+		// The declared length is capped, so a body that claims more than the
+		// cap is rejected before any body byte is buffered.
+		HttpRequestParser parser;
+		const std::string raw = "POST /submit HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n";
+		ASSERT(parser.Feed(raw) == PortalHttpStatus::Invalid);
+	}
+	END_TEST();
+
+	TEST("HttpRequestParser ignores extra bytes after a complete request")
+	{
+		HttpRequestParser parser;
+		ASSERT(parser.Feed("GET / HTTP/1.1\r\n\r\nGARBAGE") == PortalHttpStatus::Complete);
+		ASSERT(parser.Feed("more") == PortalHttpStatus::Complete);
+		ASSERT(parser.Request().path == "/");
+	}
+	END_TEST();
+
+	TEST("HttpRequestParser tolerates header whitespace and folding-free extra spaces")
+	{
+		HttpRequestParser parser;
+		ASSERT(parser.Feed("POST /submit HTTP/1.1\r\nContent-Length:   4  \r\n\r\nbody") == PortalHttpStatus::Complete);
+		ASSERT(parser.Request().body == "body");
+	}
+	END_TEST();
+
+	// ---------------------------------------------------------------
+	// Query-string PIN handling
+	// ---------------------------------------------------------------
+	TEST("ValidateSubmission falls back to the query PIN when the body has none")
+	{
+		PortalSubmission sub;
+		const std::string body = "ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=T";
+		ASSERT(ValidateSubmission(body, "pin=123456", "123456", false, sub) == PortalSubmitResult::Ok);
+		ASSERT(sub.pin == "123456");
+	}
+	END_TEST();
+
+	TEST("ValidateSubmission rejects a wrong query PIN")
+	{
+		PortalSubmission sub;
+		const std::string body = "ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=T";
+		ASSERT(ValidateSubmission(body, "pin=000000", "123456", false, sub) == PortalSubmitResult::BadPin);
+	}
+	END_TEST();
+
+	// ---------------------------------------------------------------
+	// Portal form page
+	// ---------------------------------------------------------------
+	TEST("BuildFormHtml never contains the PIN")
+	{
+		// The PIN is only shown on the launcher screen. Embedding it in the
+		// served page would let any host on the LAN read it with GET / and
+		// defeat the PIN gate.
+		const std::string html = BuildFormHtml("", "", "", "", "", "");
+		ASSERT(html.find("123456") == std::string::npos);
+		ASSERT(html.find("PIN: <strong>") == std::string::npos);
+		// The page still asks for the PIN in the form.
+		ASSERT(html.find("name=\"pin\"") != std::string::npos);
+		ASSERT(html.find("six-digit PIN shown on the launcher") != std::string::npos);
+	}
+	END_TEST();
+
+	TEST("BuildFormHtml never echoes a credential value")
+	{
+		const std::string html =
+			BuildFormHtml("SECRET_REMID", "SECRET_SID", "QV0SECRET_BEARER", "eyJSECRET_TICKET", "SECRET_USER", "SECRET_DEPOT");
+		ASSERT(html.find("SECRET_REMID") == std::string::npos);
+		ASSERT(html.find("SECRET_SID") == std::string::npos);
+		ASSERT(html.find("QV0SECRET_BEARER") == std::string::npos);
+		ASSERT(html.find("eyJSECRET_TICKET") == std::string::npos);
+		ASSERT(html.find("SECRET_USER") == std::string::npos);
+		ASSERT(html.find("SECRET_DEPOT") == std::string::npos);
+		// It only reports whether each field is configured.
+		ASSERT(html.find("Configured") != std::string::npos);
+	}
+	END_TEST();
+
+	TEST("BuildFormHtml reports an unset field without leaking anything")
+	{
+		const std::string html = BuildFormHtml("", "", "", "", "", "");
+		ASSERT(html.find("Not set") != std::string::npos);
+		ASSERT(html.find("Configured") == std::string::npos);
+	}
+	END_TEST();
+
+	TEST("BuildFormHtml posts to the submit route")
+	{
+		const std::string html = BuildFormHtml("", "", "", "", "", "");
+		ASSERT(html.find("method=\"POST\" action=\"/submit\"") != std::string::npos);
+	}
+	END_TEST();
+
+	// ---------------------------------------------------------------
 	// Summary
 	// ---------------------------------------------------------------
 	std::printf("\n%d passed, %d failed\n", passed, failed);

@@ -611,6 +611,93 @@ namespace northstar::uwp
 	}
 
 	// ---------------------------------------------------------------------
+	// Portal form page
+	// ---------------------------------------------------------------------
+
+	inline std::string BuildFormHtml(const std::string& eaRemid,
+									  const std::string& eaSid,
+									  const std::string& eaBearer,
+									  const std::string& steamTicket,
+									  const std::string& steamUsername,
+									  const std::string& steamDepotKey)
+	{
+		const auto configured = [](const std::string& value) { return value.empty() ? "Not set" : "Configured"; };
+		return R"(
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Northstar LAN Token Portal</title>
+<style>
+body { font-family: system-ui, sans-serif; max-width: 480px; margin: 2rem auto; padding: 1rem; }
+.field { margin-bottom: 1rem; }
+label { display: block; margin-bottom: 0.25rem; font-weight: 600; }
+input[type=text], input[type=password] { width: 100%; padding: 0.5rem; box-sizing: border-box; }
+.btn { width: 100%; padding: 0.75rem; font-size: 1rem; background: #0066cc; color: white; border: none; border-radius: 4px; }
+.status { color: #666; font-size: 0.875rem; margin-top: 0.25rem; }
+.error { color: #cc0000; }
+</style>
+</head>
+<body>
+<h1>Northstar LAN Token Portal</h1>
+<p>Enter your EA and Steam credentials to configure the launcher.</p>
+<p class="status">Enter the six-digit PIN shown on the launcher.</p>
+<form method="POST" action="/submit">
+<div class="field">
+	<label>PIN <span class="error">*</span></label>
+	<input type="password" name="pin" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" />
+</div>
+<fieldset>
+	<legend>EA Account</legend>
+	<div class="field">
+	<label>remid <span class="error">*</span></label>
+	<input type="text" name="ea_remid" required />
+	<div class="status">Current: )" +
+			   HtmlEscape(configured(eaRemid)) + R"(</div>
+	</div>
+	<div class="field">
+	<label>sid <span class="error">*</span></label>
+	<input type="text" name="ea_sid" required />
+	<div class="status">Current: )" +
+			   HtmlEscape(configured(eaSid)) + R"(</div>
+	</div>
+	<div class="field">
+	<label>bearer token <span class="error">*</span></label>
+	<input type="text" name="ea_bearer" required />
+	<div class="status">Current: )" +
+			   HtmlEscape(configured(eaBearer)) + R"(</div>
+	</div>
+</fieldset>
+<fieldset>
+	<legend>Steam</legend>
+	<div class="field">
+	<label>Auth Ticket <span class="error">*</span></label>
+	<input type="text" name="steam_ticket" required />
+	<div class="status">Current: )" +
+			   HtmlEscape(configured(steamTicket)) + R"(</div>
+	</div>
+	<div class="field">
+	<label>Account Name</label>
+	<input type="text" name="steam_username" />
+	<div class="status">Current: )" +
+			   HtmlEscape(configured(steamUsername)) + R"(</div>
+	</div>
+	<div class="field">
+	<label>Depot Key (optional)</label>
+	<input type="text" name="steam_depot_key" />
+	<div class="status">Current: )" +
+			   HtmlEscape(configured(steamDepotKey)) + R"(</div>
+	</div>
+</fieldset>
+<button type="submit" class="btn">Submit & Save</button>
+</form>
+</body>
+</html>
+)";
+	}
+
+	// ---------------------------------------------------------------------
 	// C-style API for UwpApp.cpp (avoids exposing the class in the header)
 	// ---------------------------------------------------------------------
 	// Called by UwpApp to start the portal server. onSave is invoked with the
