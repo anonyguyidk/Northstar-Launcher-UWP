@@ -66,9 +66,9 @@ namespace NS::Steam
 					const std::uint32_t bytesLoaded = reader.LoadAsync(static_cast<std::uint32_t>(size)).get();
 					if (bytesLoaded == 0)
 						return 0;
-					// ReadBytes returns an array; copy to our buffer
-					auto data = reader.ReadBytes(bytesLoaded);
-					std::memcpy(buffer, data.data(), bytesLoaded);
+					// ReadBytes returns the loaded bytes as a vector/array_view (no args)
+					auto data = reader.ReadBytes();
+					std::memcpy(buffer, data.data(), static_cast<std::size_t>(bytesLoaded));
 					return static_cast<std::size_t>(bytesLoaded);
 				}
 				catch (...)
@@ -84,7 +84,7 @@ namespace NS::Steam
 				try
 				{
 					winrt::Windows::Storage::Streams::DataWriter writer(m_socket.OutputStream());
-					// WriteBytes takes an array_view or pointer+size
+					// WriteBytes takes an array_view
 					writer.WriteBytes(winrt::array_view<const std::uint8_t>(buffer, size));
 					writer.StoreAsync().get();
 					writer.FlushAsync().get();
