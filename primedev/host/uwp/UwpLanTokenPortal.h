@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <functional>
 
 namespace northstar::uwp
 {
@@ -289,4 +290,16 @@ namespace northstar::uwp
 		return true;
 	}
 
+	// ---------------------------------------------------------------------
+	// C-style API for UwpApp.cpp (avoids exposing the class in the header)
+	// ---------------------------------------------------------------------
+	// Called by UwpApp to start the portal server. onSave is invoked with the
+	// normalized submission when validation passes; return true to persist.
+	using LanTokenPortalSaveCallback = std::function<bool(const PortalSubmission&)>;
+
+	void StartLanTokenPortal(LanTokenPortalSaveCallback onSave);
+	void StopLanTokenPortal();
+	bool LanTokenPortalRunning();
+	std::string LanTokenPortalUrl();
+	std::string LanTokenPortalPin();
 } // namespace northstar::uwp

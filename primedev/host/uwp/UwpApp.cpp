@@ -63,14 +63,6 @@ using winrt::Windows::UI::Core::WindowActivatedEventArgs;
 using winrt::Windows::UI::Input::PointerUpdateKind;
 
 // LAN Token Portal lifecycle functions (defined in UwpLanTokenPortal.cpp)
-namespace northstar::uwp
-{
-	void StartLanTokenPortal(std::function<bool(const PortalSubmission&)> onSave);
-	void StopLanTokenPortal();
-	bool LanTokenPortalRunning();
-	std::string LanTokenPortalUrl();
-	std::string LanTokenPortalPin();
-} // namespace northstar::uwp
 
 namespace
 {
