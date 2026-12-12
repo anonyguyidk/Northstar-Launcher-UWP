@@ -154,7 +154,7 @@ namespace NS::Depot
 			}
 
 		private:
-			std::chrono::steady_clock::time_point m_lastUpdate{};
+			std::chrono::steady_clock::time_point m_lastUpdate {};
 			uint64_t m_lastBytes = 0;
 			double m_smoothedBps = 0.0;
 			uint64_t m_lastEta = UINT64_MAX;
@@ -806,32 +806,33 @@ namespace NS::Depot
 			const ProgressCallback progressCb = m_progressCb;
 			const CompletionCallback completionCb = m_completionCb;
 
-			m_transport->SetProgressCallback([this, progressCb](const NS::Steam::DepotTransportProgress& transportProgress)
-			{
-				std::lock_guard<std::mutex> lock(m_mutex);
-				m_progress.bytesDownloaded = transportProgress.bytesDownloaded;
-				m_progress.totalBytes = transportProgress.totalBytes;
-				m_progress.currentChunkIndex = transportProgress.chunksCompleted;
-				m_progress.totalChunks = transportProgress.totalChunks;
-				m_progress.activeWorkers = transportProgress.activeWorkers;
-				m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
-				if (m_progress.state == AcquisitionState::FetchingManifest && transportProgress.totalChunks > 0)
-					m_progress.state = AcquisitionState::Downloading;
-
-				// Calculate smoothed ETA
-				uint64_t eta = m_etaCalculator.Update(m_progress.bytesDownloaded, m_progress.totalBytes);
-				m_progress.etaSeconds = eta;
-
-				// Approximate current speed from ETA
-				if (eta != UINT64_MAX && eta != 0 && m_progress.bytesDownloaded < m_progress.totalBytes)
+			m_transport->SetProgressCallback(
+				[this, progressCb](const NS::Steam::DepotTransportProgress& transportProgress)
 				{
-					uint64_t remaining = m_progress.totalBytes - m_progress.bytesDownloaded;
-					m_progress.currentSpeedBps = remaining / eta;
-				}
+					std::lock_guard<std::mutex> lock(m_mutex);
+					m_progress.bytesDownloaded = transportProgress.bytesDownloaded;
+					m_progress.totalBytes = transportProgress.totalBytes;
+					m_progress.currentChunkIndex = transportProgress.chunksCompleted;
+					m_progress.totalChunks = transportProgress.totalChunks;
+					m_progress.activeWorkers = transportProgress.activeWorkers;
+					m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+					if (m_progress.state == AcquisitionState::FetchingManifest && transportProgress.totalChunks > 0)
+						m_progress.state = AcquisitionState::Downloading;
 
-				if (progressCb)
-					progressCb(m_progress);
-			});
+					// Calculate smoothed ETA
+					uint64_t eta = m_etaCalculator.Update(m_progress.bytesDownloaded, m_progress.totalBytes);
+					m_progress.etaSeconds = eta;
+
+					// Approximate current speed from ETA
+					if (eta != UINT64_MAX && eta != 0 && m_progress.bytesDownloaded < m_progress.totalBytes)
+					{
+						uint64_t remaining = m_progress.totalBytes - m_progress.bytesDownloaded;
+						m_progress.currentSpeedBps = remaining / eta;
+					}
+
+					if (progressCb)
+						progressCb(m_progress);
+				});
 
 			m_workerThread = std::thread(
 				[this, config = std::move(config), progressCb, completionCb]()
@@ -1049,7 +1050,8 @@ namespace NS::Depot
 	class UwpDepotDownloader final : public IUwpDepotDownloader
 	{
 	public:
-		UwpDepotDownloader(const std::filesystem::path& storageRoot, const ProgressCallback& progressCb, const CompletionCallback& completionCb)
+		UwpDepotDownloader(
+			const std::filesystem::path& storageRoot, const ProgressCallback& progressCb, const CompletionCallback& completionCb)
 			: m_storageRoot(storageRoot)
 			, m_progressCb(progressCb)
 			, m_completionCb(completionCb)
@@ -1250,30 +1252,31 @@ namespace NS::Depot
 			const ProgressCallback progressCb = m_progressCb;
 			const CompletionCallback completionCb = m_completionCb;
 
-			m_transport->SetProgressCallback([this, progressCb](const NS::Steam::DepotTransportProgress& transportProgress)
-			{
-				std::lock_guard<std::mutex> lock(m_mutex);
-				m_progress.bytesDownloaded = transportProgress.bytesDownloaded;
-				m_progress.totalBytes = transportProgress.totalBytes;
-				m_progress.currentChunkIndex = transportProgress.chunksCompleted;
-				m_progress.totalChunks = transportProgress.totalChunks;
-				m_progress.activeWorkers = transportProgress.activeWorkers;
-				m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
-				if (m_progress.state == AcquisitionState::FetchingManifest && transportProgress.totalChunks > 0)
-					m_progress.state = AcquisitionState::Downloading;
-
-				uint64_t eta = m_etaCalculator.Update(m_progress.bytesDownloaded, m_progress.totalBytes);
-				m_progress.etaSeconds = eta;
-
-				if (eta != UINT64_MAX && eta != 0 && m_progress.bytesDownloaded < m_progress.totalBytes)
+			m_transport->SetProgressCallback(
+				[this, progressCb](const NS::Steam::DepotTransportProgress& transportProgress)
 				{
-					uint64_t remaining = m_progress.totalBytes - m_progress.bytesDownloaded;
-					m_progress.currentSpeedBps = remaining / eta;
-				}
+					std::lock_guard<std::mutex> lock(m_mutex);
+					m_progress.bytesDownloaded = transportProgress.bytesDownloaded;
+					m_progress.totalBytes = transportProgress.totalBytes;
+					m_progress.currentChunkIndex = transportProgress.chunksCompleted;
+					m_progress.totalChunks = transportProgress.totalChunks;
+					m_progress.activeWorkers = transportProgress.activeWorkers;
+					m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+					if (m_progress.state == AcquisitionState::FetchingManifest && transportProgress.totalChunks > 0)
+						m_progress.state = AcquisitionState::Downloading;
 
-				if (progressCb)
-					progressCb(m_progress);
-			});
+					uint64_t eta = m_etaCalculator.Update(m_progress.bytesDownloaded, m_progress.totalBytes);
+					m_progress.etaSeconds = eta;
+
+					if (eta != UINT64_MAX && eta != 0 && m_progress.bytesDownloaded < m_progress.totalBytes)
+					{
+						uint64_t remaining = m_progress.totalBytes - m_progress.bytesDownloaded;
+						m_progress.currentSpeedBps = remaining / eta;
+					}
+
+					if (progressCb)
+						progressCb(m_progress);
+				});
 
 			m_workerThread = std::thread(
 				[this, config = std::move(config), progressCb, completionCb]()
@@ -1340,7 +1343,8 @@ namespace NS::Depot
 #endif
 	}
 
-	std::unique_ptr<IUwpDepotDownloader> CreateTestDepotDownloader(const ProgressCallback& progressCb, const CompletionCallback& completionCb)
+	std::unique_ptr<IUwpDepotDownloader>
+	CreateTestDepotDownloader(const ProgressCallback& progressCb, const CompletionCallback& completionCb)
 	{
 		return std::make_unique<TestDepotDownloader>(progressCb, completionCb);
 	}

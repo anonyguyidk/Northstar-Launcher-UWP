@@ -35,65 +35,32 @@ namespace NS::Steam::Zstd
 		inline constexpr std::size_t kMinLiteralsFor4Streams = 6;
 
 		// The literal / match / offset code tables.
-		const std::uint8_t kLLBits[kMaxLL + 1] = {
-			0, 0, 0, 0, 0, 0, 0, 0,
-			0, 0, 0, 0, 0, 0, 0, 0,
-			1, 1, 1, 1, 2, 2, 3, 3,
-			4, 6, 7, 8, 9, 10, 11, 12,
-			13, 14, 15, 16};
-		const std::int16_t kLLDefaultNorm[kMaxLL + 1] = {
-			4, 3, 2, 2, 2, 2, 2, 2,
-			2, 2, 2, 2, 2, 1, 1, 1,
-			2, 2, 2, 2, 2, 2, 2, 2,
-			2, 3, 2, 1, 1, 1, 1, 1,
-			-1, -1, -1, -1};
-		const std::uint32_t kLLBase[kMaxLL + 1] = {
-			0, 1, 2, 3, 4, 5, 6, 7,
-			8, 9, 10, 11, 12, 13, 14, 15,
-			16, 18, 20, 22, 24, 28, 32, 40,
-			48, 64, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000,
-			0x2000, 0x4000, 0x8000, 0x10000};
+		const std::uint8_t kLLBits[kMaxLL + 1] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  0,  0,  0,  0,  1,  1,
+												  1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+		const std::int16_t kLLDefaultNorm[kMaxLL + 1] = {4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1,  1,  2,  2,
+														 2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1, -1, -1, -1, -1};
+		const std::uint32_t kLLBase[kMaxLL + 1] = {0,  1,  2,	 3,		4,	   5,	  6,	 7,		 8,		 9,		 10,	 11,
+												   12, 13, 14,	 15,	16,	   18,	  20,	 22,	 24,	 28,	 32,	 40,
+												   48, 64, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000, 0x4000, 0x8000, 0x10000};
 
-		const std::uint8_t kMLBits[kMaxML + 1] = {
-			0, 0, 0, 0, 0, 0, 0, 0,
-			0, 0, 0, 0, 0, 0, 0, 0,
-			0, 0, 0, 0, 0, 0, 0, 0,
-			0, 0, 0, 0, 0, 0, 0, 0,
-			1, 1, 1, 1, 2, 2, 3, 3,
-			4, 4, 5, 7, 8, 9, 10, 11,
-			12, 13, 14, 15, 16};
-		const std::int16_t kMLDefaultNorm[kMaxML + 1] = {
-			1, 4, 3, 2, 2, 2, 2, 2,
-			2, 1, 1, 1, 1, 1, 1, 1,
-			1, 1, 1, 1, 1, 1, 1, 1,
-			1, 1, 1, 1, 1, 1, 1, 1,
-			1, 1, 1, 1, 1, 1, 1, 1,
-			1, 1, 1, 1, 1, 1, -1, -1,
-			-1, -1, -1, -1, -1};
-		const std::uint32_t kMLBase[kMaxML + 1] = {
-			3, 4, 5, 6, 7, 8, 9, 10,
-			11, 12, 13, 14, 15, 16, 17, 18,
-			19, 20, 21, 22, 23, 24, 25, 26,
-			27, 28, 29, 30, 31, 32, 33, 34,
-			35, 37, 39, 41, 43, 47, 51, 59,
-			67, 83, 99, 0x83, 0x103, 0x203, 0x403, 0x803,
-			0x1003, 0x2003, 0x4003, 0x8003, 0x10003};
+		const std::uint8_t kMLBits[kMaxML + 1] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  0,  0,  0,  0,  0,  0, 0,
+												  0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+		const std::int16_t kMLDefaultNorm[kMaxML + 1] = {1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1,  1,  1,  1,  1,  1,  1, 1,
+														 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,  1,  1,  1,  1,  1,  1, 1,
+														 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1};
+		const std::uint32_t kMLBase[kMaxML + 1] = {3,  4,	 5,		6,	   7,	  8,	 9,		 10,	 11,	 12,	 13,	 14, 15, 16,
+												   17, 18,	 19,	20,	   21,	  22,	 23,	 24,	 25,	 26,	 27,	 28, 29, 30,
+												   31, 32,	 33,	34,	   35,	  37,	 39,	 41,	 43,	 47,	 51,	 59, 67, 83,
+												   99, 0x83, 0x103, 0x203, 0x403, 0x803, 0x1003, 0x2003, 0x4003, 0x8003, 0x10003};
 
-		const std::uint8_t kOffBits[kMaxOff + 1] = {
-			0, 1, 2, 3, 4, 5, 6, 7,
-			8, 9, 10, 11, 12, 13, 14, 15,
-			16, 17, 18, 19, 20, 21, 22, 23,
-			24, 25, 26, 27, 28, 29, 30, 31};
-		const std::int16_t kOffDefaultNorm[kDefaultMaxOff + 1] = {
-			1, 1, 1, 1, 1, 1, 2, 2,
-			2, 1, 1, 1, 1, 1, 1, 1,
-			1, 1, 1, 1, 1, 1, 1, 1,
-			-1, -1, -1, -1, -1};
+		const std::uint8_t kOffBits[kMaxOff + 1] = {0,	1,	2,	3,	4,	5,	6,	7,	8,	9,	10, 11, 12, 13, 14, 15,
+													16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
+		const std::int16_t kOffDefaultNorm[kDefaultMaxOff + 1] = {1, 1, 1, 1, 1, 1, 2, 2, 2, 1,	 1,	 1,	 1,	 1, 1,
+																  1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1};
 		const std::uint32_t kOffBase[kMaxOff + 1] = {
-			0, 1, 1, 5, 0xD, 0x1D, 0x3D, 0x7D,
-			0xFD, 0x1FD, 0x3FD, 0x7FD, 0xFFD, 0x1FFD, 0x3FFD, 0x7FFD,
-			0xFFFD, 0x1FFFD, 0x3FFFD, 0x7FFFD, 0xFFFFD, 0x1FFFFD, 0x3FFFFD, 0x7FFFFD,
-			0xFFFFFD, 0x1FFFFFD, 0x3FFFFFD, 0x7FFFFFD, 0xFFFFFFD, 0x1FFFFFFD, 0x3FFFFFFD, 0x7FFFFFFD};
+			0,		  1,		1,		  5,		 0xD,		0x1D,	   0x3D,	  0x7D,		  0xFD,		  0x1FD,	 0x3FD,
+			0x7FD,	  0xFFD,	0x1FFD,	  0x3FFD,	 0x7FFD,	0xFFFD,	   0x1FFFD,	  0x3FFFD,	  0x7FFFD,	  0xFFFFD,	 0x1FFFFD,
+			0x3FFFFD, 0x7FFFFD, 0xFFFFFD, 0x1FFFFFD, 0x3FFFFFD, 0x7FFFFFD, 0xFFFFFFD, 0x1FFFFFFD, 0x3FFFFFFD, 0x7FFFFFFD};
 
 		inline std::uint32_t ReadUint32(const std::uint8_t* data)
 		{
@@ -203,10 +170,7 @@ namespace NS::Steam::Zstd
 				return (container_ << bitsConsumed_) >> (64U - count);
 			}
 
-			void SkipBits(std::uint32_t count)
-			{
-				bitsConsumed_ += count;
-			}
+			void SkipBits(std::uint32_t count) { bitsConsumed_ += count; }
 
 			std::uint64_t ReadBits(std::uint32_t count)
 			{
@@ -369,7 +333,7 @@ namespace NS::Steam::Zstd
 				std::uint8_t buffer[8] = {};
 				std::memcpy(buffer, data, size);
 				return ReadNormalizedCounter(
-					normalizedCounter, maxSymbolValue, maxSymbolOut, tableLogOut, buffer, sizeof(buffer), bytesRead, error) &&
+						   normalizedCounter, maxSymbolValue, maxSymbolOut, tableLogOut, buffer, sizeof(buffer), bytesRead, error) &&
 					   (bytesRead <= size);
 			}
 
@@ -525,7 +489,8 @@ namespace NS::Steam::Zstd
 
 		// Builds the generic FSE decoding table (used by the Huffman weight
 		// decoder).
-		bool BuildFseDTable(FseDTable& table, const std::int16_t* normalizedCounter, std::size_t maxSymbolValue, std::size_t tableLog, std::string* error)
+		bool BuildFseDTable(
+			FseDTable& table, const std::int16_t* normalizedCounter, std::size_t maxSymbolValue, std::size_t tableLog, std::string* error)
 		{
 			table.tableLog = static_cast<std::uint8_t>(tableLog);
 			const std::size_t tableSize = static_cast<std::size_t>(1) << tableLog;
@@ -653,8 +618,7 @@ namespace NS::Steam::Zstd
 				std::size_t maxSymbol = 255;
 				std::size_t tableLog = 0;
 				std::size_t counterBytes = 0;
-				if (!ReadNormalizedCounter(
-						normalizedCounter, 255, maxSymbol, tableLog, data + 1, headerSize, counterBytes, error))
+				if (!ReadNormalizedCounter(normalizedCounter, 255, maxSymbol, tableLog, data + 1, headerSize, counterBytes, error))
 				{
 					return false;
 				}
@@ -1076,7 +1040,14 @@ namespace NS::Steam::Zstd
 
 		// Builds the default (predefined) sequence tables from the default
 		// normalized counters.
-		bool BuildDefaultSeqDTable(SeqDTable& table, const std::int16_t* defaultNorm, std::size_t maxSymbolValue, const std::uint32_t* baseValue, const std::uint8_t* nbAdditionalBits, std::size_t tableLog, std::string* error)
+		bool BuildDefaultSeqDTable(
+			SeqDTable& table,
+			const std::int16_t* defaultNorm,
+			std::size_t maxSymbolValue,
+			const std::uint32_t* baseValue,
+			const std::uint8_t* nbAdditionalBits,
+			std::size_t tableLog,
+			std::string* error)
 		{
 			return BuildSeqDTable(table, defaultNorm, maxSymbolValue, baseValue, nbAdditionalBits, tableLog, error);
 		}
@@ -1216,7 +1187,13 @@ namespace NS::Steam::Zstd
 				{
 				case SymbolEncodingType::Predefined:
 					if (!BuildDefaultSeqDTable(
-							*spec.table, spec.defaultNorm, spec.maxSymbol, spec.baseValue, spec.nbAdditionalBits, spec.defaultNormLog, error))
+							*spec.table,
+							spec.defaultNorm,
+							spec.maxSymbol,
+							spec.baseValue,
+							spec.nbAdditionalBits,
+							spec.defaultNormLog,
+							error))
 						return false;
 					context.hasPredefined = true;
 					break;
@@ -1252,7 +1229,14 @@ namespace NS::Steam::Zstd
 					std::size_t tableLog = 0;
 					std::size_t headerBytes = 0;
 					if (!ReadNormalizedCounter(
-							normalizedCounter, spec.maxSymbol, maxSymbol, tableLog, ip, static_cast<std::size_t>(iend - ip), headerBytes, error))
+							normalizedCounter,
+							spec.maxSymbol,
+							maxSymbol,
+							tableLog,
+							ip,
+							static_cast<std::size_t>(iend - ip),
+							headerBytes,
+							error))
 						return false;
 					if (tableLog > spec.maxLog)
 					{
@@ -1260,8 +1244,7 @@ namespace NS::Steam::Zstd
 							*error = "FSE sequence table log is too large";
 						return false;
 					}
-					if (!BuildSeqDTable(
-							*spec.table, normalizedCounter, maxSymbol, spec.baseValue, spec.nbAdditionalBits, tableLog, error))
+					if (!BuildSeqDTable(*spec.table, normalizedCounter, maxSymbol, spec.baseValue, spec.nbAdditionalBits, tableLog, error))
 						return false;
 					ip += headerBytes;
 					break;
@@ -1727,8 +1710,16 @@ namespace NS::Steam::Zstd
 
 				Sequence sequence;
 				if (!DecodeSequence(
-						llState, mlState, ofState, stream, prevOffset0, prevOffset1, prevOffset2, sequence,
-						index + 1 == nbSequences, error))
+						llState,
+						mlState,
+						ofState,
+						stream,
+						prevOffset0,
+						prevOffset1,
+						prevOffset2,
+						sequence,
+						index + 1 == nbSequences,
+						error))
 					return false;
 
 				const std::uint8_t* const literalEnd = literalPtr + sequence.literalLength;
@@ -1762,7 +1753,6 @@ namespace NS::Steam::Zstd
 				// The copy may overlap, so it has to be done byte by byte.
 				for (std::size_t copy = 0; copy < matchLength; ++copy)
 					output[output.size() - matchLength + copy] = output[matchStart + copy];
-
 			}
 
 			// Any remaining literals are copied verbatim.
@@ -1779,11 +1769,7 @@ namespace NS::Steam::Zstd
 
 		// Decodes a single compressed block.
 		bool DecodeCompressedBlock(
-			DecodeContext& context,
-			const std::uint8_t* data,
-			std::size_t size,
-			std::vector<std::uint8_t>& output,
-			std::string* error)
+			DecodeContext& context, const std::uint8_t* data, std::size_t size, std::vector<std::uint8_t>& output, std::string* error)
 		{
 			std::vector<std::uint8_t> literals;
 			std::size_t literalBytes = 0;
@@ -1947,7 +1933,8 @@ namespace NS::Steam::Zstd
 		}
 	} // namespace
 
-	bool Decompress(const std::uint8_t* data, std::size_t size, std::size_t expectedSize, std::vector<std::uint8_t>& output, std::string* error)
+	bool
+	Decompress(const std::uint8_t* data, std::size_t size, std::size_t expectedSize, std::vector<std::uint8_t>& output, std::string* error)
 	{
 		output.clear();
 		if (!data || size < 4)
@@ -2045,8 +2032,8 @@ namespace NS::Steam::Zstd
 		if (expectedSize != 0 && output.size() != expectedSize)
 		{
 			if (error)
-				*error = "The zstd frame decompressed to " + std::to_string(output.size()) + " bytes, expected " +
-						 std::to_string(expectedSize);
+				*error =
+					"The zstd frame decompressed to " + std::to_string(output.size()) + " bytes, expected " + std::to_string(expectedSize);
 			return false;
 		}
 		if (header.hasContentSize && output.size() != header.contentSize)

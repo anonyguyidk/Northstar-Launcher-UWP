@@ -18,7 +18,10 @@ namespace NS::Steam::Crypto
 		// ------------------------------------------------------------------
 		// AES-256 (FIPS-197) block implementation.
 		// ------------------------------------------------------------------
-		inline std::uint8_t Xtime(std::uint8_t value) { return static_cast<std::uint8_t>((value << 1U) ^ ((value & 0x80U) ? 0x1bU : 0x00U)); }
+		inline std::uint8_t Xtime(std::uint8_t value)
+		{
+			return static_cast<std::uint8_t>((value << 1U) ^ ((value & 0x80U) ? 0x1bU : 0x00U));
+		}
 
 		std::uint8_t Gmul(std::uint8_t a, std::uint8_t b)
 		{
@@ -57,9 +60,8 @@ namespace NS::Steam::Crypto
 				}
 			}
 
-			auto rotateLeft = [](std::uint8_t value, int bits) -> std::uint8_t {
-				return static_cast<std::uint8_t>(((value << bits) | (value >> (8 - bits))) & 0xffU);
-			};
+			auto rotateLeft = [](std::uint8_t value, int bits) -> std::uint8_t
+			{ return static_cast<std::uint8_t>(((value << bits) | (value >> (8 - bits))) & 0xffU); };
 
 			for (int value = 0; value < 256; ++value)
 			{
@@ -185,7 +187,10 @@ namespace NS::Steam::Crypto
 		// ------------------------------------------------------------------
 		// SHA-1
 		// ------------------------------------------------------------------
-		std::uint32_t RotateLeft(std::uint32_t value, int bits) { return (value << bits) | (value >> (32 - bits)); }
+		std::uint32_t RotateLeft(std::uint32_t value, int bits)
+		{
+			return (value << bits) | (value >> (32 - bits));
+		}
 
 		void Sha1Transform(std::uint32_t state[5], const std::uint8_t block[64])
 		{
@@ -194,8 +199,7 @@ namespace NS::Steam::Crypto
 			{
 				words[index] = (static_cast<std::uint32_t>(block[index * 4]) << 24U) |
 							   (static_cast<std::uint32_t>(block[index * 4 + 1]) << 16U) |
-							   (static_cast<std::uint32_t>(block[index * 4 + 2]) << 8U) |
-							   static_cast<std::uint32_t>(block[index * 4 + 3]);
+							   (static_cast<std::uint32_t>(block[index * 4 + 2]) << 8U) | static_cast<std::uint32_t>(block[index * 4 + 3]);
 			}
 			for (int index = 16; index < 80; ++index)
 				words[index] = RotateLeft(words[index - 3] ^ words[index - 8] ^ words[index - 14] ^ words[index - 16], 1);
@@ -429,12 +433,7 @@ namespace NS::Steam::Crypto
 		}
 	}
 
-	void HmacSha1(
-		const std::uint8_t* key,
-		std::size_t keySize,
-		const std::uint8_t* data,
-		std::size_t size,
-		std::uint8_t out[kHmacSha1Size])
+	void HmacSha1(const std::uint8_t* key, std::size_t keySize, const std::uint8_t* data, std::size_t size, std::uint8_t out[kHmacSha1Size])
 	{
 		std::array<std::uint8_t, 64> paddedKey {};
 		if (keySize > 64)
@@ -518,7 +517,7 @@ namespace NS::Steam::Crypto
 		while (index + 3U <= size)
 		{
 			const std::uint32_t triple = (static_cast<std::uint32_t>(data[index]) << 16U) |
-										(static_cast<std::uint32_t>(data[index + 1]) << 8U) | static_cast<std::uint32_t>(data[index + 2]);
+										 (static_cast<std::uint32_t>(data[index + 1]) << 8U) | static_cast<std::uint32_t>(data[index + 2]);
 			output.push_back(kBase64Alphabet[(triple >> 18U) & 0x3fU]);
 			output.push_back(kBase64Alphabet[(triple >> 12U) & 0x3fU]);
 			output.push_back(kBase64Alphabet[(triple >> 6U) & 0x3fU]);
@@ -571,9 +570,8 @@ namespace NS::Steam::Crypto
 				if (values[part] < 0)
 					return false;
 			}
-			const std::uint32_t triple = (static_cast<std::uint32_t>(values[0]) << 18U) |
-										(static_cast<std::uint32_t>(values[1]) << 12U) |
-										(static_cast<std::uint32_t>(values[2]) << 6U) | static_cast<std::uint32_t>(values[3]);
+			const std::uint32_t triple = (static_cast<std::uint32_t>(values[0]) << 18U) | (static_cast<std::uint32_t>(values[1]) << 12U) |
+										 (static_cast<std::uint32_t>(values[2]) << 6U) | static_cast<std::uint32_t>(values[3]);
 			output.push_back(static_cast<std::uint8_t>((triple >> 16U) & 0xffU));
 			if (padding < 2)
 				output.push_back(static_cast<std::uint8_t>((triple >> 8U) & 0xffU));

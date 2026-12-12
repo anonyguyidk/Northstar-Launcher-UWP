@@ -38,7 +38,7 @@ namespace NS::Steam
 				try
 				{
 					m_socket = winrt::Windows::Networking::Sockets::StreamSocket();
-					winrt::Windows::Networking::HostName hostName{winrt::to_hstring(host)};
+					winrt::Windows::Networking::HostName hostName {winrt::to_hstring(host)};
 					// ConnectAsync takes (HostName, hstring) for port - convert port to string
 					m_socket.ConnectAsync(hostName, winrt::to_hstring(std::to_string(port))).get();
 					return true;

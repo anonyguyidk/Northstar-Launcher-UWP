@@ -366,7 +366,6 @@ namespace NS::Depot
 		return result;
 	}
 
-
 	// Checked multiplication for chunk calculations
 	inline bool CheckedMultiply(uint64_t count, uint64_t size, uint64_t& result)
 	{

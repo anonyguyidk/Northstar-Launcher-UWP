@@ -266,8 +266,7 @@ namespace northstar::uwp
 				const std::size_t remaining = response.size() - offset;
 				const uint32_t chunk = static_cast<uint32_t>((std::min)(remaining, static_cast<std::size_t>(64 * 1024)));
 				DataWriter writer;
-				writer.WriteBytes(
-					winrt::array_view<const uint8_t>(reinterpret_cast<const uint8_t*>(response.data() + offset), chunk));
+				writer.WriteBytes(winrt::array_view<const uint8_t>(reinterpret_cast<const uint8_t*>(response.data() + offset), chunk));
 				socket.OutputStream().WriteAsync(writer.DetachBuffer()).get();
 				offset += chunk;
 			}
@@ -316,11 +315,19 @@ namespace northstar::uwp
 				steamDepotKey = state->steamDepotKey;
 			}
 			SendResponse(
-				socket, 200, "OK", "text/html; charset=utf-8", BuildFormHtml(eaRemid, eaSid, eaBearer, steamTicket, steamUsername, steamDepotKey));
+				socket,
+				200,
+				"OK",
+				"text/html; charset=utf-8",
+				BuildFormHtml(eaRemid, eaSid, eaBearer, steamTicket, steamUsername, steamDepotKey));
 		}
 
 		void HandleSubmit(
-			const std::shared_ptr<PortalState>& state, uint64_t generation, StreamSocket socket, const std::string& body, const std::string& query)
+			const std::shared_ptr<PortalState>& state,
+			uint64_t generation,
+			StreamSocket socket,
+			const std::string& body,
+			const std::string& query)
 		{
 			// The submit path never holds the state mutex while the persistence
 			// callback runs, so a callback that stops the portal cannot deadlock
@@ -567,17 +574,19 @@ namespace northstar::uwp
 			const std::shared_ptr<std::atomic<bool>> done = worker->done;
 			try
 			{
-				worker->thread = std::thread([state, generation, socket, done]() {
-					try
+				worker->thread = std::thread(
+					[state, generation, socket, done]()
 					{
-						HandleClient(state, generation, socket);
-					}
-					catch (...)
-					{
-					}
-					state->clients.fetch_sub(1, std::memory_order_acq_rel);
-					done->store(true, std::memory_order_release);
-				});
+						try
+						{
+							HandleClient(state, generation, socket);
+						}
+						catch (...)
+						{
+						}
+						state->clients.fetch_sub(1, std::memory_order_acq_rel);
+						done->store(true, std::memory_order_release);
+					});
 			}
 			catch (...)
 			{
@@ -641,11 +650,11 @@ namespace northstar::uwp
 				// bind cannot wedge the launcher forever; on timeout the
 				// listener is closed and the portal reports that it is not
 				// running.
-				winrt::Windows::Foundation::IAsyncAction bind =
-					listener.BindServiceNameAsync(winrt::to_hstring(kPortalServiceName));
+				winrt::Windows::Foundation::IAsyncAction bind = listener.BindServiceNameAsync(winrt::to_hstring(kPortalServiceName));
 
 				auto signal = std::make_shared<AsyncSignal>();
-				bind.Completed([signal](winrt::Windows::Foundation::IAsyncAction const&, winrt::Windows::Foundation::AsyncStatus) { signal->Signal(); });
+				bind.Completed([signal](winrt::Windows::Foundation::IAsyncAction const&, winrt::Windows::Foundation::AsyncStatus)
+							   { signal->Signal(); });
 				{
 					std::lock_guard<std::mutex> lock(state->mtx);
 					state->bindSignal = signal;
@@ -713,7 +722,10 @@ namespace northstar::uwp
 	public:
 		using SaveCallback = LanTokenPortalSaveCallback;
 
-		LanTokenPortal() : m_state(std::make_shared<PortalState>()) {}
+		LanTokenPortal()
+			: m_state(std::make_shared<PortalState>())
+		{
+		}
 		~LanTokenPortal()
 		{
 			// Mark the shared state destroyed first so any late WinRT callback

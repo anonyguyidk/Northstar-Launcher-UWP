@@ -406,7 +406,8 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 			const bool hovered = m_input.hoverTab == static_cast<int>(index);
 			const bool pressed = m_input.pressedTab == static_cast<int>(index);
 			DrawQuad(region, active ? kPanelBorder : (pressed ? kPanel : kButton));
-			DrawQuad({region.left, region.bottom - 0.006f, region.right, region.bottom}, active ? kAccent : (hovered ? kBlue : kPanelBorder));
+			DrawQuad(
+				{region.left, region.bottom - 0.006f, region.right, region.bottom}, active ? kAccent : (hovered ? kBlue : kPanelBorder));
 			DrawTextCentered(tabLabels[index], (region.left + region.right) * 0.5f, region.top + 0.018f, 0.016f, active ? kAccent : kWhite);
 		}
 
@@ -425,9 +426,13 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 			const std::string cards[][3] = {
 				{"GAME FOLDER", m_input.storageReady ? "READY" : "NOT CONFIGURED", m_input.storagePath + " // OPEN STORAGE + DEPOT"},
 				{"AUTH TOKENS", auth, m_input.authDetail + " // OPEN AUTH + LAN"},
-				{"DIAGNOSTICS DESTINATION", m_input.diagnosticsFallback ? "LOCALSTATE FALLBACK" : (m_input.diagnosticsExternal ? "EXTERNAL" : "LOCALSTATE"), m_input.diagnosticsDetail + " // " + m_input.diagnosticsPath},
+				{"DIAGNOSTICS DESTINATION",
+				 m_input.diagnosticsFallback ? "LOCALSTATE FALLBACK" : (m_input.diagnosticsExternal ? "EXTERNAL" : "LOCALSTATE"),
+				 m_input.diagnosticsDetail + " // " + m_input.diagnosticsPath},
 				{"RUNTIME + MEMORY", runtime, m_input.runtimeDetail + " // " + m_input.memoryDetail + " // " + m_input.preflightDetail},
-				{"LOCAL LAN TOKEN PORTAL", m_input.portalActive ? "LISTENING :8471" : "STOPPED", m_input.portalActive ? m_input.portalUrl + " // OPEN AUTH + LAN" : "OPEN AUTH + LAN TO START"},
+				{"LOCAL LAN TOKEN PORTAL",
+				 m_input.portalActive ? "LISTENING :8471" : "STOPPED",
+				 m_input.portalActive ? m_input.portalUrl + " // OPEN AUTH + LAN" : "OPEN AUTH + LAN TO START"},
 			};
 			for (uint32_t index = 0; index < kLauncherControlCount; ++index)
 				button(index, cards[index][0] + "  //  " + cards[index][1], cards[index][2], index != 3 || m_input.runtimeReady);
@@ -443,7 +448,8 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 				{
 					const auto& option = m_input.storageOptions[index];
 					label = "DRIVE  //  " + option.path;
-					hint = option.availableBytes > 0 ? std::to_string(option.availableBytes / 1073741824ULL) + " GB FREE" : "ACCESS CHECK REQUIRED";
+					hint = option.availableBytes > 0 ? std::to_string(option.availableBytes / 1073741824ULL) + " GB FREE"
+													 : "ACCESS CHECK REQUIRED";
 					if (option.availableBytes > 0 && !option.spaceEnough)
 						hint += " // LOW FOR 50 GB DEPOT";
 				}
@@ -459,24 +465,25 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 						hint = "D:\\DEVELOPMENTFILES + USB // CURRENT: " + m_input.depotTarget;
 						break;
 					case 2:
-						{
-							const bool active = m_input.depotDownloadActive && !m_input.depotDownloadPaused && !m_input.depotDownloadComplete;
-							const bool paused = m_input.depotDownloadPaused && !m_input.depotDownloadComplete;
-							const bool complete = m_input.depotDownloadComplete;
-							if (active)
-								label = "PAUSE TITANFALL 2 DOWNLOAD";
-							else if (paused)
-								label = "RESUME TITANFALL 2 DOWNLOAD";
-							else
-								label = "DOWNLOAD / UPDATE TITANFALL 2";
-							std::string progress;
-							if (m_input.totalBytes > 0)
-								progress = std::to_string(m_input.bytesDownloaded / 1073741824ULL) + " / " + std::to_string(m_input.totalBytes / 1073741824ULL) + " GB";
-							else
-								progress = "0 / 0 GB";
-							hint = progress + "  //  " + clipped(m_input.depotDownloadActivity, 48) + "  //  " + m_input.depotTarget;
-						}
-						break;
+					{
+						const bool active = m_input.depotDownloadActive && !m_input.depotDownloadPaused && !m_input.depotDownloadComplete;
+						const bool paused = m_input.depotDownloadPaused && !m_input.depotDownloadComplete;
+						const bool complete = m_input.depotDownloadComplete;
+						if (active)
+							label = "PAUSE TITANFALL 2 DOWNLOAD";
+						else if (paused)
+							label = "RESUME TITANFALL 2 DOWNLOAD";
+						else
+							label = "DOWNLOAD / UPDATE TITANFALL 2";
+						std::string progress;
+						if (m_input.totalBytes > 0)
+							progress = std::to_string(m_input.bytesDownloaded / 1073741824ULL) + " / " +
+									   std::to_string(m_input.totalBytes / 1073741824ULL) + " GB";
+						else
+							progress = "0 / 0 GB";
+						hint = progress + "  //  " + clipped(m_input.depotDownloadActivity, 48) + "  //  " + m_input.depotTarget;
+					}
+					break;
 					case 3:
 						label = "DIAGNOSTICS: USE LOCALSTATE";
 						hint = "DEFAULT + GUARANTEED APPCONTAINER STORAGE";
@@ -495,20 +502,54 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 		}
 		else
 		{
-			button(0, "EA AUTH  //  " + std::string(m_input.eaReady ? "READY" : "CONFIGURE"), "REMID + SID + BEARER // MASKED ENTRY; NEVER LOGGED", m_input.eaReady);
-			button(1, "STEAM AUTH  //  " + std::string(m_input.steamReady ? "READY" : "CONFIGURE"), "AUTH TICKET + OPTIONAL DEPOT KEY // MASKED ENTRY", m_input.steamReady);
+			button(
+				0,
+				"EA AUTH  //  " + std::string(m_input.eaReady ? "READY" : "CONFIGURE"),
+				"REMID + SID + BEARER // MASKED ENTRY; NEVER LOGGED",
+				m_input.eaReady);
+			button(
+				1,
+				"STEAM AUTH  //  " + std::string(m_input.steamReady ? "READY" : "CONFIGURE"),
+				"AUTH TICKET + OPTIONAL DEPOT KEY // MASKED ENTRY",
+				m_input.steamReady);
 			const auto portal = LauncherControlRegion(m_input, 2);
 			const bool focused = m_input.focusedControl == 2;
 			DrawQuad(
 				{portal.left - 0.002f, portal.top - 0.003f, portal.right + 0.002f, portal.bottom + 0.003f},
 				focused ? kAccent : (m_input.hoverControl == 2 ? kBlue : kPanelBorder));
 			DrawQuad(portal, m_input.pressedControl == 2 ? kPanelBorder : kButton);
-			DrawText("LOCAL LAN TOKEN PORTAL  //  " + m_input.portalStatus, portal.left + 0.018f, portal.top + 0.014f, 0.019f, m_input.portalActive ? kAccent : kWhite);
-			DrawText(m_input.portalActive ? "TOGGLE: STOP LISTENER" : "TOGGLE: START LISTENER ON PORT 8471", portal.left + 0.018f, portal.top + 0.054f, 0.014f, kWhite);
-			DrawText(clipped(m_input.portalActive ? m_input.portalUrl : "HTTP://<XBOX-LAN-IP>:8471", 84), portal.left + 0.018f, portal.top + 0.091f, 0.018f, kBlue);
-			DrawText(m_input.portalActive ? "ONE-TIME PIN: " + m_input.portalPin : "ONE-TIME PIN: ------", portal.left + 0.018f, portal.top + 0.134f, 0.025f, kAccent);
-			DrawText("POST /SUBMIT // PIN REQUIRED // SECRETS SAVED TO LOCALSTATE; NEVER ECHOED", portal.left + 0.018f, portal.top + 0.185f, 0.012f, kMuted);
-			DrawText("LAN HTTP IS UNENCRYPTED; STOP AFTER SAVE OR BEFORE SUSPEND", portal.left + 0.018f, portal.top + 0.220f, 0.012f, kMuted);
+			DrawText(
+				"LOCAL LAN TOKEN PORTAL  //  " + m_input.portalStatus,
+				portal.left + 0.018f,
+				portal.top + 0.014f,
+				0.019f,
+				m_input.portalActive ? kAccent : kWhite);
+			DrawText(
+				m_input.portalActive ? "TOGGLE: STOP LISTENER" : "TOGGLE: START LISTENER ON PORT 8471",
+				portal.left + 0.018f,
+				portal.top + 0.054f,
+				0.014f,
+				kWhite);
+			DrawText(
+				clipped(m_input.portalActive ? m_input.portalUrl : "HTTP://<XBOX-LAN-IP>:8471", 84),
+				portal.left + 0.018f,
+				portal.top + 0.091f,
+				0.018f,
+				kBlue);
+			DrawText(
+				m_input.portalActive ? "ONE-TIME PIN: " + m_input.portalPin : "ONE-TIME PIN: ------",
+				portal.left + 0.018f,
+				portal.top + 0.134f,
+				0.025f,
+				kAccent);
+			DrawText(
+				"POST /SUBMIT // PIN REQUIRED // SECRETS SAVED TO LOCALSTATE; NEVER ECHOED",
+				portal.left + 0.018f,
+				portal.top + 0.185f,
+				0.012f,
+				kMuted);
+			DrawText(
+				"LAN HTTP IS UNENCRYPTED; STOP AFTER SAVE OR BEFORE SUSPEND", portal.left + 0.018f, portal.top + 0.220f, 0.012f, kMuted);
 		}
 
 		m_context->RSSetScissorRects(0, nullptr);
@@ -527,7 +568,12 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 				{region.left - 0.002f, region.top - 0.003f, region.right + 0.002f, region.bottom + 0.003f},
 				focused ? kAccent : (hovered ? kBlue : kPanelBorder));
 			DrawQuad(region, m_input.pressedControl == static_cast<int>(control) ? kPanelBorder : kButton);
-			DrawText(launch ? "LAUNCH NORTHSTAR" : "RUN DIAGNOSTICS", region.left + 0.020f, region.top + 0.014f, 0.021f, available ? kWhite : kMuted);
+			DrawText(
+				launch ? "LAUNCH NORTHSTAR" : "RUN DIAGNOSTICS",
+				region.left + 0.020f,
+				region.top + 0.014f,
+				0.021f,
+				available ? kWhite : kMuted);
 			DrawText(
 				launch ? (m_input.LaunchAvailable() ? "ALL PRE-FLIGHT GATES READY" : "LOCKED // READINESS + RUNTIME + MEMORY")
 					   : clipped("WRITE BREADCRUMBS // " + m_input.diagnosticsPath, 48),
@@ -536,16 +582,21 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 				0.011f,
 				focused ? kAccent : kMuted);
 		}
-		DrawText("DPAD/ARROWS: FOCUS   LB/RB OR LEFT/RIGHT: TAB   A/ENTER: CONFIRM   WHEEL: SCROLL   B: BACK", 0.04f, 0.956f, 0.012f, kMuted);
+		DrawText(
+			"DPAD/ARROWS: FOCUS   LB/RB OR LEFT/RIGHT: TAB   A/ENTER: CONFIRM   WHEEL: SCROLL   B: BACK", 0.04f, 0.956f, 0.012f, kMuted);
 
 		const float halfSize = 0.012f;
 		DrawQuad(
-			{(std::max)(0.0f, m_input.mouse.pointerX - halfSize), (std::max)(0.0f, m_input.mouse.pointerY - halfSize),
-			 (std::min)(1.0f, m_input.mouse.pointerX + halfSize), (std::min)(1.0f, m_input.mouse.pointerY + halfSize)},
+			{(std::max)(0.0f, m_input.mouse.pointerX - halfSize),
+			 (std::max)(0.0f, m_input.mouse.pointerY - halfSize),
+			 (std::min)(1.0f, m_input.mouse.pointerX + halfSize),
+			 (std::min)(1.0f, m_input.mouse.pointerY + halfSize)},
 			kDark);
 		DrawQuad(
-			{(std::max)(0.0f, m_input.mouse.pointerX - halfSize * 0.55f), (std::max)(0.0f, m_input.mouse.pointerY - halfSize * 0.55f),
-			 (std::min)(1.0f, m_input.mouse.pointerX + halfSize * 0.55f), (std::min)(1.0f, m_input.mouse.pointerY + halfSize * 0.55f)},
+			{(std::max)(0.0f, m_input.mouse.pointerX - halfSize * 0.55f),
+			 (std::max)(0.0f, m_input.mouse.pointerY - halfSize * 0.55f),
+			 (std::min)(1.0f, m_input.mouse.pointerX + halfSize * 0.55f),
+			 (std::min)(1.0f, m_input.mouse.pointerY + halfSize * 0.55f)},
 			kWhite);
 
 		const HRESULT flushResult = FlushVertices();

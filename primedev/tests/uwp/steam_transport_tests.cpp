@@ -63,7 +63,7 @@ namespace
 	{                                                                                                                                      \
 		if (!(expr))                                                                                                                       \
 		{                                                                                                                                  \
-			printf("\n  FAILED: %s (line %d)\n", #expr, __LINE__);                                                                        \
+			printf("\n  FAILED: %s (line %d)\n", #expr, __LINE__);                                                                         \
 			return false;                                                                                                                  \
 		}                                                                                                                                  \
 	} while (0)
@@ -73,9 +73,9 @@ namespace
 	{                                                                                                                                      \
 		const auto actualValue = (actual);                                                                                                 \
 		const auto expectedValue = (expected);                                                                                             \
-		if (!(actualValue == expectedValue))                                                                                                \
+		if (!(actualValue == expectedValue))                                                                                               \
 		{                                                                                                                                  \
-			printf("\n  FAILED: %s == %s (line %d)\n", #actual, #expected, __LINE__);                                                     \
+			printf("\n  FAILED: %s == %s (line %d)\n", #actual, #expected, __LINE__);                                                      \
 			return false;                                                                                                                  \
 		}                                                                                                                                  \
 	} while (0)
@@ -85,10 +85,15 @@ namespace
 	{                                                                                                                                      \
 		const std::string actualValue = (actual);                                                                                          \
 		const std::string expectedValue = (expected);                                                                                      \
-		if (actualValue != expectedValue)                                                                                                   \
+		if (actualValue != expectedValue)                                                                                                  \
 		{                                                                                                                                  \
-			printf("\n  FAILED: %s == %s (line %d)\n  actual:   %s\n  expected: %s\n", #actual, #expected, __LINE__,                                \
-				   actualValue.c_str(), expectedValue.c_str());                                                                           \
+			printf(                                                                                                                        \
+				"\n  FAILED: %s == %s (line %d)\n  actual:   %s\n  expected: %s\n",                                                        \
+				#actual,                                                                                                                   \
+				#expected,                                                                                                                 \
+				__LINE__,                                                                                                                  \
+				actualValue.c_str(),                                                                                                       \
+				expectedValue.c_str());                                                                                                    \
 			return false;                                                                                                                  \
 		}                                                                                                                                  \
 	} while (0)
@@ -222,7 +227,7 @@ namespace
 	std::vector<std::uint8_t> BuildProtobufMessage(std::uint32_t msgType, const std::vector<std::uint8_t>& body)
 	{
 		std::vector<std::uint8_t> headerBytesOut;
-		Protobuf::Writer header{headerBytesOut};
+		Protobuf::Writer header {headerBytesOut};
 		header.WriteVarint(2, 1); // client_session_id
 		header.WriteFixed64(10, 42); // job_id_source
 		header.WriteFixed64(11, 42); // job_id_target
@@ -266,7 +271,7 @@ namespace
 	std::vector<std::uint8_t> BuildChannelEncryptRequest()
 	{
 		std::vector<std::uint8_t> bodyBytes;
-		Protobuf::Writer body{bodyBytes};
+		Protobuf::Writer body {bodyBytes};
 		body.WriteVarint(1, 128); // key size
 		body.WriteVarint(2, 1); // key type
 		body.WriteVarint(3, 1); // universe
@@ -375,7 +380,7 @@ bool test_test_crypto_aes_256_ecb_matches_fips_197()
 	std::vector<std::uint8_t> cipher(16, 0);
 	ASSERT(Crypto::Aes256EcbEncrypt(key.data(), plain.data(), cipher.data()));
 	ASSERT_STR_EQ(BytesToHex(cipher), "8ea2b7ca516745bfeafc49904b496089");
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_crypto_aes_256_cbc_round_trip_with_pkcs_7()
@@ -396,7 +401,7 @@ bool test_test_crypto_aes_256_cbc_round_trip_with_pkcs_7()
 	ASSERT(Crypto::Aes256CbcDecryptPkcs7(key.data(), iv.data(), cipher.data(), cipher.size(), decrypted, &error));
 	ASSERT_EQ(decrypted.size(), plain.size());
 	ASSERT(std::memcmp(decrypted.data(), plain.data(), plain.size()) == 0);
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_crypto_sha_1_matches_the_known_vector()
@@ -404,7 +409,7 @@ bool test_test_crypto_sha_1_matches_the_known_vector()
 	std::vector<std::uint8_t> digest(20, 0);
 	Crypto::Sha1(reinterpret_cast<const std::uint8_t*>("abc"), 3, digest.data());
 	ASSERT_STR_EQ(BytesToHex(digest), "a9993e364706816aba3e25717850c26c9cd0d89d");
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_crypto_hmac_sha1_matches_rfc_2202_case_1()
@@ -413,14 +418,15 @@ bool test_test_crypto_hmac_sha1_matches_rfc_2202_case_1()
 	std::vector<std::uint8_t> digest(20, 0);
 	Crypto::HmacSha1(key.data(), key.size(), reinterpret_cast<const std::uint8_t*>("Hi There"), 8, digest.data());
 	ASSERT_STR_EQ(BytesToHex(digest), "b617318655057264e28bc0b6fb378c8ef146be00");
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_crypto_crc_32_matches_the_known_vector()
 {
-	const std::vector<std::uint8_t> data(reinterpret_cast<const std::uint8_t*>("123456789"), reinterpret_cast<const std::uint8_t*>("123456789") + 9);
+	const std::vector<std::uint8_t> data(
+		reinterpret_cast<const std::uint8_t*>("123456789"), reinterpret_cast<const std::uint8_t*>("123456789") + 9);
 	ASSERT_EQ(Crypto::Crc32(data.data(), data.size()), 0xcbf43926u);
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_crypto_adler_32_uses_a_zero_seed_not_zlib_s_seed_of_one()
@@ -430,7 +436,7 @@ bool test_test_crypto_adler_32_uses_a_zero_seed_not_zlib_s_seed_of_one()
 	ASSERT_EQ(Crypto::Adler32Seed0(data.data(), data.size()), 0x024a0126u);
 	// The chunk transformer exposes the same helper.
 	ASSERT_EQ(ChunkTransformer::Adler32(data.data(), data.size()), 0x024a0126u);
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_crypto_adler_32_seed_0_known_vectors()
@@ -441,9 +447,10 @@ bool test_test_crypto_adler_32_seed_0_known_vectors()
 	const std::vector<std::uint8_t> a(reinterpret_cast<const std::uint8_t*>("a"), reinterpret_cast<const std::uint8_t*>("a") + 1);
 	ASSERT_EQ(Crypto::Adler32Seed0(a.data(), a.size()), 0x00610061u);
 	// "Wikipedia" -> s1 = 0x91f9, s2 = 0x3e1e
-	const std::vector<std::uint8_t> wiki(reinterpret_cast<const std::uint8_t*>("Wikipedia"), reinterpret_cast<const std::uint8_t*>("Wikipedia") + 9);
+	const std::vector<std::uint8_t> wiki(
+		reinterpret_cast<const std::uint8_t*>("Wikipedia"), reinterpret_cast<const std::uint8_t*>("Wikipedia") + 9);
 	ASSERT_EQ(Crypto::Adler32Seed0(wiki.data(), wiki.size()), 0x11dd0397u);
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_crypto_adler_32_seed_0_differs_from_the_standard_zlib_value()
@@ -463,7 +470,7 @@ bool test_test_crypto_adler_32_seed_0_differs_from_the_standard_zlib_value()
 	}
 	const std::uint32_t seed1 = (s2 << 16U) | s1;
 	ASSERT(seed0 != seed1);
-END_TEST();
+	END_TEST();
 }
 
 // =====================================================================
@@ -478,7 +485,7 @@ bool test_test_protobuf_varint_fixed32_and_fixed64_round_trip()
 	writer.WriteFixed32(2, 0xDEADBEEFu);
 	writer.WriteFixed64(3, 0x0123456789ABCDEFull);
 	writer.WriteString(4, "hello");
-	const std::vector<std::uint8_t> sourceBlob{1, 2, 3};
+	const std::vector<std::uint8_t> sourceBlob {1, 2, 3};
 	writer.WriteBytes(5, sourceBlob.data(), sourceBlob.size());
 
 	Protobuf::Reader reader(bytes.data(), bytes.size());
@@ -517,7 +524,7 @@ bool test_test_protobuf_varint_fixed32_and_fixed64_round_trip()
 	ASSERT_EQ(field, 5u);
 	ASSERT(reader.ReadBytes(blob));
 	ASSERT_EQ(blob.size(), 3u);
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_protobuf_the_crc_field_in_chunk_data_is_a_fixed32_not_a_varint()
@@ -537,7 +544,7 @@ bool test_test_protobuf_the_crc_field_in_chunk_data_is_a_fixed32_not_a_varint()
 	std::uint32_t value = 0;
 	ASSERT(reader.ReadFixed32(value));
 	ASSERT_EQ(value, 0x11223344u);
-END_TEST();
+	END_TEST();
 }
 
 // =====================================================================
@@ -560,7 +567,7 @@ bool test_test_manifestparser_parses_a_protobuf_manifest_container()
 	ASSERT_EQ(manifest.files[0].chunks.size(), 1u);
 	ASSERT_EQ(manifest.files[0].chunks[0].uncompressedSize, 16u);
 	ASSERT(!manifest.filenamesEncrypted);
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_manifestparser_rejects_a_malformed_container()
@@ -570,7 +577,7 @@ bool test_test_manifestparser_rejects_a_malformed_container()
 	const std::vector<std::uint8_t> garbage(16, 0xEE);
 	ASSERT(!ManifestParser::Parse(garbage.data(), garbage.size(), manifest, &error));
 	ASSERT(!error.empty());
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_manifestparser_rejects_a_truncated_container()
@@ -581,14 +588,14 @@ bool test_test_manifestparser_rejects_a_truncated_container()
 	DepotManifest manifest;
 	std::string error;
 	ASSERT(!ManifestParser::Parse(container.data(), container.size() / 2, manifest, &error));
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_manifestparser_converts_a_chunk_sha_1_to_lower_case_hex()
 {
 	const std::vector<std::uint8_t> sha(20, 0xAB);
 	ASSERT_STR_EQ(ManifestParser::ChunkShaToHex(sha.data(), sha.size()), RepeatText("ab", 20));
-END_TEST();
+	END_TEST();
 }
 
 // =====================================================================
@@ -605,7 +612,7 @@ bool test_test_chunktransformer_detects_the_compression_magic()
 	ASSERT_EQ(ChunkTransformer::DetectCompression(lzma.data(), lzma.size()), ChunkCompression::Lzma);
 	ASSERT_EQ(ChunkTransformer::DetectCompression(zip.data(), zip.size()), ChunkCompression::Zip);
 	ASSERT_EQ(ChunkTransformer::DetectCompression(unknown.data(), unknown.size()), ChunkCompression::Unknown);
-END_TEST();
+	END_TEST();
 }
 
 // Builds a zstd frame with the reference encoder's "stored block" layout so
@@ -644,7 +651,7 @@ bool test_test_zstd_decompresses_a_raw_block_frame()
 	ASSERT_EQ(output.size(), source.size());
 	ASSERT(std::memcmp(output.data(), source.data(), source.size()) == 0);
 	ASSERT_EQ(Zstd::GetFrameContentSize(frame.data(), frame.size()), source.size());
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_zstd_rejects_a_frame_with_a_bad_magic()
@@ -654,7 +661,7 @@ bool test_test_zstd_rejects_a_frame_with_a_bad_magic()
 	std::string error;
 	ASSERT(!Zstd::Decompress(frame.data(), frame.size(), 0, output, &error));
 	ASSERT(!error.empty());
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_zstd_rejects_a_frame_with_the_wrong_size()
@@ -665,7 +672,7 @@ bool test_test_zstd_rejects_a_frame_with_the_wrong_size()
 	std::string error;
 	ASSERT(!Zstd::Decompress(frame.data(), frame.size(), 32, output, &error));
 	ASSERT(error.find("expected") != std::string::npos);
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_chunktransformer_decrypts_and_decompresses_a_vzstd_chunk()
@@ -726,7 +733,7 @@ bool test_test_chunktransformer_decrypts_and_decompresses_a_vzstd_chunk()
 	ASSERT(std::memcmp(transformed.data.data(), source.data(), source.size()) == 0);
 	ASSERT_EQ(transformed.crc32, crc);
 	ASSERT_EQ(transformed.adler32, expectedAdler);
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_chunktransformer_decrypts_and_verifies_a_real_encrypted_chunk()
@@ -784,12 +791,20 @@ bool test_test_chunktransformer_decrypts_and_verifies_a_real_encrypted_chunk()
 
 	TransformedChunk transformed;
 	ASSERT(ChunkTransformer::Transform(
-		encrypted.data(), encrypted.size(), key.data(), key.size(), static_cast<std::uint32_t>(content.size()), expectedAdler, true, transformed, &error));
+		encrypted.data(),
+		encrypted.size(),
+		key.data(),
+		key.size(),
+		static_cast<std::uint32_t>(content.size()),
+		expectedAdler,
+		true,
+		transformed,
+		&error));
 	ASSERT_EQ(transformed.compression, ChunkCompression::Zip);
 	ASSERT_EQ(transformed.data.size(), content.size());
 	ASSERT(std::memcmp(transformed.data.data(), content.data(), content.size()) == 0);
 	ASSERT_EQ(transformed.adler32, expectedAdler);
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_chunktransformer_rejects_a_chunk_with_a_bad_checksum()
@@ -808,9 +823,10 @@ bool test_test_chunktransformer_rejects_a_chunk_with_a_bad_checksum()
 
 	TransformedChunk transformed;
 	// The Adler-32 is deliberately wrong.
-	ASSERT(!ChunkTransformer::Transform(encrypted.data(), encrypted.size(), key.data(), key.size(), 0, 0xDEADBEEFu, true, transformed, &error));
+	ASSERT(!ChunkTransformer::Transform(
+		encrypted.data(), encrypted.size(), key.data(), key.size(), 0, 0xDEADBEEFu, true, transformed, &error));
 	ASSERT(error.find("checksum") != std::string::npos);
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_chunktransformer_rejects_a_depot_key_that_is_not_32_bytes()
@@ -819,9 +835,10 @@ bool test_test_chunktransformer_rejects_a_depot_key_that_is_not_32_bytes()
 	std::vector<std::uint8_t> encrypted(64, 0);
 	TransformedChunk transformed;
 	std::string error;
-	ASSERT(!ChunkTransformer::Transform(encrypted.data(), encrypted.size(), shortKey.data(), shortKey.size(), 0, 0, false, transformed, &error));
+	ASSERT(!ChunkTransformer::Transform(
+		encrypted.data(), encrypted.size(), shortKey.data(), shortKey.size(), 0, 0, false, transformed, &error));
 	ASSERT(error.find("32 byte") != std::string::npos);
-END_TEST();
+	END_TEST();
 }
 
 // =====================================================================
@@ -841,7 +858,7 @@ bool test_test_steamcmclient_decodes_a_protobuf_envelope()
 	ASSERT_EQ(envelope.jobIdSource, 42ull);
 	ASSERT_EQ(envelope.jobIdTarget, 42ull);
 	ASSERT_EQ(envelope.body.size(), 3u);
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_steamcmclient_rejects_a_truncated_envelope()
@@ -850,7 +867,7 @@ bool test_test_steamcmclient_rejects_a_truncated_envelope()
 	SteamEnvelope envelope;
 	std::string error;
 	ASSERT(!SteamCmClient::DecodeEnvelope(message.data(), message.size(), envelope, &error));
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_steamcmclient_unwraps_a_multi_message()
@@ -875,7 +892,7 @@ bool test_test_steamcmclient_unwraps_a_multi_message()
 	// CMsgMulti: 1 = repeated message body, 2 = size_unzipped.
 	// CMsgMulti: 1 = size_unzipped, 2 = message_body.
 	std::vector<std::uint8_t> multiBodyBytes;
-		Protobuf::Writer multiBody{multiBodyBytes};
+	Protobuf::Writer multiBody {multiBodyBytes};
 	multiBody.WriteVarint(1, 0); // not compressed
 	multiBody.WriteBytes(2, body.data(), body.size());
 
@@ -899,7 +916,7 @@ bool test_test_steamcmclient_unwraps_a_multi_message()
 	ASSERT_EQ(messages.size(), 2u);
 	ASSERT_EQ(messages[0].msgType, EMsg::kClientLogOnResponse);
 	ASSERT_EQ(messages[1].msgType, EMsg::kClientPICSProductInfoResponse);
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_steamcmclient_unwraps_a_gzip_compressed_multi_message()
@@ -947,7 +964,7 @@ bool test_test_steamcmclient_unwraps_a_gzip_compressed_multi_message()
 		gzip.push_back(static_cast<std::uint8_t>((isize >> (index * 8U)) & 0xffu));
 
 	std::vector<std::uint8_t> multiBodyBytes;
-		Protobuf::Writer multiBody{multiBodyBytes};
+	Protobuf::Writer multiBody {multiBodyBytes};
 	multiBody.WriteVarint(1, static_cast<std::uint64_t>(body.size())); // size_unzipped
 	multiBody.WriteBytes(2, gzip.data(), gzip.size()); // message_body
 
@@ -969,7 +986,7 @@ bool test_test_steamcmclient_unwraps_a_gzip_compressed_multi_message()
 	ASSERT(SteamCmClient::DecodeMulti(message.data(), message.size(), messages, &error));
 	ASSERT_EQ(messages.size(), 1u);
 	ASSERT_EQ(messages[0].msgType, EMsg::kClientLogOnResponse);
-END_TEST();
+	END_TEST();
 }
 
 // =====================================================================
@@ -991,15 +1008,12 @@ bool test_test_steamcdnclient_builds_the_manifest_and_chunk_urls()
 	std::string error;
 	ASSERT(cdn.Configure(config, &error));
 
-	ASSERT_STR_EQ(
-		cdn.BuildManifestUrl(555),
-		"https://cache1-lax1.steamcontent.com/depot/1237971/manifest/555/5/987654321");
+	ASSERT_STR_EQ(cdn.BuildManifestUrl(555), "https://cache1-lax1.steamcontent.com/depot/1237971/manifest/555/5/987654321");
 
 	const std::vector<std::uint8_t> sha(20, 0xAB);
 	ASSERT_STR_EQ(
-		cdn.BuildChunkUrl(sha.data(), sha.size()),
-		"https://cache1-lax1.steamcontent.com/depot/1237971/chunk/" + RepeatText("ab", 20));
-END_TEST();
+		cdn.BuildChunkUrl(sha.data(), sha.size()), "https://cache1-lax1.steamcontent.com/depot/1237971/chunk/" + RepeatText("ab", 20));
+	END_TEST();
 }
 
 bool test_test_steamcdnclient_downloads_a_manifest_and_a_chunk_through_the_mock()
@@ -1054,7 +1068,7 @@ bool test_test_steamcdnclient_downloads_a_manifest_and_a_chunk_through_the_mock(
 	ASSERT(!mock->lastHeaders.empty());
 	ASSERT_STR_EQ(mock->lastHeaders[0].first, "Steam-Authorization");
 	ASSERT_STR_EQ(mock->lastHeaders[0].second, "TOKEN");
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_steamcdnclient_reports_an_http_failure()
@@ -1095,10 +1109,8 @@ bool test_test_steamcdnclient_reports_an_http_failure()
 	std::vector<std::uint8_t> manifest;
 	ASSERT(!cdn.DownloadManifest(123, manifest, &error));
 	ASSERT(error.find("503") != std::string::npos);
-END_TEST();
+	END_TEST();
 }
-
-
 
 // =====================================================================
 
@@ -1106,15 +1118,11 @@ END_TEST();
 
 // =====================================================================
 
-
-
 namespace
 
 {
 
 	using namespace NS::Depot;
-
-
 
 	// ---------------------------------------------------------------------
 
@@ -1124,100 +1132,91 @@ namespace
 
 	bool test_test_depotdownloader_pause_resume_cycle()
 
-{
-	auto downloader = CreateTestDepotDownloader(
+	{
+		auto downloader = CreateTestDepotDownloader(
 
-		[](const DownloadProgress&){},
+			[](const DownloadProgress&) {},
 
-		[](AcquisitionState, std::string_view){});
+			[](AcquisitionState, std::string_view) {});
 
+		// Initialize
 
-	// Initialize
+		ASSERT(!downloader->Initialize(
+			1237970,
+			1237971,
+			"test-ticket",
+			"test-key",
 
-	ASSERT(!downloader->Initialize(1237970, 1237971, "test-ticket", "test-key",
+			[](const DownloadProgress&) {},
 
-				[](const DownloadProgress&){},
+			[](AcquisitionState, std::string_view) {}));
 
-				[](AcquisitionState, std::string_view){}));
+		// Start download
 
+		ASSERT(!downloader->Start());
 
-	// Start download
+		// Pause - should transition to Paused
 
-	ASSERT(!downloader->Start());
+		ASSERT(!downloader->Pause());
 
+		// Verify state is Paused by checking progress
 
-	// Pause - should transition to Paused
+		auto progress = downloader->GetProgress();
 
-	ASSERT(!downloader->Pause());
+		ASSERT_EQ(progress.state, AcquisitionState::Paused);
 
-	// Verify state is Paused by checking progress
+		// Get resume manifest
 
-	auto progress = downloader->GetProgress();
+		auto manifest = downloader->GetResumeManifest();
 
-	ASSERT_EQ(progress.state, AcquisitionState::Paused);
+		ASSERT(manifest.has_value());
 
+		ASSERT_EQ(manifest->depotId, 1237971u);
 
-	// Get resume manifest
+		// Resume (Start again)
 
-	auto manifest = downloader->GetResumeManifest();
+		ASSERT(!downloader->Start());
 
-	ASSERT(manifest.has_value());
+		// Verify state transitions back to Downloading
 
-	ASSERT_EQ(manifest->depotId, 1237971u);
+		progress = downloader->GetProgress();
 
+		ASSERT_EQ(progress.state, AcquisitionState::Downloading);
 
-	// Resume (Start again)
+		// Verify we can cancel
 
-	ASSERT(!downloader->Start());
+		ASSERT(!downloader->Cancel());
 
-	// Verify state transitions back to Downloading
+		END_TEST();
+	}
 
-	progress = downloader->GetProgress();
-
-	ASSERT_EQ(progress.state, AcquisitionState::Downloading);
-
-
-	// Verify we can cancel
-
-	ASSERT(!downloader->Cancel());
-
-
-	END_TEST();
-
-}
-
-
-bool test_test_depotdownloader_suspend_persistence()
+	bool test_test_depotdownloader_suspend_persistence()
 
 	{
 
 		auto downloader = CreateTestDepotDownloader(
 
-			[](const DownloadProgress&){},
+			[](const DownloadProgress&) {},
 
-			[](AcquisitionState, std::string_view){});
-
-
+			[](AcquisitionState, std::string_view) {});
 
 		// Initialize and start
 
-		ASSERT(!downloader->Initialize(1237970, 1237971, "test-ticket", "test-key",
+		ASSERT(!downloader->Initialize(
+			1237970,
+			1237971,
+			"test-ticket",
+			"test-key",
 
-					[](const DownloadProgress&){},
+			[](const DownloadProgress&) {},
 
-					[](AcquisitionState, std::string_view){}));
-
-
+			[](AcquisitionState, std::string_view) {}));
 
 		ASSERT(!downloader->Start());
-
-
 
 		// Pause to trigger manifest save
 
 		ASSERT(!downloader->Pause());
-
-
 
 		// Get the resume manifest
 
@@ -1234,8 +1233,6 @@ bool test_test_depotdownloader_suspend_persistence()
 		ASSERT_EQ(manifest->chunkSize, kDefaultChunkSize);
 
 		ASSERT_EQ(manifest->chunksCompleted, 0u); // Test double doesn't track actual chunks
-
-
 
 		// Verify serialized manifest contains expected fields
 
@@ -1255,19 +1252,12 @@ bool test_test_depotdownloader_suspend_persistence()
 
 		ASSERT(serialized.find("depotKeyRedacted") != std::string::npos);
 
-
-
 		// Cancel
 
 		ASSERT(!downloader->Cancel());
 
-
-
 		END_TEST();
-
 	}
-
-
 
 	// ---------------------------------------------------------------------
 
@@ -1293,8 +1283,6 @@ bool test_test_depotdownloader_suspend_persistence()
 
 		ASSERT_STR_EQ(FormatBytes(1500ULL * 1024 * 1024), "1.5 GB");
 
-
-
 		// FormatSpeed
 
 		ASSERT_STR_EQ(FormatSpeed(0), "0.0 B/s");
@@ -1302,8 +1290,6 @@ bool test_test_depotdownloader_suspend_persistence()
 		ASSERT_STR_EQ(FormatSpeed(1024 * 1024), "1.0 MB/s");
 
 		ASSERT_STR_EQ(FormatSpeed(1500ULL * 1024 * 1024), "1.5 GB/s");
-
-
 
 		// FormatEta
 
@@ -1321,13 +1307,8 @@ bool test_test_depotdownloader_suspend_persistence()
 
 		ASSERT_STR_EQ(FormatEta(7200 + 300 + 45), "2h 5m");
 
-
-
 		END_TEST();
-
 	}
-
-
 
 	// ---------------------------------------------------------------------
 
@@ -1348,28 +1329,24 @@ bool test_test_depotdownloader_suspend_persistence()
 			[&](const DownloadProgress& progress)
 
 			{
-
 				if (progress.etaSeconds != UINT64_MAX)
 
 					reportedEtas.push_back(progress.etaSeconds);
-
 			},
 
-			[](AcquisitionState, std::string_view){});
+			[](AcquisitionState, std::string_view) {});
 
+		ASSERT(!downloader->Initialize(
+			1237970,
+			1237971,
+			"test-ticket",
+			"test-key",
 
+			[](const DownloadProgress&) {},
 
-		ASSERT(!downloader->Initialize(1237970, 1237971, "test-ticket", "test-key",
-
-					[](const DownloadProgress&){},
-
-					[](AcquisitionState, std::string_view){}));
-
-
+			[](AcquisitionState, std::string_view) {}));
 
 		ASSERT(!downloader->Start());
-
-
 
 		// In test double, ETA starts as UINT64_MAX (unknown)
 
@@ -1377,13 +1354,8 @@ bool test_test_depotdownloader_suspend_persistence()
 
 		ASSERT_EQ(progress.etaSeconds, UINT64_MAX);
 
-
-
 		END_TEST();
-
 	}
-
-
 
 	// ---------------------------------------------------------------------
 
@@ -1405,8 +1377,6 @@ bool test_test_depotdownloader_suspend_persistence()
 
 		ASSERT_STR_EQ(RedactSteamAuthTicket("QV0xxxEYJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"), "QV0x...VCJ9");
 
-
-
 		// Test RedactDepotKey
 
 		ASSERT_STR_EQ(RedactDepotKey(""), "[missing]");
@@ -1414,8 +1384,6 @@ bool test_test_depotdownloader_suspend_persistence()
 		ASSERT_STR_EQ(RedactDepotKey("key"), "[redacted]");
 
 		ASSERT_STR_EQ(RedactDepotKey("deadbeef"), "dead...beef");
-
-
 
 		// Test RedactForLog
 
@@ -1428,8 +1396,6 @@ bool test_test_depotdownloader_suspend_persistence()
 		ASSERT(redacted.find("QV0xxxEYJ") == std::string::npos);
 
 		ASSERT(redacted.find("abcdef") == std::string::npos);
-
-
 
 		// Test RedactJsonCredentials
 
@@ -1450,13 +1416,8 @@ bool test_test_depotdownloader_suspend_persistence()
 		ASSERT(redactedJson.find("other") != std::string::npos);
 		ASSERT(redactedJson.find("value") != std::string::npos);
 
-
-
 		END_TEST();
-
 	}
-
-
 
 	// ---------------------------------------------------------------------
 
@@ -1488,8 +1449,6 @@ bool test_test_depotdownloader_suspend_persistence()
 
 		original.depotKeyRedacted = "deaf...beef";
 
-
-
 		ChunkInfo chunk1;
 
 		chunk1.index = 0;
@@ -1505,8 +1464,6 @@ bool test_test_depotdownloader_suspend_persistence()
 		chunk1.bytesReceived = 1048576;
 
 		chunk1.verified = true;
-
-
 
 		ChunkInfo chunk2;
 
@@ -1524,27 +1481,19 @@ bool test_test_depotdownloader_suspend_persistence()
 
 		chunk2.verified = false;
 
-
-
 		original.chunks.push_back(chunk1);
 
 		original.chunks.push_back(chunk2);
 
-
-
 		// Serialize
 
 		std::string json = SerializeResumeManifest(original);
-
-
 
 		// Deserialize
 
 		auto restored = DeserializeResumeManifest(json);
 
 		ASSERT(restored.has_value());
-
-
 
 		// Verify fields
 
@@ -1580,13 +1529,8 @@ bool test_test_depotdownloader_suspend_persistence()
 
 		ASSERT_EQ(restored->chunks[1].verified, chunk2.verified);
 
-
-
 		END_TEST();
-
 	}
-
-
 
 	// ---------------------------------------------------------------------
 
@@ -1604,7 +1548,7 @@ bool test_test_depotdownloader_suspend_persistence()
 
 		progress.bytesDownloaded = 200 * 1024 * 1024; // 200 MB
 
-		progress.totalBytes = 500 * 1024 * 1024;      // 500 MB
+		progress.totalBytes = 500 * 1024 * 1024; // 500 MB
 
 		progress.currentChunkIndex = 200;
 
@@ -1619,8 +1563,6 @@ bool test_test_depotdownloader_suspend_persistence()
 		progress.currentError = "";
 
 		progress.lastUpdatedIso8601 = "2024-01-15T10:30:00.000Z";
-
-
 
 		// Verify all fields accessible
 
@@ -1640,21 +1582,14 @@ bool test_test_depotdownloader_suspend_persistence()
 
 		ASSERT_EQ(progress.etaSeconds, 30u);
 
-
-
 		// Test remaining bytes calculation
 
 		uint64_t remaining = progress.totalBytes - progress.bytesDownloaded;
 
 		ASSERT_EQ(remaining, 300ULL * 1024 * 1024); // 300 MB
 
-
-
 		END_TEST();
-
 	}
-
-
 
 	// ---------------------------------------------------------------------
 
@@ -1672,9 +1607,7 @@ bool test_test_depotdownloader_suspend_persistence()
 
 		// Idle can only transition to ValidatingDiskSpace or Cancelled per policy
 
-	ASSERT(!IsValidTransition(AcquisitionState::Idle, AcquisitionState::FetchingManifest));
-
-
+		ASSERT(!IsValidTransition(AcquisitionState::Idle, AcquisitionState::FetchingManifest));
 
 		// Valid transitions from ValidatingDiskSpace
 
@@ -1682,18 +1615,14 @@ bool test_test_depotdownloader_suspend_persistence()
 
 		ASSERT(IsValidTransition(AcquisitionState::ValidatingDiskSpace, AcquisitionState::Failed));
 
-
-
 		// Valid transitions from FetchingManifest
 
 		ASSERT(IsValidTransition(AcquisitionState::FetchingManifest, AcquisitionState::Downloading));
 
 		// FetchingManifest can only go to Downloading, Failed, or Cancelled
-	ASSERT(!IsValidTransition(AcquisitionState::FetchingManifest, AcquisitionState::Paused));
+		ASSERT(!IsValidTransition(AcquisitionState::FetchingManifest, AcquisitionState::Paused));
 
 		ASSERT(IsValidTransition(AcquisitionState::FetchingManifest, AcquisitionState::Failed));
-
-
 
 		// Valid transitions from Downloading
 
@@ -1705,23 +1634,17 @@ bool test_test_depotdownloader_suspend_persistence()
 
 		ASSERT(IsValidTransition(AcquisitionState::Downloading, AcquisitionState::Failed));
 
-
-
 		// Valid transitions from Paused
 
 		ASSERT(IsValidTransition(AcquisitionState::Paused, AcquisitionState::Downloading));
 
 		ASSERT(IsValidTransition(AcquisitionState::Paused, AcquisitionState::Cancelled));
 
-
-
 		// Valid transitions from VerifyingIntegrity
 
 		ASSERT(IsValidTransition(AcquisitionState::VerifyingIntegrity, AcquisitionState::Complete));
 
 		ASSERT(IsValidTransition(AcquisitionState::VerifyingIntegrity, AcquisitionState::Failed));
-
-
 
 		// Terminal states
 
@@ -1731,17 +1654,10 @@ bool test_test_depotdownloader_suspend_persistence()
 
 		ASSERT(!IsValidTransition(AcquisitionState::Failed, AcquisitionState::Downloading));
 
-
-
 		END_TEST();
-
 	}
 
-
-
 } // namespace
-
-
 
 // =====================================================================
 // Full transport orchestration (mocked CM + CDN)
@@ -1759,10 +1675,7 @@ namespace
 		// The frames the server writes back to the client.
 		std::vector<std::vector<std::uint8_t>> serverFrames;
 
-		void EnqueueFrame(const std::vector<std::uint8_t>& payload)
-		{
-			serverFrames.push_back(BuildVt01Frame(payload));
-		}
+		void EnqueueFrame(const std::vector<std::uint8_t>& payload) { serverFrames.push_back(BuildVt01Frame(payload)); }
 
 		// Feeds all queued frames into the stream.
 		void Flush()
@@ -1843,7 +1756,7 @@ bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
 	// Chunk entry: 1 = sha (bytes), 2 = crc (fixed32), 3 = offset, 4 = compressed
 	// size, 5 = uncompressed size.
 	std::vector<std::uint8_t> chunkBytes;
-		Protobuf::Writer chunk{chunkBytes};
+	Protobuf::Writer chunk {chunkBytes};
 	chunk.WriteBytes(1, chunkSha.data(), chunkSha.size());
 	chunk.WriteFixed32(2, adler);
 	chunk.WriteVarint(3, 0);
@@ -1851,18 +1764,18 @@ bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
 	chunk.WriteVarint(5, contentSize);
 
 	std::vector<std::uint8_t> fileBytes;
-		Protobuf::Writer file{fileBytes};
+	Protobuf::Writer file {fileBytes};
 	file.WriteString(1, "Titanfall2.exe");
 	file.WriteVarint(4, 0);
 	file.WriteVarint(5, contentSize);
 	file.WriteMessage(6, chunkBytes);
 
 	std::vector<std::uint8_t> manifestWriterBytes;
-		Protobuf::Writer manifestWriter{manifestWriterBytes};
+	Protobuf::Writer manifestWriter {manifestWriterBytes};
 	manifestWriter.WriteMessage(1, fileBytes);
 
 	std::vector<std::uint8_t> metadataWriterBytes;
-		Protobuf::Writer metadataWriter{metadataWriterBytes};
+	Protobuf::Writer metadataWriter {metadataWriterBytes};
 	metadataWriter.WriteVarint(1, 1237971);
 	metadataWriter.WriteVarint(2, 555);
 	metadataWriter.WriteVarint(3, 1700000000);
@@ -1883,13 +1796,13 @@ bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
 	// mock cannot observe the handshake, so the result is queued up front;
 	// the client reads it right after writing its response.
 	std::vector<std::uint8_t> encryptResultBytes;
-		Protobuf::Writer encryptResult{encryptResultBytes};
+	Protobuf::Writer encryptResult {encryptResultBytes};
 	encryptResult.WriteVarint(1, 1); // result = OK
 	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kChannelEncryptResult, encryptResultBytes));
 
 	// The logon response: 1 = eresult, 2 = heartbeat interval, 3 = cell id.
 	std::vector<std::uint8_t> logonResponseBytes;
-		Protobuf::Writer logonResponse{logonResponseBytes};
+	Protobuf::Writer logonResponse {logonResponseBytes};
 	logonResponse.WriteVarint(1, 1); // EResult OK
 	logonResponse.WriteVarint(2, 30000); // heartbeat interval
 	logonResponse.WriteVarint(3, 1); // cell id
@@ -1904,20 +1817,20 @@ bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
 	// depot ids.
 	const std::string vdf = "appinfo";
 	std::vector<std::uint8_t> appInfoBytes;
-		Protobuf::Writer appInfo{appInfoBytes};
+	Protobuf::Writer appInfo {appInfoBytes};
 	appInfo.WriteVarint(1, 1237970);
 	appInfo.WriteVarint(2, 1);
 	appInfo.WriteString(4, vdf);
 
 	std::vector<std::uint8_t> picsResponseBytes;
-		Protobuf::Writer picsResponse{picsResponseBytes};
+	Protobuf::Writer picsResponse {picsResponseBytes};
 	picsResponse.WriteMessage(2, appInfoBytes);
 	picsResponse.WriteVarint(5, 0); // no more pending responses
 	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kClientPICSProductInfoResponse, picsResponseBytes));
 
 	// The depot key response: 1 = eresult, 2 = depot id, 3 = key.
 	std::vector<std::uint8_t> depotKeyResponseBytes;
-		Protobuf::Writer depotKeyResponse{depotKeyResponseBytes};
+	Protobuf::Writer depotKeyResponse {depotKeyResponseBytes};
 	depotKeyResponse.WriteVarint(1, 1);
 	depotKeyResponse.WriteVarint(2, 1237971);
 	depotKeyResponse.WriteBytes(3, depotKey.data(), depotKey.size());
@@ -1926,7 +1839,7 @@ bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
 	// The service method responses (EMsg 147).
 	// GetServersForSteamPipe: 1 = repeated servers.
 	std::vector<std::uint8_t> serverEntryBytes;
-		Protobuf::Writer serverEntry{serverEntryBytes};
+	Protobuf::Writer serverEntry {serverEntryBytes};
 	serverEntry.WriteString(1, "cdn.example"); // host
 	serverEntry.WriteString(2, "cdn.example"); // vhost
 	serverEntry.WriteVarint(3, 1); // cell id
@@ -1934,34 +1847,34 @@ bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
 	serverEntry.WriteVarint(8, 1); // https support
 
 	std::vector<std::uint8_t> serversResponseBytes;
-		Protobuf::Writer serversResponse{serversResponseBytes};
+	Protobuf::Writer serversResponse {serversResponseBytes};
 	serversResponse.WriteMessage(1, serverEntryBytes);
 
 	std::vector<std::uint8_t> serviceWrapperBytes;
-		Protobuf::Writer serviceWrapper{serviceWrapperBytes};
+	Protobuf::Writer serviceWrapper {serviceWrapperBytes};
 	serviceWrapper.WriteVarint(1, 1); // eresult
 	serviceWrapper.WriteMessage(3, serversResponseBytes);
 	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kServiceMethodResponse, serviceWrapperBytes));
 
 	// GetManifestRequestCode: 1 = request code, 2 = eresult.
 	std::vector<std::uint8_t> requestCodeResponseBytes;
-		Protobuf::Writer requestCodeResponse{requestCodeResponseBytes};
+	Protobuf::Writer requestCodeResponse {requestCodeResponseBytes};
 	requestCodeResponse.WriteVarint(1, 987654321);
 	requestCodeResponse.WriteVarint(2, 1);
 
 	std::vector<std::uint8_t> requestCodeWrapperBytes;
-		Protobuf::Writer requestCodeWrapper{requestCodeWrapperBytes};
+	Protobuf::Writer requestCodeWrapper {requestCodeWrapperBytes};
 	requestCodeWrapper.WriteVarint(1, 1);
 	requestCodeWrapper.WriteMessage(3, requestCodeResponseBytes);
 	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kServiceMethodResponse, requestCodeWrapperBytes));
 
 	// GetCDNAuthToken: 1 = token.
 	std::vector<std::uint8_t> authResponseBytes;
-		Protobuf::Writer authResponse{authResponseBytes};
+	Protobuf::Writer authResponse {authResponseBytes};
 	authResponse.WriteString(1, "MOCK-CDN-TOKEN");
 
 	std::vector<std::uint8_t> authWrapperBytes;
-		Protobuf::Writer authWrapper{authWrapperBytes};
+	Protobuf::Writer authWrapper {authWrapperBytes};
 	authWrapper.WriteVarint(1, 1);
 	authWrapper.WriteMessage(3, authResponseBytes);
 	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kServiceMethodResponse, authWrapperBytes));
@@ -1978,8 +1891,7 @@ bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
 	// ------------------------------------------------------------------
 	// Run the transport.
 	// ------------------------------------------------------------------
-	const std::filesystem::path target =
-		std::filesystem::temp_directory_path() / ("northstar-depot-test-" + std::to_string(::getpid()));
+	const std::filesystem::path target = std::filesystem::temp_directory_path() / ("northstar-depot-test-" + std::to_string(::getpid()));
 	std::error_code ec;
 	std::filesystem::remove_all(target, ec);
 
@@ -2068,7 +1980,7 @@ bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
 	}
 
 	std::filesystem::remove_all(target, ec);
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_depottransport_rejects_an_invalid_configuration()
@@ -2092,7 +2004,7 @@ bool test_test_depottransport_rejects_an_invalid_configuration()
 	config.refreshToken = "token";
 	ASSERT(!transport.Run(config, result, &error));
 	ASSERT(error.find("target directory") != std::string::npos);
-END_TEST();
+	END_TEST();
 }
 
 bool test_test_depottransport_cancellation_is_observable()
@@ -2100,7 +2012,7 @@ bool test_test_depottransport_cancellation_is_observable()
 	DepotTransport transport;
 	transport.Cancel();
 	ASSERT(transport.IsCancelled());
-END_TEST();
+	END_TEST();
 }
 
 int main()
@@ -2622,15 +2534,14 @@ int main()
 	test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn();
 	test_test_depottransport_rejects_an_invalid_configuration();
 	test_test_depottransport_cancellation_is_observable();
-    test_test_depotdownloader_pause_resume_cycle();
-    test_test_depotdownloader_suspend_persistence();
-    test_test_progress_formatters();
-    test_test_eta_calculator_smoothing();
-    test_test_credential_redaction();
-    test_test_manifest_serialization_roundtrip();
-    test_test_download_progress_fields();
-    test_test_acquisition_state_transitions();
-
+	test_test_depotdownloader_pause_resume_cycle();
+	test_test_depotdownloader_suspend_persistence();
+	test_test_progress_formatters();
+	test_test_eta_calculator_smoothing();
+	test_test_credential_redaction();
+	test_test_manifest_serialization_roundtrip();
+	test_test_download_progress_fields();
+	test_test_acquisition_state_transitions();
 
 	printf("\n=== SUMMARY ===\n");
 	printf("Passed: %d\n", testsPassed);

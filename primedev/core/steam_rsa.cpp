@@ -146,8 +146,8 @@ namespace NS::Steam::Crypto
 				std::uint64_t carry = 0;
 				for (std::size_t rightIndex = 0; rightIndex < right.size(); ++rightIndex)
 				{
-					const std::uint64_t productValue = static_cast<std::uint64_t>(left[leftIndex]) * right[rightIndex] +
-													 product[leftIndex + rightIndex] + carry;
+					const std::uint64_t productValue =
+						static_cast<std::uint64_t>(left[leftIndex]) * right[rightIndex] + product[leftIndex + rightIndex] + carry;
 					product[leftIndex + rightIndex] = static_cast<std::uint32_t>(productValue & 0xffffffffU);
 					carry = productValue >> 32U;
 				}
@@ -209,13 +209,11 @@ namespace NS::Steam::Crypto
 		}
 
 		bool ParseSubjectPublicKeyInfo(
-			const std::uint8_t* der,
-			std::size_t size,
-			std::vector<std::uint8_t>& modulus,
-			std::vector<std::uint8_t>& exponent)
+			const std::uint8_t* der, std::size_t size, std::vector<std::uint8_t>& modulus, std::vector<std::uint8_t>& exponent)
 		{
 			std::size_t position = 0;
-			auto readTag = [&](std::uint8_t& tag, std::size_t& length) -> bool {
+			auto readTag = [&](std::uint8_t& tag, std::size_t& length) -> bool
+			{
 				if (position >= size)
 					return false;
 				tag = der[position++];
@@ -257,7 +255,8 @@ namespace NS::Steam::Crypto
 			if (position + length > size)
 				return false;
 
-			auto readInteger = [&](std::vector<std::uint8_t>& value) -> bool {
+			auto readInteger = [&](std::vector<std::uint8_t>& value) -> bool
+			{
 				std::size_t intLength = 0;
 				if (!readTag(tag, intLength) || tag != 0x02U)
 					return false;

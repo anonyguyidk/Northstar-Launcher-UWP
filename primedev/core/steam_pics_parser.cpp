@@ -39,7 +39,8 @@ namespace NS::Steam
 			if (depth > 16)
 				return false;
 
-			auto readCString = [&](std::string& out) -> bool {
+			auto readCString = [&](std::string& out) -> bool
+			{
 				out.clear();
 				while (offset < size)
 				{
@@ -78,9 +79,9 @@ namespace NS::Steam
 			{
 				if (offset + 4 > size)
 					return false;
-				const std::uint32_t value = static_cast<std::uint32_t>(data[offset]) | (static_cast<std::uint32_t>(data[offset + 1]) << 8U) |
-											(static_cast<std::uint32_t>(data[offset + 2]) << 16U) |
-											(static_cast<std::uint32_t>(data[offset + 3]) << 24U);
+				const std::uint32_t value =
+					static_cast<std::uint32_t>(data[offset]) | (static_cast<std::uint32_t>(data[offset + 1]) << 8U) |
+					(static_cast<std::uint32_t>(data[offset + 2]) << 16U) | (static_cast<std::uint32_t>(data[offset + 3]) << 24U);
 				offset += 4;
 				entry.value = std::to_string(value);
 				return true;

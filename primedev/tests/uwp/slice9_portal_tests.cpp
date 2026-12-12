@@ -143,8 +143,7 @@ int main()
 	TEST("ValidateSubmission accepts valid full submission")
 	{
 		PortalSubmission sub;
-		const std::string body =
-			"pin=123456&ea_remid=REMID&ea_sid=SID&ea_bearer=QV0token&steam_ticket=TICKET&steam_depot_key=KEY";
+		const std::string body = "pin=123456&ea_remid=REMID&ea_sid=SID&ea_bearer=QV0token&steam_ticket=TICKET&steam_depot_key=KEY";
 		ASSERT(ValidateSubmission(body, "123456", false, sub) == PortalSubmitResult::Ok);
 		ASSERT(sub.pin == "123456");
 		ASSERT(sub.eaRemid == "REMID");
@@ -199,7 +198,8 @@ int main()
 	{
 		PortalSubmission sub;
 		ASSERT(ValidateSubmission("pin=123456&ea_sid=S&ea_bearer=B&steam_ticket=T", "123456", false, sub) == PortalSubmitResult::MissingEa);
-		ASSERT(ValidateSubmission("pin=123456&ea_remid=R&ea_bearer=B&steam_ticket=T", "123456", false, sub) == PortalSubmitResult::MissingEa);
+		ASSERT(
+			ValidateSubmission("pin=123456&ea_remid=R&ea_bearer=B&steam_ticket=T", "123456", false, sub) == PortalSubmitResult::MissingEa);
 		ASSERT(ValidateSubmission("pin=123456&ea_remid=R&ea_sid=S&steam_ticket=T", "123456", false, sub) == PortalSubmitResult::MissingEa);
 	}
 	END_TEST();
@@ -237,27 +237,27 @@ int main()
 		const std::string longRemid(kMaxPortalRemidLength + 1, 'r');
 		const std::string longBearer(kMaxPortalBearerLength + 1, 'b');
 		const std::string longTicket(kMaxPortalSteamFieldLength + 1, 't');
-		ASSERT(ValidateSubmission(
-				   "pin=123456&ea_remid=" + longRemid + "&ea_sid=S&ea_bearer=B&steam_ticket=T", "123456", false, sub) ==
-			   PortalSubmitResult::FieldOversized);
-		ASSERT(ValidateSubmission(
-				   "pin=123456&ea_remid=R&ea_sid=S&ea_bearer=" + longBearer + "&steam_ticket=T", "123456", false, sub) ==
-			   PortalSubmitResult::FieldOversized);
-		ASSERT(ValidateSubmission(
-				   "pin=123456&ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=" + longTicket, "123456", false, sub) ==
-			   PortalSubmitResult::FieldOversized);
+		ASSERT(
+			ValidateSubmission("pin=123456&ea_remid=" + longRemid + "&ea_sid=S&ea_bearer=B&steam_ticket=T", "123456", false, sub) ==
+			PortalSubmitResult::FieldOversized);
+		ASSERT(
+			ValidateSubmission("pin=123456&ea_remid=R&ea_sid=S&ea_bearer=" + longBearer + "&steam_ticket=T", "123456", false, sub) ==
+			PortalSubmitResult::FieldOversized);
+		ASSERT(
+			ValidateSubmission("pin=123456&ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=" + longTicket, "123456", false, sub) ==
+			PortalSubmitResult::FieldOversized);
 	}
 	END_TEST();
 
 	TEST("ValidateSubmission rejects unsafe credential fields")
 	{
 		PortalSubmission sub;
-		ASSERT(ValidateSubmission(
-				   "pin=123456&ea_remid=R%01M&ea_sid=S&ea_bearer=B&steam_ticket=T", "123456", false, sub) ==
-			   PortalSubmitResult::FieldUnsafe);
-		ASSERT(ValidateSubmission(
-				   "pin=123456&ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=%C3%A9", "123456", false, sub) ==
-			   PortalSubmitResult::FieldUnsafe);
+		ASSERT(
+			ValidateSubmission("pin=123456&ea_remid=R%01M&ea_sid=S&ea_bearer=B&steam_ticket=T", "123456", false, sub) ==
+			PortalSubmitResult::FieldUnsafe);
+		ASSERT(
+			ValidateSubmission("pin=123456&ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=%C3%A9", "123456", false, sub) ==
+			PortalSubmitResult::FieldUnsafe);
 	}
 	END_TEST();
 
@@ -291,8 +291,9 @@ int main()
 		const std::string body = "ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=T";
 		ASSERT(ValidateSubmission(body, "pin=123456", "123456", false, sub) == PortalSubmitResult::Ok);
 		// A form PIN wins over the query PIN.
-		ASSERT(ValidateSubmission("pin=654321&ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=T", "pin=123456", "123456", false, sub) ==
-			   PortalSubmitResult::BadPin);
+		ASSERT(
+			ValidateSubmission("pin=654321&ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=T", "pin=123456", "123456", false, sub) ==
+			PortalSubmitResult::BadPin);
 	}
 	END_TEST();
 
@@ -518,8 +519,7 @@ int main()
 		ASSERT(getRequest.query.find("pin=wrong") != std::string::npos);
 
 		HttpRequest postRequest;
-		ASSERT(ParseHttpRequest(
-			"POST /submit HTTP/1.1\r\nContent-Length: 10\r\n\r\npin=123456", postRequest));
+		ASSERT(ParseHttpRequest("POST /submit HTTP/1.1\r\nContent-Length: 10\r\n\r\npin=123456", postRequest));
 		ASSERT(RoutePortalRequest(postRequest.method, postRequest.path) == PortalRoute::Submit);
 	}
 	END_TEST();
@@ -559,8 +559,7 @@ int main()
 	TEST("HttpRequestParser rejects a duplicate Content-Length header")
 	{
 		HttpRequestParser parser;
-		ASSERT(parser.Feed("POST /submit HTTP/1.1\r\nContent-Length: 4\r\nContent-Length: 4\r\n\r\nbody") ==
-			   PortalHttpStatus::Invalid);
+		ASSERT(parser.Feed("POST /submit HTTP/1.1\r\nContent-Length: 4\r\nContent-Length: 4\r\n\r\nbody") == PortalHttpStatus::Invalid);
 	}
 	END_TEST();
 

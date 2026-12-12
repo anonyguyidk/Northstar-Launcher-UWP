@@ -90,8 +90,7 @@ namespace NS::Steam
 			while (offset < fileName.size())
 			{
 				const std::size_t end = fileName.find('/', offset);
-				const std::string component =
-					fileName.substr(offset, (end == std::string::npos ? fileName.size() : end) - offset);
+				const std::string component = fileName.substr(offset, (end == std::string::npos ? fileName.size() : end) - offset);
 				if (component.empty() || component == "." || component == "..")
 				{
 					if (error)
@@ -101,7 +100,8 @@ namespace NS::Steam
 				for (const char ch : component)
 				{
 					const auto byte = static_cast<unsigned char>(ch);
-					if (byte < 0x20 || byte == 0x7f || ch == ':' || ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|')
+					if (byte < 0x20 || byte == 0x7f || ch == ':' || ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' ||
+						ch == '|')
 					{
 						if (error)
 							*error = "The manifest contains an unsafe file name";
@@ -351,8 +351,8 @@ namespace NS::Steam
 			m_impl->Log("Content server directory unavailable, falling back to the public CDN");
 		}
 
-		std::string cdnHost{kDefaultCdnHost};
-		std::string cdnVHost{kDefaultCdnHost};
+		std::string cdnHost {kDefaultCdnHost};
+		std::string cdnVHost {kDefaultCdnHost};
 		for (const CdnServer& server : servers)
 		{
 			if (server.type == "SteamCore" || server.type == "Steam")
@@ -569,8 +569,7 @@ namespace NS::Steam
 				return false;
 			}
 
-			const std::filesystem::path target =
-				std::filesystem::path(config.targetDirectory) / std::filesystem::path(relativePath);
+			const std::filesystem::path target = std::filesystem::path(config.targetDirectory) / std::filesystem::path(relativePath);
 			std::filesystem::create_directories(target.parent_path(), fsError);
 			if (fsError)
 			{

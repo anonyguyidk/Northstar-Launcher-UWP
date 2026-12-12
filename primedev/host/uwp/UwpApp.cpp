@@ -172,10 +172,7 @@ namespace
 				   state == AcquisitionState::Downloading || state == AcquisitionState::VerifyingIntegrity;
 		}
 
-		bool DepotDownloadActive() const
-		{
-			return m_depotDownloader && IsDepotActiveState(m_depotDownloader->GetProgress().state);
-		}
+		bool DepotDownloadActive() const { return m_depotDownloader && IsDepotActiveState(m_depotDownloader->GetProgress().state); }
 
 		void SyncDepotDownloadStatus()
 		{
@@ -245,7 +242,8 @@ namespace
 				error = m_depotDownloader->Start();
 				if (!error)
 				{
-					m_ui.SetStatus(state == NS::Depot::AcquisitionState::Paused ? "TITANFALL 2 DOWNLOAD RESUMED."
+					m_ui.SetStatus(
+						state == NS::Depot::AcquisitionState::Paused ? "TITANFALL 2 DOWNLOAD RESUMED."
 																	 : "TITANFALL 2 DOWNLOAD/UPDATE REQUESTED.");
 					northstar::uwp::WriteStartupTrace("Depot: Start requested for app 1237970 depot 1237971");
 				}
@@ -327,7 +325,8 @@ namespace
 		{
 			wchar_t path[MAX_PATH] {};
 			const DWORD length = GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
-			return length > 0 ? std::filesystem::path(std::wstring(path, length)).parent_path() / L"NorthstarDLL.dll" : std::filesystem::path {};
+			return length > 0 ? std::filesystem::path(std::wstring(path, length)).parent_path() / L"NorthstarDLL.dll"
+							  : std::filesystem::path {};
 		}
 
 		northstar::uwp::GameFolderPreflightInput BuildPreflightInput() const
@@ -347,7 +346,8 @@ namespace
 			error.clear();
 			input.packagedNorthstarExists = std::filesystem::exists(input.packagedNorthstarPath, error) && !error;
 			error.clear();
-			input.gameExecutableExists = std::filesystem::exists(std::filesystem::path(input.depotTarget) / "Titanfall2.exe", error) && !error;
+			input.gameExecutableExists =
+				std::filesystem::exists(std::filesystem::path(input.depotTarget) / "Titanfall2.exe", error) && !error;
 			return input;
 		}
 
@@ -796,7 +796,10 @@ namespace
 				break;
 			case LauncherAction::SelectDiagnosticsDevelopment:
 				ApplyDiagnosticsSelection(
-					{northstar::uwp::DiagnosticsDestinationKind::External, std::string(northstar::uwp::kDefaultDiagnosticsExternalPath), {}, "development-files"},
+					{northstar::uwp::DiagnosticsDestinationKind::External,
+					 std::string(northstar::uwp::kDefaultDiagnosticsExternalPath),
+					 {},
+					 "development-files"},
 					true);
 				m_ui.SetStatus(northstar::uwp::GetDiagnosticsStatusText());
 				break;
@@ -892,7 +895,8 @@ namespace
 				break;
 			case LauncherAction::RunDiagnostics:
 			{
-				m_ui.SetStatus("DIAGNOSTICS WRITTEN TO " + northstar::uwp::GetDiagnosticsDirectory().string() + ". SECRETS REMAIN REDACTED.");
+				m_ui.SetStatus(
+					"DIAGNOSTICS WRITTEN TO " + northstar::uwp::GetDiagnosticsDirectory().string() + ". SECRETS REMAIN REDACTED.");
 				char text[384];
 				std::snprintf(
 					text,
@@ -1158,7 +1162,8 @@ namespace
 					ApplyGameRoot();
 					northstar::uwp::WriteStartupTrace("Runtime: immediately before NorthstarUwpHostInitialise entry");
 					const bool started = InitialiseNorthstarModule();
-					northstar::uwp::WriteStartupTrace(std::string("Northstar: host initialisation started=") + (started ? "true" : "false"));
+					northstar::uwp::WriteStartupTrace(
+						std::string("Northstar: host initialisation started=") + (started ? "true" : "false"));
 					if (!started)
 					{
 						m_runtimeFault = true;

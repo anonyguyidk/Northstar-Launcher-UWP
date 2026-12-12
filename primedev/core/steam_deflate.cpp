@@ -96,17 +96,15 @@ namespace NS::Steam::Deflate
 			}
 		};
 
-		bool InflateBlocks(
-			const std::uint8_t* data,
-			std::size_t size,
-			std::vector<std::uint8_t>& output,
-			std::string* error)
+		bool InflateBlocks(const std::uint8_t* data, std::size_t size, std::vector<std::uint8_t>& output, std::string* error)
 		{
-			static const int kLengthBase[29] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
+			static const int kLengthBase[29] = {3,	4,	5,	6,	7,	8,	9,	10, 11,	 13,  15,  17,	19,	 23, 27,
+												31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
 			static const int kLengthExtra[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
-			static const int kDistanceBase[30] = {
-				1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
-			static const int kDistanceExtra[30] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
+			static const int kDistanceBase[30] = {1,   2,	3,	 4,	  5,   7,	 9,	   13,	 17,   25,	 33,   49,	 65,	97,	   129,
+												  193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
+			static const int kDistanceExtra[30] = {0, 0, 0, 0, 1, 1, 2, 2,	3,	3,	4,	4,	5,	5,	6,
+												   6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
 
 			BitReader reader {data, size};
 			while (true)
@@ -135,7 +133,8 @@ namespace NS::Steam::Deflate
 							*error = "Truncated stored deflate block";
 						return false;
 					}
-					const std::uint16_t length = static_cast<std::uint16_t>(reader.data[reader.bytePos] | (reader.data[reader.bytePos + 1] << 8U));
+					const std::uint16_t length =
+						static_cast<std::uint16_t>(reader.data[reader.bytePos] | (reader.data[reader.bytePos + 1] << 8U));
 					const std::uint16_t inverseLength =
 						static_cast<std::uint16_t>(reader.data[reader.bytePos + 2] | (reader.data[reader.bytePos + 3] << 8U));
 					reader.bytePos += 4;
@@ -346,12 +345,8 @@ namespace NS::Steam::Deflate
 		}
 	} // namespace
 
-	bool Inflate(
-		const std::uint8_t* data,
-		std::size_t size,
-		std::size_t expectedSize,
-		std::vector<std::uint8_t>& output,
-		std::string* error)
+	bool
+	Inflate(const std::uint8_t* data, std::size_t size, std::size_t expectedSize, std::vector<std::uint8_t>& output, std::string* error)
 	{
 		output.clear();
 		if (!data || size == 0)
@@ -373,12 +368,7 @@ namespace NS::Steam::Deflate
 		return true;
 	}
 
-	bool Gunzip(
-		const std::uint8_t* data,
-		std::size_t size,
-		std::size_t expectedSize,
-		std::vector<std::uint8_t>& output,
-		std::string* error)
+	bool Gunzip(const std::uint8_t* data, std::size_t size, std::size_t expectedSize, std::vector<std::uint8_t>& output, std::string* error)
 	{
 		output.clear();
 		if (!data || size < 18)

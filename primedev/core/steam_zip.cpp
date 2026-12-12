@@ -21,11 +21,7 @@ namespace NS::Steam::Zip
 	} // namespace
 
 	bool ExtractSingleEntry(
-		const std::uint8_t* data,
-		std::size_t size,
-		std::vector<std::uint8_t>& output,
-		std::uint32_t& crc32,
-		std::string* error)
+		const std::uint8_t* data, std::size_t size, std::vector<std::uint8_t>& output, std::uint32_t& crc32, std::string* error)
 	{
 		output.clear();
 		crc32 = 0;

@@ -52,9 +52,8 @@ namespace northstar::uwp
 
 	// Applies the persisted preference and probes the real target before any DLL
 	// initialization. External failure is non-fatal and always falls back.
-	inline DiagnosticsTargetResolution ConfigureDiagnosticsDestination(
-		DiagnosticsSelection const& selection,
-		std::filesystem::path const& localStatePath) noexcept
+	inline DiagnosticsTargetResolution
+	ConfigureDiagnosticsDestination(DiagnosticsSelection const& selection, std::filesystem::path const& localStatePath) noexcept
 	{
 		try
 		{
@@ -79,10 +78,10 @@ namespace northstar::uwp
 			detail::g_diagnosticsSelection = selection;
 			detail::g_diagnosticsResolution = resolution;
 			detail::g_diagnosticsDirectory = resolution.usingExternal ? activePath : localStatePath;
-			detail::g_diagnosticsDetail = resolution.usingExternal
-											 ? "DIAGNOSTICS: EXTERNAL DESTINATION READY"
-											 : (resolution.fellBack ? "EXTERNAL DIAGNOSTICS UNAVAILABLE; USING LOCALSTATE"
-															 : "DIAGNOSTICS: LOCALSTATE (DEFAULT)");
+			detail::g_diagnosticsDetail =
+				resolution.usingExternal
+					? "DIAGNOSTICS: EXTERNAL DESTINATION READY"
+					: (resolution.fellBack ? "EXTERNAL DIAGNOSTICS UNAVAILABLE; USING LOCALSTATE" : "DIAGNOSTICS: LOCALSTATE (DEFAULT)");
 			return resolution;
 		}
 		catch (...)

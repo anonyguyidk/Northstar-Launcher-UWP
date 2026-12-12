@@ -227,14 +227,16 @@ namespace NS::Steam::Lzma
 		const std::uint32_t posStateMask = (1U << pb) - 1U;
 		const std::uint32_t literalPosMask = (1U << lp) - 1U;
 
-		auto decodeBitTree = [&](std::uint16_t* probs, int numBits) -> std::uint32_t {
+		auto decodeBitTree = [&](std::uint16_t* probs, int numBits) -> std::uint32_t
+		{
 			std::uint32_t m = 1;
 			for (int index = 0; index < numBits; ++index)
 				m = (m << 1U) + decoder.DecodeBit(&probs[m]);
 			return m - (1U << numBits);
 		};
 
-		auto decodeBitTreeReverse = [&](std::uint16_t* probs, int numBits) -> std::uint32_t {
+		auto decodeBitTreeReverse = [&](std::uint16_t* probs, int numBits) -> std::uint32_t
+		{
 			std::uint32_t m = 1;
 			std::uint32_t symbol = 0;
 			for (int index = 0; index < numBits; ++index)
@@ -246,7 +248,9 @@ namespace NS::Steam::Lzma
 			return symbol;
 		};
 
-		auto decodeLength = [&](std::uint16_t& choice, std::uint16_t& choice2, std::uint16_t* low, std::uint16_t* mid, std::uint16_t* high) -> std::uint32_t {
+		auto decodeLength =
+			[&](std::uint16_t& choice, std::uint16_t& choice2, std::uint16_t* low, std::uint16_t* mid, std::uint16_t* high) -> std::uint32_t
+		{
 			if (decoder.DecodeBit(&choice) == 0)
 				return decodeBitTree(low, 3);
 			if (decoder.DecodeBit(&choice2) == 0)
@@ -344,8 +348,7 @@ namespace NS::Steam::Lzma
 					rep1 = rep0;
 					rep0 = distance;
 				}
-				length = decodeLength(
-					model.m_repChoice, model.m_repChoice2, &model.m_repLow[0], &model.m_repMid[0], &model.m_repHigh[0]);
+				length = decodeLength(model.m_repChoice, model.m_repChoice2, &model.m_repLow[0], &model.m_repMid[0], &model.m_repHigh[0]);
 				length += 2;
 				state = state < 7 ? 8 : 11;
 			}

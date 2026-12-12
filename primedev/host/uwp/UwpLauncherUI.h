@@ -72,8 +72,7 @@ namespace northstar::uwp
 
 	inline LauncherRegion LaunchBarRegion(uint32_t index)
 	{
-		return index == 0 ? LauncherRegion {0.04f, 0.855f, 0.68f, 0.935f}
-						 : LauncherRegion {0.70f, 0.855f, 0.96f, 0.935f};
+		return index == 0 ? LauncherRegion {0.04f, 0.855f, 0.68f, 0.935f} : LauncherRegion {0.70f, 0.855f, 0.96f, 0.935f};
 	}
 
 	inline int LauncherControlAt(float x, float y)
@@ -163,7 +162,8 @@ namespace northstar::uwp
 
 		bool LaunchAvailable() const
 		{
-			return storageReady && northstarReady && eaReady && steamReady && depotReady && runtimeReady && memoryReady && preflightReady && !(depotDownloadActive && !depotDownloadPaused && !depotDownloadComplete);
+			return storageReady && northstarReady && eaReady && steamReady && depotReady && runtimeReady && memoryReady && preflightReady &&
+				   !(depotDownloadActive && !depotDownloadPaused && !depotDownloadComplete);
 		}
 		uint32_t BodyControlCount() const
 		{
@@ -271,7 +271,8 @@ namespace northstar::uwp
 			m_state.storagePath = std::move(path);
 			m_state.depotTarget = std::move(target);
 		}
-		void SetDepotDownloadStatus(bool active, bool paused, bool complete, uint64_t bytesDownloaded, uint64_t totalBytes, std::string activity)
+		void
+		SetDepotDownloadStatus(bool active, bool paused, bool complete, uint64_t bytesDownloaded, uint64_t totalBytes, std::string activity)
 		{
 			m_state.depotDownloadActive = active;
 			m_state.depotDownloadPaused = paused;
@@ -341,10 +342,7 @@ namespace northstar::uwp
 			m_state.scrollOffset = std::clamp(m_state.scrollOffset + delta, 0.0f, MaxScroll());
 		}
 
-		float MaxScroll() const
-		{
-			return (std::max)(0.0f, ContentHeight() - (kLauncherBodyBottom - kLauncherBodyTop));
-		}
+		float MaxScroll() const { return (std::max)(0.0f, ContentHeight() - (kLauncherBodyBottom - kLauncherBodyTop)); }
 
 		LauncherRegion ControlRegion(uint32_t index) const { return LauncherControlRegion(m_state, index); }
 
@@ -354,7 +352,8 @@ namespace northstar::uwp
 				return LauncherAction::None;
 			const uint32_t bodyCount = m_state.BodyControlCount();
 			if (m_state.focusedControl >= static_cast<int>(bodyCount))
-				return m_state.focusedControl == static_cast<int>(bodyCount) ? LauncherAction::LaunchNorthstar : LauncherAction::RunDiagnostics;
+				return m_state.focusedControl == static_cast<int>(bodyCount) ? LauncherAction::LaunchNorthstar
+																			 : LauncherAction::RunDiagnostics;
 
 			switch (m_state.view)
 			{

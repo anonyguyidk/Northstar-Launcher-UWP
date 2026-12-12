@@ -137,8 +137,9 @@ namespace northstar::uwp
 	void CredentialStore::SaveDiagnosticsSelection(DiagnosticsSelection const& selection)
 	{
 		const auto local = winrt::Windows::Storage::ApplicationData::Current().LocalFolder();
-		const auto file = local.CreateFileAsync(L"northstar-diagnostics.selection", winrt::Windows::Storage::CreationCollisionOption::ReplaceExisting)
-							  .get();
+		const auto file =
+			local.CreateFileAsync(L"northstar-diagnostics.selection", winrt::Windows::Storage::CreationCollisionOption::ReplaceExisting)
+				.get();
 		winrt::Windows::Storage::FileIO::WriteTextAsync(file, winrt::to_hstring(SerializeDiagnosticsSelection(selection))).get();
 	}
 

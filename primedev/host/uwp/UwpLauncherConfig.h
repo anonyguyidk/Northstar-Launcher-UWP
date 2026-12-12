@@ -177,10 +177,7 @@ namespace northstar::uwp
 	// Writability is deliberately sampled by the platform caller. Selecting an
 	// external folder is a preference, never a promise that AppContainer can use it.
 	inline DiagnosticsTargetResolution ResolveDiagnosticsTarget(
-		DiagnosticsSelection const& selection,
-		std::string_view localStatePath,
-		bool externalAvailable,
-		bool externalWritable)
+		DiagnosticsSelection const& selection, std::string_view localStatePath, bool externalAvailable, bool externalWritable)
 	{
 		DiagnosticsTargetResolution result;
 		result.requestedExternal = selection.kind == DiagnosticsDestinationKind::External;
@@ -192,9 +189,8 @@ namespace northstar::uwp
 
 	inline std::string SerializeDiagnosticsSelection(DiagnosticsSelection const& selection)
 	{
-		return "version=1\ndestination=" +
-			   std::string(selection.kind == DiagnosticsDestinationKind::External ? "external" : "local") + "\npath=" + selection.path +
-			   "\naccess=" + selection.accessToken + "\nsource=" + selection.source + "\n";
+		return "version=1\ndestination=" + std::string(selection.kind == DiagnosticsDestinationKind::External ? "external" : "local") +
+			   "\npath=" + selection.path + "\naccess=" + selection.accessToken + "\nsource=" + selection.source + "\n";
 	}
 
 	inline std::optional<DiagnosticsSelection> ParseDiagnosticsSelection(std::string_view text)

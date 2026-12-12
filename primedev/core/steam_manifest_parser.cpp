@@ -345,10 +345,10 @@ namespace NS::Steam
 		// ------------------------------------------------------------------
 		// Legacy binary v4 manifest.
 		// ------------------------------------------------------------------
-		bool ParseLegacyBinary(
-			const std::uint8_t* data, std::size_t size, std::size_t& offset, DepotManifest& manifest, std::string* error)
+		bool ParseLegacyBinary(const std::uint8_t* data, std::size_t size, std::size_t& offset, DepotManifest& manifest, std::string* error)
 		{
-			auto require = [&](std::size_t count) -> bool {
+			auto require = [&](std::size_t count) -> bool
+			{
 				if (offset + count > size)
 				{
 					if (error)
@@ -520,11 +520,7 @@ namespace NS::Steam
 		}
 
 		// Decrypts a single base64 encoded, encrypted file name.
-		bool DecryptFileName(
-			const std::string& encryptedName,
-			const std::uint8_t* depotKey,
-			std::string& decrypted,
-			std::string* error)
+		bool DecryptFileName(const std::string& encryptedName, const std::uint8_t* depotKey, std::string& decrypted, std::string* error)
 		{
 			std::vector<std::uint8_t> encoded;
 			if (!Crypto::Base64Decode(encryptedName, encoded))
@@ -656,7 +652,8 @@ namespace NS::Steam
 		return true;
 	}
 
-	bool ManifestParser::DecryptFileNames(DepotManifest& manifest, const std::uint8_t* depotKey, std::size_t depotKeySize, std::string* error)
+	bool
+	ManifestParser::DecryptFileNames(DepotManifest& manifest, const std::uint8_t* depotKey, std::size_t depotKeySize, std::string* error)
 	{
 		if (!manifest.filenamesEncrypted)
 			return true;

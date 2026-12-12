@@ -54,6 +54,7 @@ namespace northstar::uwp
 
 	inline bool ShouldSafeAbortRuntime(NS::MemoryGuard::GuardDecision const& decision)
 	{
-		return !decision.bAllow || decision.bFailClosed || decision.bHardStop || decision.Level == NS::MemoryGuard::PressureLevel::Emergency;
+		return !decision.bAllow || decision.bFailClosed || decision.bHardStop ||
+			   decision.Level == NS::MemoryGuard::PressureLevel::Emergency;
 	}
 } // namespace northstar::uwp

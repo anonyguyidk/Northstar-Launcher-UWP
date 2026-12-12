@@ -179,11 +179,11 @@ namespace northstar::uwp
 	};
 
 	// Looks up the first matching alias, normalizes it and enforces the cap.
-	inline PortalFieldStatus
-	ReadPortalField(const std::map<std::string, std::string>& fields,
-					std::initializer_list<std::string_view> aliases,
-					std::size_t maxLength,
-					std::string& normalized)
+	inline PortalFieldStatus ReadPortalField(
+		const std::map<std::string, std::string>& fields,
+		std::initializer_list<std::string_view> aliases,
+		std::size_t maxLength,
+		std::string& normalized)
 	{
 		normalized.clear();
 		const std::string* raw = nullptr;
@@ -224,8 +224,8 @@ namespace northstar::uwp
 	//   ticket  : steam_ticket | ticket | steam_auth_ticket
 	//   username: steam_username | username | steam_account_name
 	//   depot   : steam_depot_key | depot_key
-	inline PortalSubmitResult
-	ValidateSubmission(std::string_view body, std::string_view query, std::string_view expectedPin, bool pinLockedOut, PortalSubmission& normalized)
+	inline PortalSubmitResult ValidateSubmission(
+		std::string_view body, std::string_view query, std::string_view expectedPin, bool pinLockedOut, PortalSubmission& normalized)
 	{
 		if (pinLockedOut)
 			return PortalSubmitResult::LockedOut;
@@ -261,29 +261,31 @@ namespace northstar::uwp
 		status = ReadPortalField(fields, {"ea_remid", "remid", "uid", "ea_uid"}, kMaxPortalRemidLength, normalized.eaRemid);
 		if (status != PortalFieldStatus::Ok)
 			return status == PortalFieldStatus::Oversized ? PortalSubmitResult::FieldOversized
-				 : status == PortalFieldStatus::Unsafe	 ? PortalSubmitResult::FieldUnsafe
-															 : PortalSubmitResult::MissingEa;
+				   : status == PortalFieldStatus::Unsafe  ? PortalSubmitResult::FieldUnsafe
+														  : PortalSubmitResult::MissingEa;
 
 		status = ReadPortalField(fields, {"ea_sid", "sid"}, kMaxPortalSidLength, normalized.eaSid);
 		if (status != PortalFieldStatus::Ok)
 			return status == PortalFieldStatus::Oversized ? PortalSubmitResult::FieldOversized
-				 : status == PortalFieldStatus::Unsafe	 ? PortalSubmitResult::FieldUnsafe
-															 : PortalSubmitResult::MissingEa;
+				   : status == PortalFieldStatus::Unsafe  ? PortalSubmitResult::FieldUnsafe
+														  : PortalSubmitResult::MissingEa;
 
-		status = ReadPortalField(fields, {"ea_bearer", "bearer", "ea_access_token", "access_token"}, kMaxPortalBearerLength, normalized.eaBearer);
+		status = ReadPortalField(
+			fields, {"ea_bearer", "bearer", "ea_access_token", "access_token"}, kMaxPortalBearerLength, normalized.eaBearer);
 		if (status != PortalFieldStatus::Ok)
 			return status == PortalFieldStatus::Oversized ? PortalSubmitResult::FieldOversized
-				 : status == PortalFieldStatus::Unsafe	 ? PortalSubmitResult::FieldUnsafe
-															 : PortalSubmitResult::MissingEa;
-
-		status = ReadPortalField(fields, {"steam_ticket", "ticket", "steam_auth_ticket"}, kMaxPortalSteamFieldLength, normalized.steamTicket);
-		if (status != PortalFieldStatus::Ok)
-			return status == PortalFieldStatus::Oversized ? PortalSubmitResult::FieldOversized
-				 : status == PortalFieldStatus::Unsafe	 ? PortalSubmitResult::FieldUnsafe
-															 : PortalSubmitResult::MissingSteam;
+				   : status == PortalFieldStatus::Unsafe  ? PortalSubmitResult::FieldUnsafe
+														  : PortalSubmitResult::MissingEa;
 
 		status =
-			ReadPortalField(fields, {"steam_username", "username", "steam_account_name"}, kMaxPortalSteamFieldLength, normalized.steamUsername);
+			ReadPortalField(fields, {"steam_ticket", "ticket", "steam_auth_ticket"}, kMaxPortalSteamFieldLength, normalized.steamTicket);
+		if (status != PortalFieldStatus::Ok)
+			return status == PortalFieldStatus::Oversized ? PortalSubmitResult::FieldOversized
+				   : status == PortalFieldStatus::Unsafe  ? PortalSubmitResult::FieldUnsafe
+														  : PortalSubmitResult::MissingSteam;
+
+		status = ReadPortalField(
+			fields, {"steam_username", "username", "steam_account_name"}, kMaxPortalSteamFieldLength, normalized.steamUsername);
 		if (status == PortalFieldStatus::Oversized)
 			return PortalSubmitResult::FieldOversized;
 		if (status == PortalFieldStatus::Unsafe)
@@ -485,10 +487,7 @@ namespace northstar::uwp
 		PortalHttpStatus Status() const { return m_status; }
 
 	private:
-		static bool IsTokenChar(unsigned char ch)
-		{
-			return std::isalnum(ch) != 0 || ch == '-' || ch == '_' || ch == '.' || ch == '+';
-		}
+		static bool IsTokenChar(unsigned char ch) { return std::isalnum(ch) != 0 || ch == '-' || ch == '_' || ch == '.' || ch == '+'; }
 
 		bool ParseHead(std::string_view head)
 		{
@@ -614,12 +613,13 @@ namespace northstar::uwp
 	// Portal form page
 	// ---------------------------------------------------------------------
 
-	inline std::string BuildFormHtml(const std::string& eaRemid,
-									  const std::string& eaSid,
-									  const std::string& eaBearer,
-									  const std::string& steamTicket,
-									  const std::string& steamUsername,
-									  const std::string& steamDepotKey)
+	inline std::string BuildFormHtml(
+		const std::string& eaRemid,
+		const std::string& eaSid,
+		const std::string& eaBearer,
+		const std::string& steamTicket,
+		const std::string& steamUsername,
+		const std::string& steamDepotKey)
 	{
 		const auto configured = [](const std::string& value) { return value.empty() ? "Not set" : "Configured"; };
 		return R"(

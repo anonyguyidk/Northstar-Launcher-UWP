@@ -12,12 +12,12 @@ namespace NS::Steam
 	namespace
 	{
 		inline constexpr std::uint32_t kVZstdHeader = 0x615A5356u; // "VSZa"
-		inline constexpr std::uint32_t kVZipHeader = 0x5A56u;		 // "VZ"
-		inline constexpr std::uint16_t kVZipFooter = 0x767Au;	 // "zv"
-		inline constexpr std::size_t kVZstdHeaderLength = 8;		 // magic + crc
-		inline constexpr std::size_t kVZstdFooterLength = 15;	 // crc + size + unknown + magic
-		inline constexpr std::size_t kVZipHeaderLength = 7;		 // magic + version + timestamp/crc
-		inline constexpr std::size_t kVZipFooterLength = 10;	 // crc + size + magic
+		inline constexpr std::uint32_t kVZipHeader = 0x5A56u; // "VZ"
+		inline constexpr std::uint16_t kVZipFooter = 0x767Au; // "zv"
+		inline constexpr std::size_t kVZstdHeaderLength = 8; // magic + crc
+		inline constexpr std::size_t kVZstdFooterLength = 15; // crc + size + unknown + magic
+		inline constexpr std::size_t kVZipHeaderLength = 7; // magic + version + timestamp/crc
+		inline constexpr std::size_t kVZipFooterLength = 10; // crc + size + magic
 
 		std::uint32_t ReadUint32(const std::uint8_t* data)
 		{
@@ -37,7 +37,12 @@ namespace NS::Steam
 
 		// Decompresses a VZstd container: [VSZa][crc32][zstd frame][footer].
 		bool DecompressVZstd(
-			const std::uint8_t* data, std::size_t size, std::size_t expectedSize, std::vector<std::uint8_t>& output, std::uint32_t& crc32, std::string* error)
+			const std::uint8_t* data,
+			std::size_t size,
+			std::size_t expectedSize,
+			std::vector<std::uint8_t>& output,
+			std::uint32_t& crc32,
+			std::string* error)
 		{
 			if (size < kVZstdHeaderLength + kVZstdFooterLength)
 			{
@@ -86,7 +91,12 @@ namespace NS::Steam
 
 		// Decompresses a VZip container: [VZ][version][crc][lzma props][lzma stream][crc][size][zv].
 		bool DecompressVZip(
-			const std::uint8_t* data, std::size_t size, std::size_t expectedSize, std::vector<std::uint8_t>& output, std::uint32_t& crc32, std::string* error)
+			const std::uint8_t* data,
+			std::size_t size,
+			std::size_t expectedSize,
+			std::vector<std::uint8_t>& output,
+			std::uint32_t& crc32,
+			std::string* error)
 		{
 			if (size < kVZipHeaderLength + 5 + kVZipFooterLength)
 			{

@@ -123,8 +123,7 @@ namespace NS::Steam
 
 		// Exposed for unit testing: unwraps a Multi message payload into the
 		// individual sub-messages.
-		static bool DecodeMulti(
-			const std::uint8_t* data, std::size_t size, std::vector<SteamEnvelope>& messages, std::string* error);
+		static bool DecodeMulti(const std::uint8_t* data, std::size_t size, std::vector<SteamEnvelope>& messages, std::string* error);
 
 		// Exposed for unit testing: parses a CMsgClientPICSAppInfo payload.
 		static void ParseAppInfo(const std::vector<std::uint8_t>& data, ProductInfo& productInfo);

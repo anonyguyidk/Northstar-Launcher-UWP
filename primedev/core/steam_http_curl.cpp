@@ -34,10 +34,7 @@ namespace NS::Steam
 		class CurlHttpClient final : public IHttpClient
 		{
 		public:
-			CurlHttpClient()
-			{
-				curl_global_init(CURL_GLOBAL_DEFAULT);
-			}
+			CurlHttpClient() { curl_global_init(CURL_GLOBAL_DEFAULT); }
 
 			~CurlHttpClient() override { curl_global_cleanup(); }
 

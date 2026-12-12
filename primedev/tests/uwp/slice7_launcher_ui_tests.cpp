@@ -405,7 +405,8 @@ int main()
 		LauncherUiModel ui;
 		ui.SetView(LauncherView::Storage);
 		ui.SetStorageOptions({{"D:\\DevelopmentFiles", 100, true}});
-		// Navigate past depot download to diagnostics (indices: 0=SelectStorage, 1=BrowseStorage, 2=RescanStorage, 3=ToggleDepotDownload, 4=SelectDiagnosticsLocal, 5=SelectDiagnosticsDevelopment, 6=BrowseDiagnostics)
+		// Navigate past depot download to diagnostics (indices: 0=SelectStorage, 1=BrowseStorage, 2=RescanStorage, 3=ToggleDepotDownload,
+		// 4=SelectDiagnosticsLocal, 5=SelectDiagnosticsDevelopment, 6=BrowseDiagnostics)
 		for (uint32_t i = 0; i < 4; ++i)
 			ui.Navigate(1);
 		ASSERT(ui.ConfirmFocused() == LauncherAction::SelectDiagnosticsLocal);

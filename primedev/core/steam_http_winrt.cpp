@@ -29,9 +29,8 @@ namespace NS::Steam
 				{
 					winrt::Windows::Web::Http::HttpClient client;
 					// HttpRequestMessage takes HttpMethod and Uri
-					winrt::Windows::Foundation::Uri uri{winrt::to_hstring(url)};
-					auto request = winrt::Windows::Web::Http::HttpRequestMessage(
-						winrt::Windows::Web::Http::HttpMethod::Get(), uri);
+					winrt::Windows::Foundation::Uri uri {winrt::to_hstring(url)};
+					auto request = winrt::Windows::Web::Http::HttpRequestMessage(winrt::Windows::Web::Http::HttpMethod::Get(), uri);
 
 					for (const auto& header : headers)
 						request.Headers().Append(winrt::to_hstring(header.first), winrt::to_hstring(header.second));

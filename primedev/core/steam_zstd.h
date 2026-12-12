@@ -30,7 +30,8 @@ namespace NS::Steam::Zstd
 	// header.
 	//
 	// Returns false and fills `error` when the frame is malformed.
-	bool Decompress(const std::uint8_t* data, std::size_t size, std::size_t expectedSize, std::vector<std::uint8_t>& output, std::string* error);
+	bool
+	Decompress(const std::uint8_t* data, std::size_t size, std::size_t expectedSize, std::vector<std::uint8_t>& output, std::string* error);
 
 	// Returns the decompressed size declared by the frame header, or 0 when it
 	// is not known.

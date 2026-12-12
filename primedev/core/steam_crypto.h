@@ -41,12 +41,8 @@ namespace NS::Steam::Crypto
 		std::string* error);
 
 	void Sha1(const std::uint8_t* data, std::size_t size, std::uint8_t out[kSha1Size]);
-	void HmacSha1(
-		const std::uint8_t* key,
-		std::size_t keySize,
-		const std::uint8_t* data,
-		std::size_t size,
-		std::uint8_t out[kHmacSha1Size]);
+	void
+	HmacSha1(const std::uint8_t* key, std::size_t keySize, const std::uint8_t* data, std::size_t size, std::uint8_t out[kHmacSha1Size]);
 
 	// Standard CRC-32 (zlib polynomial, reflected).
 	std::uint32_t Crc32(const std::uint8_t* data, std::size_t size, std::uint32_t seed = 0);
