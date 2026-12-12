@@ -27,13 +27,16 @@ namespace NS::Steam
 				try
 				{
 					winrt::Windows::Web::Http::HttpClient client;
+					// HttpRequestMessage takes HttpMethod and Uri (not hstring)
+					winrt::Windows::Foundation::Uri uri{winrt::to_hstring(url)};
 					auto request = winrt::Windows::Web::Http::HttpRequestMessage(
-						winrt::Windows::Web::Http::HttpMethod::Get(), winrt::to_hstring(url));
+						winrt::Windows::Web::Http::HttpMethod::Get(), uri);
 
 					for (const auto& header : headers)
 						request.Headers().TryAddWithoutValidation(winrt::to_hstring(header.first), winrt::to_hstring(header.second));
 
-					const auto result = client.SendAsync(request).get();
+					// Use GetAsync instead of SendAsync for HttpClient
+					const auto result = client.GetAsync(request).get();
 					response.statusCode = static_cast<std::int32_t>(result.StatusCode());
 					response.success = result.IsSuccessStatusCode();
 
