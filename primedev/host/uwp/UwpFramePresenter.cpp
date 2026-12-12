@@ -361,7 +361,7 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 				value = value.substr(0, limit - 3) + "...";
 			return value;
 		};
-		auto button = [this](uint32_t index, std::string const& label, std::string const& hint, bool available = true)
+		auto button = [this, &clipped](uint32_t index, std::string const& label, std::string const& hint, bool available = true)
 		{
 			const auto region = LauncherControlRegion(m_input, index);
 			if (region.bottom < kLauncherBodyTop || region.top > kLauncherBodyBottom)
