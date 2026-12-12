@@ -67,10 +67,11 @@ namespace NS::Steam
 					const std::uint32_t bytesLoaded = reader.LoadAsync(static_cast<std::uint32_t>(size)).get();
 					if (bytesLoaded == 0)
 						return 0;
-					// ReadBytes takes an array_view as output buffer, returns bytes read
+					// ReadBytes takes an array_view as output buffer, returns void
+					// The bytes loaded is the count we asked for (or available)
 					winrt::array_view<std::uint8_t> dataView(buffer, bytesLoaded);
-					const std::uint32_t bytesRead = reader.ReadBytes(dataView);
-					return static_cast<std::size_t>(bytesRead);
+					reader.ReadBytes(dataView);
+					return static_cast<std::size_t>(bytesLoaded);
 				}
 				catch (...)
 				{
