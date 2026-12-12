@@ -39,7 +39,8 @@ namespace NS::Steam
 				{
 					m_socket = winrt::Windows::Networking::Sockets::StreamSocket();
 					winrt::Windows::Networking::HostName hostName{winrt::to_hstring(host)};
-					m_socket.ConnectAsync(hostName, static_cast<std::uint16_t>(port)).get();
+					// ConnectAsync takes (HostName, hstring) for port - convert port to string
+					m_socket.ConnectAsync(hostName, winrt::to_hstring(std::to_string(port))).get();
 					return true;
 				}
 				catch (const winrt::hresult_error& e)
@@ -66,8 +67,8 @@ namespace NS::Steam
 					const std::uint32_t bytesLoaded = reader.LoadAsync(static_cast<std::uint32_t>(size)).get();
 					if (bytesLoaded == 0)
 						return 0;
-					// ReadBytes returns the loaded bytes as a vector/array_view (no args)
-					auto data = reader.ReadBytes();
+					// ReadBytes takes the number of bytes to read
+					auto data = reader.ReadBytes(bytesLoaded);
 					std::memcpy(buffer, data.data(), static_cast<std::size_t>(bytesLoaded));
 					return static_cast<std::size_t>(bytesLoaded);
 				}
