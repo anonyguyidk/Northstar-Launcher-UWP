@@ -165,6 +165,99 @@ namespace
 			return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 		}
 
+		static bool IsDepotActiveState(NS::Depot::AcquisitionState state)
+		{
+			using NS::Depot::AcquisitionState;
+			return state == AcquisitionState::ValidatingDiskSpace || state == AcquisitionState::FetchingManifest ||
+				   state == AcquisitionState::Downloading || state == AcquisitionState::VerifyingIntegrity;
+		}
+
+		bool DepotDownloadActive() const
+		{
+			return m_depotDownloader && IsDepotActiveState(m_depotDownloader->GetProgress().state);
+		}
+
+		void SyncDepotDownloadStatus()
+		{
+			if (!m_depotDownloader)
+			{
+				m_ui.SetDepotDownloadStatus(false, false, false, 0, 0, "CONFIGURE STEAM AUTH + GAME FOLDER");
+				return;
+			}
+			const auto progress = m_depotDownloader->GetProgress();
+			const bool active = IsDepotActiveState(progress.state);
+			const bool paused = progress.state == NS::Depot::AcquisitionState::Paused;
+			const bool complete = progress.state == NS::Depot::AcquisitionState::Complete;
+			std::string detail = NS::Depot::ToString(progress.state);
+			if (progress.totalBytes > 0)
+			{
+				const uint64_t percent = (std::min)(100ull, progress.bytesDownloaded * 100ull / progress.totalBytes);
+				detail += " // " + std::to_string(percent) + "%";
+			}
+			if (!progress.currentError.empty())
+				detail += " // " + NS::Depot::RedactForLog(progress.currentError);
+			m_ui.SetDepotDownloadStatus(active, paused, complete, progress.bytesDownloaded, progress.totalBytes, std::move(detail));
+			if (complete && !m_depotCompletionHandled)
+			{
+				m_depotCompletionHandled = true;
+				RefreshPreflight();
+				m_ui.SetStatus("TITANFALL 2 DEPOT COMPLETE. GAME FOLDER PRE-FLIGHT REFRESHED.");
+			}
+		}
+
+		void ToggleDepotDownload()
+		{
+			if (!m_storageReady || m_depotTarget.empty())
+			{
+				m_ui.SetStatus("DOWNLOAD LOCKED: SELECT A WRITABLE GAME FOLDER WITH 50 GB FREE.");
+				return;
+			}
+			if (!m_steamReady)
+			{
+				m_ui.SetStatus("DOWNLOAD LOCKED: CONFIGURE STEAM AUTH FOR APPID 1237970.");
+				return;
+			}
+			if (!m_depotDownloader || !m_depotReady)
+			{
+				m_ui.SetStatus("DOWNLOAD LOCKED: DEPOT BACKEND OR STORAGE IS NOT READY.");
+				return;
+			}
+
+			const auto state = m_depotDownloader->GetProgress().state;
+			std::optional<std::string> error;
+			if (state == NS::Depot::AcquisitionState::Downloading)
+			{
+				error = m_depotDownloader->Pause();
+				if (!error)
+					m_ui.SetStatus("TITANFALL 2 DOWNLOAD PAUSED. RESUME MANIFEST SAVED.");
+			}
+			else if (IsDepotActiveState(state))
+			{
+				m_ui.SetStatus("DEPOT PREPARATION OR VERIFICATION IS ALREADY ACTIVE.");
+				return;
+			}
+			else
+			{
+				if (state == NS::Depot::AcquisitionState::Complete || state == NS::Depot::AcquisitionState::Failed ||
+					state == NS::Depot::AcquisitionState::Cancelled)
+					RefreshAuthAndDepot();
+				m_depotCompletionHandled = false;
+				error = m_depotDownloader->Start();
+				if (!error)
+				{
+					m_ui.SetStatus(state == NS::Depot::AcquisitionState::Paused ? "TITANFALL 2 DOWNLOAD RESUMED."
+																	 : "TITANFALL 2 DOWNLOAD/UPDATE REQUESTED.");
+					northstar::uwp::WriteStartupTrace("Depot: Start requested for app 1237970 depot 1237971");
+				}
+			}
+			if (error)
+			{
+				m_ui.SetStatus("DEPOT DOWNLOAD ERROR: " + NS::Depot::RedactForLog(*error));
+				northstar::uwp::WriteStartupTrace("Depot: Start/Pause failed: " + NS::Depot::RedactForLog(*error));
+			}
+			SyncDepotDownloadStatus();
+		}
+
 		void ApplyGameRoot()
 		{
 			SetNorthstarGameRoot(m_depotTarget);
@@ -192,7 +285,20 @@ namespace
 					m_ui.SetAuthDetail("EA + STEAM CREDENTIALS NOT CONFIGURED");
 			}
 
+			if (m_depotDownloader)
+			{
+				const auto state = m_depotDownloader->GetProgress().state;
+				if (IsDepotActiveState(state) || state == NS::Depot::AcquisitionState::Paused)
+				{
+					// Credential/portal refreshes must not destroy an active or
+					// resumable acquisition session.
+					m_depotReady = true;
+					m_ui.SetReadiness(m_eaReady, m_steamReady, m_depotReady);
+					return;
+				}
+			}
 			m_depotReady = false;
+			m_depotCompletionHandled = false;
 			m_depotDownloader.reset();
 			m_depotTarget = northstar::uwp::DepotTargetFor(m_storageSelection.path);
 			if (m_storageReady && m_steamReady && !m_depotTarget.empty() &&
@@ -396,6 +502,11 @@ namespace
 
 		void SelectStoragePath(std::string path, std::string accessToken, std::string source)
 		{
+			if (DepotDownloadActive())
+			{
+				m_ui.SetStatus("PAUSE THE DEPOT DOWNLOAD BEFORE CHANGING THE GAME FOLDER.");
+				return;
+			}
 			if (!northstar::uwp::IsExternalStorageSelection(path, m_localStatePath))
 			{
 				m_ui.SetStatus("STORAGE REJECTED: CHOOSE AN EXTERNAL DRIVE, NOT LOCALSTATE.");
@@ -721,8 +832,16 @@ namespace
 				m_ui.SetView(northstar::uwp::LauncherView::Overview);
 				m_ui.SetStatus("STORAGE SELECTION CLOSED. SAVED SETTINGS UNCHANGED.");
 				break;
+			case LauncherAction::ToggleDepotDownload:
+				ToggleDepotDownload();
+				break;
 			case LauncherAction::LaunchNorthstar:
-				if (!m_eaReady)
+				if (DepotDownloadActive())
+				{
+					m_ui.SetStatus("LAUNCH LOCKED: PAUSE OR COMPLETE THE TITANFALL 2 DOWNLOAD FIRST.");
+					northstar::uwp::WriteStartupTrace("UI: launch blocked; depot acquisition active");
+				}
+				else if (!m_eaReady)
 				{
 					m_ui.SetStatus("LAUNCH LOCKED: CONFIGURE VALID EA AUTH FIRST.");
 					northstar::uwp::WriteStartupTrace("UI: launch blocked; EA credential not ready");
@@ -828,6 +947,7 @@ namespace
 			m_ui.SetStorageDetail(
 				m_storageSelection.path.empty() ? "NOT CONFIGURED" : m_storageSelection.path,
 				m_depotTarget.empty() ? "DEPOT TARGET NOT CONFIGURED" : m_depotTarget);
+			SyncDepotDownloadStatus();
 		}
 
 		void PollController()
@@ -1103,6 +1223,8 @@ namespace
 
 		void Uninitialize()
 		{
+			if (m_depotDownloader && m_depotDownloader->GetProgress().state == NS::Depot::AcquisitionState::Downloading)
+				m_depotDownloader->Pause();
 			northstar::uwp::StopLanTokenPortal();
 			m_portalActive = false;
 			CancelCredentialEdit();
@@ -1241,6 +1363,8 @@ namespace
 				{
 					if (!args.Visible())
 					{
+						if (m_depotDownloader && m_depotDownloader->GetProgress().state == NS::Depot::AcquisitionState::Downloading)
+							m_depotDownloader->Pause();
 						northstar::uwp::StopLanTokenPortal();
 						m_portalActive = false;
 						m_ui.SetPortal(false, {}, {});
@@ -1285,6 +1409,7 @@ namespace
 		bool m_eaReady = false;
 		bool m_steamReady = false;
 		bool m_depotReady = false;
+		bool m_depotCompletionHandled = false;
 		bool m_editingSecret = false;
 		bool m_pickerActive = false;
 		bool m_portalActive = false;

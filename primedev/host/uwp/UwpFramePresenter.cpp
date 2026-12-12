@@ -448,7 +448,6 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 						hint += " // LOW FOR 50 GB DEPOT";
 				}
 				else
-				{
 					switch (index - optionCount)
 					{
 					case 0:
@@ -460,10 +459,29 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 						hint = "D:\\DEVELOPMENTFILES + USB // CURRENT: " + m_input.depotTarget;
 						break;
 					case 2:
+						{
+							const bool active = m_input.depotDownloadActive && !m_input.depotDownloadPaused && !m_input.depotDownloadComplete;
+							const bool paused = m_input.depotDownloadPaused && !m_input.depotDownloadComplete;
+							const bool complete = m_input.depotDownloadComplete;
+							if (active)
+								label = "PAUSE TITANFALL 2 DOWNLOAD";
+							else if (paused)
+								label = "RESUME TITANFALL 2 DOWNLOAD";
+							else
+								label = "DOWNLOAD / UPDATE TITANFALL 2";
+							std::string progress;
+							if (m_input.totalBytes > 0)
+								progress = std::to_string(m_input.bytesDownloaded / 1073741824ULL) + " / " + std::to_string(m_input.totalBytes / 1073741824ULL) + " GB";
+							else
+								progress = "0 / 0 GB";
+							hint = progress + "  //  " + clipped(m_input.depotDownloadActivity, 48) + "  //  " + m_input.depotTarget;
+						}
+						break;
+					case 3:
 						label = "DIAGNOSTICS: USE LOCALSTATE";
 						hint = "DEFAULT + GUARANTEED APPCONTAINER STORAGE";
 						break;
-					case 3:
+					case 4:
 						label = "DIAGNOSTICS: USE D:\\DEVELOPMENTFILES";
 						hint = "AUTOMATIC LOCALSTATE FALLBACK IF UNAVAILABLE OR READ-ONLY";
 						break;
@@ -472,7 +490,6 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 						hint = "PICKER + FUTUREACCESSLIST // ACTIVE: " + m_input.diagnosticsPath;
 						break;
 					}
-				}
 				button(index, label, hint);
 			}
 		}

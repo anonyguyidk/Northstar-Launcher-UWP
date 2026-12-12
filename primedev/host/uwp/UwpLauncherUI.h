@@ -38,6 +38,7 @@ namespace northstar::uwp
 		LaunchNorthstar,
 		RunDiagnostics,
 		TogglePortal,
+		ToggleDepotDownload,
 		SelectStorage,
 		BrowseStorage,
 		RescanStorage,
@@ -152,11 +153,17 @@ namespace northstar::uwp
 		std::string authDetail = "EA + STEAM CREDENTIALS NOT CONFIGURED";
 		std::string storagePath = "NOT CONFIGURED";
 		std::string depotTarget = "DEPOT TARGET NOT CONFIGURED";
+		bool depotDownloadActive = false;
+		bool depotDownloadPaused = false;
+		bool depotDownloadComplete = false;
+		uint64_t bytesDownloaded = 0;
+		uint64_t totalBytes = 0;
+		std::string depotDownloadActivity = "";
 		std::vector<StorageOptionState> storageOptions;
 
 		bool LaunchAvailable() const
 		{
-			return storageReady && northstarReady && eaReady && steamReady && depotReady && runtimeReady && memoryReady && preflightReady;
+			return storageReady && northstarReady && eaReady && steamReady && depotReady && runtimeReady && memoryReady && preflightReady && !(depotDownloadActive && !depotDownloadPaused && !depotDownloadComplete);
 		}
 		uint32_t BodyControlCount() const
 		{
@@ -165,7 +172,7 @@ namespace northstar::uwp
 			case LauncherView::Overview:
 				return kLauncherControlCount;
 			case LauncherView::Storage:
-				return static_cast<uint32_t>(storageOptions.size()) + 5;
+				return static_cast<uint32_t>(storageOptions.size()) + 6;
 			case LauncherView::AuthLan:
 				return 3;
 			}
@@ -263,6 +270,15 @@ namespace northstar::uwp
 		{
 			m_state.storagePath = std::move(path);
 			m_state.depotTarget = std::move(target);
+		}
+		void SetDepotDownloadStatus(bool active, bool paused, bool complete, uint64_t bytesDownloaded, uint64_t totalBytes, std::string activity)
+		{
+			m_state.depotDownloadActive = active;
+			m_state.depotDownloadPaused = paused;
+			m_state.depotDownloadComplete = complete;
+			m_state.bytesDownloaded = bytesDownloaded;
+			m_state.totalBytes = totalBytes;
+			m_state.depotDownloadActivity = std::move(activity);
 		}
 		void SetPortal(bool active, std::string url, std::string pin, std::string status = {})
 		{
@@ -368,8 +384,10 @@ namespace northstar::uwp
 				case 1:
 					return LauncherAction::RescanStorage;
 				case 2:
-					return LauncherAction::SelectDiagnosticsLocal;
+					return LauncherAction::ToggleDepotDownload;
 				case 3:
+					return LauncherAction::SelectDiagnosticsLocal;
+				case 4:
 					return LauncherAction::SelectDiagnosticsDevelopment;
 				default:
 					return LauncherAction::BrowseDiagnostics;

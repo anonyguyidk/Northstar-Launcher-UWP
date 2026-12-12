@@ -543,12 +543,17 @@ namespace NS::Depot
 			if (!IsValidTransition(m_progress.state, AcquisitionState::Downloading))
 				return "Invalid state transition to Downloading";
 
-			LoadManifest();
-			m_progress.state = AcquisitionState::Downloading;
+			// Steam client protocol / CDN transport is not implemented in this build.
+			// The UWP acquisition state machine is complete, but actual network transfer
+			// requires a SteamKit/DepotDownloader integration that is not present.
+			m_progress.state = AcquisitionState::Failed;
+			m_progress.currentError = "STEAM TRANSPORT UNAVAILABLE";
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 			if (m_progressCb)
 				m_progressCb(m_progress);
-			return std::nullopt;
+			if (m_completionCb)
+				m_completionCb(AcquisitionState::Failed, "STEAM TRANSPORT UNAVAILABLE");
+			return "STEAM TRANSPORT UNAVAILABLE";
 		}
 
 		std::optional<std::string> Pause() override
