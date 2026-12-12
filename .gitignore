@@ -377,3 +377,6 @@ MigrationBackup/
 # Nix outputs
 .clangd
 result
+
+# Local UWP reference clones (Java-UWP, jadyx) - not part of the build
+reference/
