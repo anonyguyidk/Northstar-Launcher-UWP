@@ -1,4 +1,5 @@
 #include "steam_cm_client.h"
+#include <array>
 
 #include "steam_crypto.h"
 #include "steam_deflate.h"
