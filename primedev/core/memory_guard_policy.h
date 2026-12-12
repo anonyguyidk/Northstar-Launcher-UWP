@@ -91,7 +91,7 @@ namespace NS::MemoryGuard
 	{
 		if (appLimit == 0)
 			return thresholds.MaxEffectiveCeiling;
-		return std::min(appLimit, thresholds.MaxEffectiveCeiling);
+		return (std::min)(appLimit, thresholds.MaxEffectiveCeiling);
 	}
 
 	// Returns the pressure level for the given free headroom, taking the
