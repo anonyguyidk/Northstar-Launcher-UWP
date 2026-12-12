@@ -68,6 +68,7 @@ if(NORTHSTAR_UWP)
         "host/uwp/UwpFramePresenter.cpp"
         "host/uwp/UwpCredentialStore.cpp"
         "host/uwp/UwpStorageScanner.cpp"
+        "host/uwp/UwpLanTokenPortal.cpp"
         "core/uwp_auth_loader.cpp"
         "core/uwp_depot_downloader.cpp"
         "config/profile.cpp"
@@ -86,6 +87,8 @@ if(NORTHSTAR_UWP)
                 dxgi.lib
                 d3dcompiler.lib
                 xinputuap.lib
+                ws2_32.lib
+                bcrypt.lib
         )
     # Required for Xbox Dev Mode UWP activation: stamp the PE as an AppContainer executable, matching a Visual Studio
     # UWP build. Without this the shell can fail before wWinMain and before the LocalFolder entry trace is created.

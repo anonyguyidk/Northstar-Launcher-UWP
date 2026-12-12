@@ -65,10 +65,10 @@ int main()
 	}
 	END_TEST();
 
-	TEST("directional navigation wraps through five controls")
+	TEST("directional navigation wraps through six controls")
 	{
 		LauncherUiModel ui;
-		for (int expected = 1; expected < 5; ++expected)
+		for (int expected = 1; expected < 6; ++expected)
 		{
 			ui.Navigate(1);
 			ASSERT(ui.State().focusedControl == expected);
@@ -76,11 +76,11 @@ int main()
 		ui.Navigate(1);
 		ASSERT(ui.State().focusedControl == 0);
 		ui.Navigate(-1);
-		ASSERT(ui.State().focusedControl == 4);
+		ASSERT(ui.State().focusedControl == 5);
 	}
 	END_TEST();
 
-	TEST("confirm maps auth launch and diagnostics actions")
+	TEST("confirm maps auth launch diagnostics and portal actions")
 	{
 		LauncherUiModel ui;
 		ui.Navigate(1);
@@ -91,6 +91,8 @@ int main()
 		ASSERT(ui.ConfirmFocused() == LauncherAction::LaunchNorthstar);
 		ui.Navigate(1);
 		ASSERT(ui.ConfirmFocused() == LauncherAction::RunDiagnostics);
+		ui.Navigate(1);
+		ASSERT(ui.ConfirmFocused() == LauncherAction::TogglePortal);
 	}
 	END_TEST();
 

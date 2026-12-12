@@ -23,6 +23,7 @@
 #include "UwpFramePresenter.h"
 #include "UwpCredentialStore.h"
 #include "UwpStorageScanner.h"
+#include "UwpLanTokenPortal.h"
 #include "core/uwp_auth_loader.h"
 #include "core/uwp_depot_downloader.h"
 
@@ -60,6 +61,16 @@ using winrt::Windows::UI::Core::SystemNavigationManager;
 using winrt::Windows::UI::Core::VisibilityChangedEventArgs;
 using winrt::Windows::UI::Core::WindowActivatedEventArgs;
 using winrt::Windows::UI::Input::PointerUpdateKind;
+
+// LAN Token Portal lifecycle functions (defined in UwpLanTokenPortal.cpp)
+namespace northstar::uwp
+{
+	void StartLanTokenPortal(std::function<bool(const PortalSubmission&)> onSave);
+	void StopLanTokenPortal();
+	bool LanTokenPortalRunning();
+	std::string LanTokenPortalUrl();
+	std::string LanTokenPortalPin();
+} // namespace northstar::uwp
 
 namespace
 {
@@ -465,6 +476,53 @@ namespace
 			m_ui.SetStatus("CREDENTIAL EDIT CANCELLED. SAVED VALUES UNCHANGED.");
 		}
 
+		void StartPortalServer()
+		{
+			northstar::uwp::StartLanTokenPortal(
+				[this](const northstar::uwp::PortalSubmission& submission) -> bool
+				{
+					// This runs on the portal thread. Save to PasswordVault and refresh UI.
+					try
+					{
+						northstar::uwp::Credential eaCred;
+						eaCred.remid = submission.eaRemid;
+						eaCred.sid = submission.eaSid;
+						eaCred.bearer_token = submission.eaBearer;
+						m_credentialStore.SaveEaCredential(eaCred);
+
+						northstar::uwp::SteamCredentials steamCred;
+						steamCred.authTicket = submission.steamTicket;
+						steamCred.depotKey = submission.steamDepotKey;
+						m_credentialStore.SaveSteamCredentials(steamCred);
+
+						// Update in-memory copies
+						m_eaCredential = eaCred;
+						m_steamCredentials = steamCred;
+
+						northstar::uwp::WriteStartupTrace("Portal: credentials saved via LAN [redacted]");
+						return true;
+					}
+					catch (...)
+					{
+						northstar::uwp::WriteStartupTrace("Portal: credential save failed");
+						return false;
+					}
+				});
+
+			if (northstar::uwp::LanTokenPortalRunning())
+			{
+				m_portalActive = true;
+				m_ui.SetPortal(true, northstar::uwp::LanTokenPortalUrl(), northstar::uwp::LanTokenPortalPin());
+				m_ui.SetStatus("REMOTE PORTAL ACTIVE. OPEN URL ON PHONE/PC AND ENTER PIN.");
+				northstar::uwp::WriteStartupTrace("Portal: started at " + northstar::uwp::LanTokenPortalUrl());
+			}
+			else
+			{
+				m_ui.SetStatus("PORTAL FAILED TO START. CHECK NETWORK CONNECTION.");
+				northstar::uwp::WriteStartupTrace("Portal: failed to start");
+			}
+		}
+
 		void HandleAction(northstar::uwp::LauncherAction action)
 		{
 			using northstar::uwp::LauncherAction;
@@ -526,6 +584,20 @@ namespace
 					northstar::uwp::WriteStartupTrace("UI: gated launch readiness validated; download backend not started");
 				}
 				break;
+			case LauncherAction::TogglePortal:
+				if (m_portalActive)
+				{
+					northstar::uwp::StopLanTokenPortal();
+					m_portalActive = false;
+					m_ui.SetPortal(false, {}, {});
+					m_ui.SetStatus("REMOTE TOKEN PORTAL STOPPED.");
+					northstar::uwp::WriteStartupTrace("Portal: stopped by user");
+				}
+				else
+				{
+					StartPortalServer();
+				}
+				break;
 			case LauncherAction::RunDiagnostics:
 			{
 				m_ui.SetStatus("DIAGNOSTICS WRITTEN TO LOCALSTATE. SECRETS REMAIN REDACTED.");
@@ -560,6 +632,11 @@ namespace
 
 		void SyncLauncherState()
 		{
+			// If the portal saved new credentials, refresh readiness
+			if (m_portalActive)
+			{
+				RefreshAuthAndDepot();
+			}
 			m_ui.SetHostStatus(m_storageReady, m_northstarReady, !m_northstarReady);
 			m_ui.SetReadiness(m_eaReady, m_steamReady, m_depotReady);
 			m_ui.SetInputStatus(m_controllerConnected, !m_keys.empty());
@@ -785,6 +862,11 @@ namespace
 
 		void Uninitialize()
 		{
+			if (m_portalActive)
+			{
+				northstar::uwp::StopLanTokenPortal();
+				m_portalActive = false;
+			}
 			CancelCredentialEdit();
 			if (s_clearContext)
 				s_clearContext();
@@ -905,6 +987,12 @@ namespace
 				{
 					if (!args.Visible())
 					{
+						if (m_portalActive)
+						{
+							northstar::uwp::StopLanTokenPortal();
+							m_portalActive = false;
+							m_ui.SetPortal(false, {}, {});
+						}
 						m_keys.clear();
 						m_mouseInput.ResetButtons();
 						m_ui.ResetMouseButtons();
@@ -941,6 +1029,7 @@ namespace
 		bool m_depotReady = false;
 		bool m_editingSecret = false;
 		bool m_pickerActive = false;
+		bool m_portalActive = false;
 		uint32_t m_controllerPacket = 0;
 		int m_controllerDirection = 0;
 		bool m_controllerA = false;

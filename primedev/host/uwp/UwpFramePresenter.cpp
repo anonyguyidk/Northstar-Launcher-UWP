@@ -461,20 +461,30 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 				0.015f,
 				m_input.LaunchAvailable() ? kAccent : kBlue);
 
+			if (m_input.portalActive)
+			{
+				panel({0.05f, 0.79f, 0.48f, 0.92f});
+				DrawText("REMOTE TOKEN PORTAL", 0.075f, 0.805f, 0.018f, kAccent);
+				DrawText(clipped(m_input.portalUrl, 44), 0.075f, 0.840f, 0.016f, kWhite);
+				DrawText("PIN: " + m_input.portalPin, 0.075f, 0.875f, 0.022f, kAccent);
+			}
+
 			DrawText("LAUNCHER CONTROLS", 0.575f, 0.19f, 0.022f, kMuted);
-			const char* labels[] = {"GAME STORAGE", "CONFIGURE EA AUTH", "CONFIGURE STEAM", "LAUNCH NORTHSTAR", "RUN DIAGNOSTICS"};
+			const char* labels[] = {
+				"GAME STORAGE", "CONFIGURE EA AUTH", "CONFIGURE STEAM", "LAUNCH NORTHSTAR", "RUN DIAGNOSTICS", "REMOTE TOKEN PORTAL"};
 			const char* hints[] = {
 				m_input.storageReady ? "SELECTED" : "PICK / SCAN",
 				m_input.eaReady ? "READY" : "REMID + SID + TOKEN",
 				m_input.steamReady ? "READY" : "APPID 1237970",
 				m_input.LaunchAvailable() ? "READY" : "LOCKED",
-				"LOCALSTATE"};
+				"LOCALSTATE",
+				m_input.portalActive ? "LISTENING" : "START LAN SERVER"};
 			for (uint32_t index = 0; index < kLauncherControlCount; ++index)
 			{
 				const bool focused = m_input.focusedControl == static_cast<int>(index);
 				const bool hovered = m_input.hoverControl == static_cast<int>(index);
 				const bool pressed = m_input.pressedControl == static_cast<int>(index);
-				const bool available = index != 3 || m_input.LaunchAvailable();
+				const bool available = (index != 3 || m_input.LaunchAvailable());
 				auto region = kLauncherControls[index];
 				DrawQuad(
 					{region.left - 0.003f, region.top - 0.003f, region.right + 0.003f, region.bottom + 0.003f},

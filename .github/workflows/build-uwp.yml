@@ -67,6 +67,12 @@ jobs:
           chmod +x run_slice8_config_tests.sh
           ./run_slice8_config_tests.sh
 
+      - name: Run Slice 9 tests (LAN Token Portal)
+        run: |
+          cd primedev/tests/uwp
+          chmod +x run_slice9_portal_tests.sh
+          ./run_slice9_portal_tests.sh
+
   # ------------------------------------------------------------------
   # UWP Build (Windows with MSVC + Windows SDK)
   # ------------------------------------------------------------------

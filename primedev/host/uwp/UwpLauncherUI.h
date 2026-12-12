@@ -32,20 +32,22 @@ namespace northstar::uwp
 		ConfigureSteam,
 		LaunchNorthstar,
 		RunDiagnostics,
+		TogglePortal,
 		SelectStorage,
 		BrowseStorage,
 		RescanStorage,
 		CloseStorage,
 	};
 
-	inline constexpr uint32_t kLauncherControlCount = 5;
+	inline constexpr uint32_t kLauncherControlCount = 6;
 	inline constexpr uint32_t kMaxStorageOptions = 5;
 	inline constexpr LauncherRegion kLauncherControls[kLauncherControlCount] = {
-		{0.55f, 0.25f, 0.95f, 0.33f},
-		{0.55f, 0.37f, 0.95f, 0.45f},
-		{0.55f, 0.49f, 0.95f, 0.57f},
-		{0.55f, 0.61f, 0.95f, 0.69f},
-		{0.55f, 0.73f, 0.95f, 0.81f},
+		{0.55f, 0.22f, 0.95f, 0.30f},
+		{0.55f, 0.32f, 0.95f, 0.40f},
+		{0.55f, 0.42f, 0.95f, 0.50f},
+		{0.55f, 0.52f, 0.95f, 0.60f},
+		{0.55f, 0.62f, 0.95f, 0.70f},
+		{0.55f, 0.72f, 0.95f, 0.80f},
 	};
 
 	inline LauncherRegion StorageControlRegion(uint32_t index)
@@ -84,6 +86,9 @@ namespace northstar::uwp
 		bool controllerConnected = false;
 		bool keyboardActive = false;
 		bool editingSecret = false;
+		bool portalActive = false;
+		std::string portalUrl;
+		std::string portalPin;
 		int focusedControl = 0;
 		int hoverControl = -1;
 		int pressedControl = -1;
@@ -135,6 +140,13 @@ namespace northstar::uwp
 			m_state.storagePath = std::move(path);
 			m_state.depotTarget = std::move(target);
 		}
+		void SetPortal(bool active, std::string url, std::string pin)
+		{
+			m_state.portalActive = active;
+			m_state.portalUrl = std::move(url);
+			m_state.portalPin = std::move(pin);
+		}
+
 		void SetEditing(bool editing, std::string detail)
 		{
 			m_state.editingSecret = editing;
@@ -196,6 +208,8 @@ namespace northstar::uwp
 				return LauncherAction::LaunchNorthstar;
 			case 4:
 				return LauncherAction::RunDiagnostics;
+			case 5:
+				return LauncherAction::TogglePortal;
 			default:
 				return LauncherAction::None;
 			}
