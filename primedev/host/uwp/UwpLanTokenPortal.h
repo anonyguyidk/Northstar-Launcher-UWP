@@ -229,7 +229,8 @@ namespace northstar::uwp
 			if (++failures < kMaxPinFailures)
 				return;
 			failures = 0;
-			const uint64_t lockMs = std::min(kPinLockoutBaseMs << std::min(lockouts, 5), kPinLockoutMaxMs);
+			const uint64_t shift = kPinLockoutBaseMs << std::min<int>(lockouts, 5);
+            const uint64_t lockMs = (std::min)(shift, kPinLockoutMaxMs);
 			++lockouts;
 			lockedUntilMs = nowMs + lockMs;
 		}
