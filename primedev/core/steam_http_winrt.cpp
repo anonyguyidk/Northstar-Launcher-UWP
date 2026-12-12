@@ -9,7 +9,7 @@
 
 #include <winrt/base.h>
 #include <winrt/Windows.Foundation.h>
-#include <winrt/Windows.Networking.Http.h>
+#include <winrt/Windows.Web.Http.h>
 #include <winrt/Windows.Storage.Streams.h>
 
 #include <cstring>
@@ -26,9 +26,9 @@ namespace NS::Steam
 				Response response;
 				try
 				{
-					winrt::Windows::Networking::Http::HttpClient client;
-					auto request = winrt::Windows::Networking::Http::HttpRequestMessage(
-						winrt::Windows::Networking::Http::HttpMethod::Get(), winrt::to_hstring(url));
+					winrt::Windows::Web::Http::HttpClient client;
+					auto request = winrt::Windows::Web::Http::HttpRequestMessage(
+						winrt::Windows::Web::Http::HttpMethod::Get(), winrt::to_hstring(url));
 
 					for (const auto& header : headers)
 						request.Headers().TryAddWithoutValidation(winrt::to_hstring(header.first), winrt::to_hstring(header.second));
