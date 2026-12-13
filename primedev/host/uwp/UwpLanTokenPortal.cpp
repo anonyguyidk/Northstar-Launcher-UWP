@@ -202,6 +202,8 @@ namespace northstar::uwp
 			std::string steamUsername;
 			std::string steamDepotKey;
 			std::string logsBearerToken;
+			bool hasLogsBearerToken = false;
+			std::string webhookUrl;
 			StreamSocketListener listener = nullptr;
 			std::shared_ptr<AsyncSignal> bindSignal;
 			std::vector<std::shared_ptr<PortalWorker>> workers;
@@ -739,7 +741,7 @@ namespace northstar::uwp
 			Stop();
 		}
 
-		void Start(SaveCallback onSave)
+		void Start(SaveCallback onSave, bool hasLogsBearerToken, std::string_view webhookUrl)
 		{
 			// Join any previous bind attempt before taking the state lock; the
 			// bind thread needs that lock to publish its result.
@@ -761,6 +763,8 @@ namespace northstar::uwp
 			m_state->pin = pin;
 			m_state->ip = GetLanIp();
 			m_state->url = BuildPortalUrl(m_state->ip);
+			m_state->hasLogsBearerToken = hasLogsBearerToken;
+			m_state->webhookUrl = webhookUrl;
 			// Load logs bearer token from credential store for portal form
 			{
 				CredentialStore store;
@@ -880,9 +884,9 @@ namespace northstar::uwp
 {
 	static LanTokenPortal g_portal;
 
-	void StartLanTokenPortal(LanTokenPortal::SaveCallback onSave)
+	void StartLanTokenPortal(LanTokenPortal::SaveCallback onSave, bool hasLogsBearerToken, std::string_view webhookUrl)
 	{
-		g_portal.Start(std::move(onSave));
+		g_portal.Start(std::move(onSave), hasLogsBearerToken, webhookUrl);
 	}
 	void StopLanTokenPortal()
 	{
