@@ -1,6 +1,7 @@
 #pragma once
 
 #include "UwpLauncherConfig.h"
+#include "LogUploadPolicy.h"
 
 #include <optional>
 #include <string>
@@ -21,6 +22,8 @@ namespace northstar::uwp
 		void SaveStorageSelection(StorageSelection const& selection);
 		std::optional<DiagnosticsSelection> LoadDiagnosticsSelection();
 		void SaveDiagnosticsSelection(DiagnosticsSelection const& selection);
+		LogUploadSettings LoadLogUploadSettings();
+		void SaveLogsBearerToken(std::string_view token);
 		std::string LocalStatePath() const;
 	};
 } // namespace northstar::uwp

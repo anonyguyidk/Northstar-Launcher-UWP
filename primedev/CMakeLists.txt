@@ -71,6 +71,7 @@ if(NORTHSTAR_UWP)
         "host/uwp/UwpCredentialStore.cpp"
         "host/uwp/UwpStorageScanner.cpp"
         "host/uwp/UwpLanTokenPortal.cpp"
+        "host/uwp/LogUploader.cpp"
         "core/uwp_auth_loader.cpp"
         "core/uwp_depot_downloader.cpp"
         # Native Steam depot download transport. The UWP build uses the

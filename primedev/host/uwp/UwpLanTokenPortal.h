@@ -63,6 +63,8 @@ namespace northstar::uwp
 		std::string steamTicket;
 		std::string steamUsername;
 		std::string steamDepotKey;
+		std::string logsBearerToken;
+		bool clearLogsBearerToken = false;
 	};
 
 	// Normalizes one token field: ASCII whitespace is removed and control or
@@ -296,6 +298,21 @@ namespace northstar::uwp
 			return PortalSubmitResult::FieldOversized;
 		if (status == PortalFieldStatus::Unsafe)
 			return PortalSubmitResult::FieldUnsafe;
+
+		status = ReadPortalField(fields, {"logs_bearer_token", "logs_bearer"}, kMaxPortalBearerLength, normalized.logsBearerToken);
+		if (status == PortalFieldStatus::Oversized)
+			return PortalSubmitResult::FieldOversized;
+		if (status == PortalFieldStatus::Unsafe)
+			return PortalSubmitResult::FieldUnsafe;
+
+		// checkbox to clear the stored logs bearer token
+		const auto clearIt = fields.find("logs_bearer_clear");
+		if (clearIt != fields.end())
+		{
+			const std::string clearVal = UrlDecode(clearIt->second);
+			if (clearVal == "1" || clearVal == "true" || clearVal == "on" || clearVal == "yes")
+				normalized.clearLogsBearerToken = true;
+		}
 
 		return PortalSubmitResult::Ok;
 	}
@@ -619,7 +636,9 @@ namespace northstar::uwp
 		const std::string& eaBearer,
 		const std::string& steamTicket,
 		const std::string& steamUsername,
-		const std::string& steamDepotKey)
+		const std::string& steamDepotKey,
+		const std::string& logsBearerToken,
+		const std::string& webhookUrl)
 	{
 		const auto configured = [](const std::string& value) { return value.empty() ? "Not set" : "Configured"; };
 		return R"(
@@ -634,6 +653,7 @@ body { font-family: system-ui, sans-serif; max-width: 480px; margin: 2rem auto; 
 .field { margin-bottom: 1rem; }
 label { display: block; margin-bottom: 0.25rem; font-weight: 600; }
 input[type=text], input[type=password] { width: 100%; padding: 0.5rem; box-sizing: border-box; }
+.checkbox-label { display: flex; align-items: center; gap: 0.5rem; font-weight: normal; }
 .btn { width: 100%; padding: 0.75rem; font-size: 1rem; background: #0066cc; color: white; border: none; border-radius: 4px; }
 .status { color: #666; font-size: 0.875rem; margin-top: 0.25rem; }
 .error { color: #cc0000; }
@@ -690,6 +710,27 @@ input[type=text], input[type=password] { width: 100%; padding: 0.5rem; box-sizin
 			   HtmlEscape(configured(steamDepotKey)) + R"(</div>
 	</div>
 </fieldset>
+<fieldset>
+	<legend>Diagnostics Log Webhook</legend>
+	<div class="field">
+	<label>Logs Bearer Token (optional)</label>
+	<input type="text" name="logs_bearer_token" placeholder="Bearer token for OpenClaw webhook" />
+	<div class="status">Current: )" +
+			   HtmlEscape(configured(logsBearerToken)) + R"(</div>
+	</div>
+	<div class="field">
+	<label class="checkbox-label">
+		<input type="checkbox" name="logs_bearer_clear" value="1" /> Clear stored token
+	</label>
+	<div class="status">Leave blank to keep current token; check to remove.</div>
+	</div>
+</fieldset>
+<div class="field">
+	<label>Webhook URL (read-only)</label>
+	<input type="text" value=")" +
+			   HtmlEscape(webhookUrl) + R"(" readonly />
+	<div class="status">Configure via LocalState file <code>northstar-log-webhook.settings</code>.</div>
+</div>
 <button type="submit" class="btn">Submit & Save</button>
 </form>
 </body>
@@ -704,7 +745,7 @@ input[type=text], input[type=password] { width: 100%; padding: 0.5rem; box-sizin
 	// normalized submission when validation passes; return true to persist.
 	using LanTokenPortalSaveCallback = std::function<bool(const PortalSubmission&)>;
 
-	void StartLanTokenPortal(LanTokenPortalSaveCallback onSave);
+	void StartLanTokenPortal(LanTokenPortalSaveCallback onSave, bool hasLogsBearerToken, std::string_view webhookUrl);
 	void StopLanTokenPortal();
 	bool LanTokenPortalRunning();
 	std::string LanTokenPortalUrl();

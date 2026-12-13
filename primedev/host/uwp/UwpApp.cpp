@@ -24,6 +24,7 @@
 #include "UwpCredentialStore.h"
 #include "UwpStorageScanner.h"
 #include "UwpLanTokenPortal.h"
+#include "LogUploader.h"
 #include "UwpRuntimePolicy.h"
 #include "core/memoryguard.h"
 #include "core/uwp_auth_loader.h"
@@ -37,6 +38,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -78,6 +80,8 @@ namespace
 	ClearDeviceFn s_clearDevice = nullptr;
 	ClearDeviceFn s_clearContext = nullptr;
 	SetGameRootFn s_setGameRoot = nullptr;
+	unsigned int s_launchSequence = 0;
+	std::optional<uint64_t> s_previousLaunchTotalMs;
 
 	std::string HResultText(HRESULT value)
 	{
@@ -113,14 +117,17 @@ namespace
 	bool LoadNorthstar()
 	{
 		northstar::uwp::WriteStartupTrace("DLL: before LoadPackagedLibrary(NorthstarDLL.dll)");
+		northstar::uwp::RecordDiagnosticBreadcrumb("dll-load", "before LoadPackagedLibrary");
 		s_northstarModule = LoadNorthstarModule();
 		if (!s_northstarModule)
 		{
 			northstar::uwp::WriteStartupTrace(
 				"DLL: LoadPackagedLibrary(NorthstarDLL.dll) returned null, error=" + std::to_string(GetLastError()));
+			northstar::uwp::RecordDiagnosticBreadcrumb("error", "LoadPackagedLibrary returned null");
 			return false;
 		}
 		northstar::uwp::WriteStartupTrace("DLL: LoadPackagedLibrary(NorthstarDLL.dll) returned successfully");
+		northstar::uwp::RecordDiagnosticBreadcrumb("dll-load", "LoadPackagedLibrary succeeded");
 
 		s_initialise = reinterpret_cast<InitialiseFn>(GetProcAddress(s_northstarModule, "NorthstarUwpHostInitialise"));
 		s_clearDevice = reinterpret_cast<ClearDeviceFn>(GetProcAddress(s_northstarModule, "NorthstarUwpHostClearD3D11Device"));
@@ -357,10 +364,12 @@ namespace
 			if (!m_northstarReady)
 				m_runtimeDetail = m_loadPreflight.detail;
 			northstar::uwp::WriteStartupTrace("Preflight: " + m_loadPreflight.detail);
+			northstar::uwp::RecordDiagnosticBreadcrumb("preflight", m_loadPreflight.detail);
 		}
 
 		void RefreshMemoryGuard()
 		{
+			const bool firstSample = m_memoryDetail == "MEMORY GUARD NOT CHECKED";
 			const auto decision = NS::MemoryGuard::EvaluateCurrentGuard(0);
 			m_memoryDecision = decision;
 			char detail[192];
@@ -372,6 +381,8 @@ namespace
 				static_cast<unsigned long long>(decision.EffectiveCeiling / 1024 / 1024),
 				northstar::uwp::ShouldSafeAbortRuntime(decision) ? "SAFE ABORT" : "READY");
 			m_memoryDetail = detail;
+			if (firstSample || northstar::uwp::ShouldSafeAbortRuntime(decision))
+				northstar::uwp::RecordDiagnosticBreadcrumb("memory-guard", detail);
 		}
 
 		void RefreshDiagnosticsStatus()
@@ -441,6 +452,7 @@ namespace
 		{
 			if (!m_runtimeFault)
 				northstar::uwp::WriteStartupTrace("Runtime: safe abort to launcher diagnostics; " + reason);
+			northstar::uwp::RecordDiagnosticBreadcrumb("fatal", reason);
 			m_runtimeFault = true;
 			m_northstarReady = false;
 			m_runtimeDetail = std::move(reason);
@@ -457,6 +469,7 @@ namespace
 		void LoadLauncherConfiguration()
 		{
 			m_localStatePath = m_credentialStore.LocalStatePath();
+			m_logUploadSettings = m_credentialStore.LoadLogUploadSettings();
 			const auto diagnostics = m_credentialStore.LoadDiagnosticsSelection();
 			ApplyDiagnosticsSelection(diagnostics.value_or(northstar::uwp::DiagnosticsSelection {}), false);
 			NS::MemoryGuard::InitialiseMemoryGuard();
@@ -746,13 +759,24 @@ namespace
 						steamCred.authTicket = submission.steamTicket;
 						steamCred.depotKey = submission.steamDepotKey;
 						m_credentialStore.SaveSteamCredentials(steamCred);
+						if (submission.clearLogsBearerToken)
+						{
+							m_credentialStore.SaveLogsBearerToken({});
+							m_logUploadSettings.bearerToken.clear();
+						}
+						else if (!submission.logsBearerToken.empty())
+						{
+							m_credentialStore.SaveLogsBearerToken(submission.logsBearerToken);
+							m_logUploadSettings.bearerToken = submission.logsBearerToken;
+						}
 
 						// Update in-memory copies
 						m_eaCredential = eaCred;
 						m_steamCredentials = steamCred;
 
 						m_portalSaveCompleted.store(true);
-						northstar::uwp::WriteStartupTrace("Portal: credentials saved via LAN [redacted]");
+						northstar::uwp::WriteStartupTrace("Portal: credentials and log settings saved via LAN [redacted]");
+						northstar::uwp::StartBackgroundLogUpload(m_logUploadSettings);
 						return true;
 					}
 					catch (...)
@@ -760,7 +784,9 @@ namespace
 						northstar::uwp::WriteStartupTrace("Portal: credential save failed");
 						return false;
 					}
-				});
+				},
+				!m_logUploadSettings.bearerToken.empty(),
+				m_logUploadSettings.webhookUrl);
 
 			if (northstar::uwp::LanTokenPortalRunning())
 			{
@@ -910,6 +936,8 @@ namespace
 					m_controllerConnected ? "connected" : "disconnected",
 					!m_keys.empty() ? "active" : "idle");
 				northstar::uwp::WriteStartupTrace(text);
+				northstar::uwp::RecordDiagnosticBreadcrumb("diagnostics", "manual summary requested");
+				northstar::uwp::StartBackgroundLogUpload(m_logUploadSettings);
 				break;
 			}
 			case LauncherAction::None:
@@ -1115,7 +1143,10 @@ namespace
 
 		void Run()
 		{
+			m_launchStartedMs = GetTickCount64();
+			northstar::uwp::BeginDiagnosticSession(s_launchSequence++ == 0, s_previousLaunchTotalMs);
 			northstar::uwp::WriteStartupTrace("CoreApplication: Run entered");
+			northstar::uwp::RecordDiagnosticBreadcrumb("launch", "CoreApplication Run entered");
 			CoreWindow window = CoreWindow::GetForCurrentThread();
 			if (!window)
 			{
@@ -1151,6 +1182,7 @@ namespace
 			else
 			{
 				northstar::uwp::WriteStartupTrace("Runtime: pre-flight and memory gates passed; flushing before DLL entry");
+				northstar::uwp::RecordDiagnosticBreadcrumb("runtime", "pre-flight and memory gates passed");
 				if (!LoadNorthstar())
 				{
 					m_runtimeFault = true;
@@ -1161,9 +1193,12 @@ namespace
 				{
 					ApplyGameRoot();
 					northstar::uwp::WriteStartupTrace("Runtime: immediately before NorthstarUwpHostInitialise entry");
+					northstar::uwp::RecordDiagnosticBreadcrumb("runtime-init", "before NorthstarUwpHostInitialise");
 					const bool started = InitialiseNorthstarModule();
 					northstar::uwp::WriteStartupTrace(
 						std::string("Northstar: host initialisation started=") + (started ? "true" : "false"));
+					northstar::uwp::RecordDiagnosticBreadcrumb(
+						started ? "runtime-init" : "error", started ? "host initialisation succeeded" : "host initialisation failed");
 					if (!started)
 					{
 						m_runtimeFault = true;
@@ -1221,6 +1256,10 @@ namespace
 				{
 					firstFrame = false;
 					northstar::uwp::WriteStartupTrace("Graphics: first launcher frame presented");
+					northstar::uwp::RecordDiagnosticBreadcrumb("first-frame", "launcher frame presented");
+					northstar::uwp::CompleteDiagnosticSession();
+					s_previousLaunchTotalMs = GetTickCount64() - m_launchStartedMs;
+					northstar::uwp::StartBackgroundLogUpload(m_logUploadSettings);
 				}
 			}
 			northstar::uwp::WriteStartupTrace("Window: frame presentation loop exited");
@@ -1401,6 +1440,7 @@ namespace
 		std::string m_depotTarget;
 		std::string m_editBuffer;
 		northstar::uwp::DiagnosticsSelection m_diagnosticsSelection;
+		northstar::uwp::LogUploadSettings m_logUploadSettings;
 		northstar::uwp::PreflightDecision m_loadPreflight;
 		NS::MemoryGuard::GuardDecision m_memoryDecision;
 		std::string m_runtimeDetail = "RUNTIME NOT CHECKED";
@@ -1423,6 +1463,7 @@ namespace
 		bool m_controllerA = false;
 		bool m_controllerShoulder = false;
 		ULONGLONG m_controllerNextRepeat = 0;
+		ULONGLONG m_launchStartedMs = 0;
 		int m_controllerLogCount = 0;
 		int m_keyboardLogCount = 0;
 		bool m_quit = false;

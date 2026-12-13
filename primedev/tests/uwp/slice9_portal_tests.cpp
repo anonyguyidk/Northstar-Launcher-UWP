@@ -285,6 +285,76 @@ int main()
 	}
 	END_TEST();
 
+	TEST("ValidateSubmission accepts optional logs bearer token field")
+	{
+		PortalSubmission sub;
+		const std::string body = "pin=123456&ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=T&logs_bearer_token=ABC123";
+		ASSERT(ValidateSubmission(body, "123456", false, sub) == PortalSubmitResult::Ok);
+		ASSERT(sub.logsBearerToken == "ABC123");
+		ASSERT(sub.clearLogsBearerToken == false);
+	}
+	END_TEST();
+
+	TEST("ValidateSubmission accepts logs bearer token aliases")
+	{
+		PortalSubmission sub;
+		const std::string body = "pin=123456&ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=T&logs_bearer=XYZ789";
+		ASSERT(ValidateSubmission(body, "123456", false, sub) == PortalSubmitResult::Ok);
+		ASSERT(sub.logsBearerToken == "XYZ789");
+	}
+	END_TEST();
+
+	TEST("ValidateSubmission accepts clear logs bearer token checkbox")
+	{
+		PortalSubmission sub;
+		const std::string body = "pin=123456&ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=T&logs_bearer_clear=1";
+		ASSERT(ValidateSubmission(body, "123456", false, sub) == PortalSubmitResult::Ok);
+		ASSERT(sub.clearLogsBearerToken == true);
+		ASSERT(sub.logsBearerToken.empty());
+	}
+	END_TEST();
+
+	TEST("ValidateSubmission accepts multiple truthy values for clear checkbox")
+	{
+		PortalSubmission sub;
+		for (const char* val : {"1", "true", "on", "yes"})
+		{
+			const std::string body = "pin=123456&ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=T&logs_bearer_clear=" + std::string(val);
+			ASSERT(ValidateSubmission(body, "123456", false, sub) == PortalSubmitResult::Ok);
+			ASSERT(sub.clearLogsBearerToken == true);
+		}
+	}
+	END_TEST();
+
+	TEST("ValidateSubmission rejects oversized logs bearer token")
+	{
+		PortalSubmission sub;
+		const std::string longToken(kMaxPortalBearerLength + 1, 'b');
+		const std::string body = "pin=123456&ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=T&logs_bearer_token=" + longToken;
+		ASSERT(ValidateSubmission(body, "123456", false, sub) == PortalSubmitResult::FieldOversized);
+	}
+	END_TEST();
+
+	TEST("ValidateSubmission rejects unsafe logs bearer token")
+	{
+		PortalSubmission sub;
+		ASSERT(
+			ValidateSubmission(
+				"pin=123456&ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=T&logs_bearer_token=bad%01token", "123456", false, sub) ==
+			PortalSubmitResult::FieldUnsafe);
+	}
+	END_TEST();
+
+	TEST("ValidateSubmission accepts missing logs bearer token field")
+	{
+		PortalSubmission sub;
+		const std::string body = "pin=123456&ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=T";
+		ASSERT(ValidateSubmission(body, "123456", false, sub) == PortalSubmitResult::Ok);
+		ASSERT(sub.logsBearerToken.empty());
+		ASSERT(sub.clearLogsBearerToken == false);
+	}
+	END_TEST();
+
 	TEST("ValidateSubmission accepts a query-string PIN for POST /submit")
 	{
 		PortalSubmission sub;
@@ -625,7 +695,7 @@ int main()
 		// The PIN is only shown on the launcher screen. Embedding it in the
 		// served page would let any host on the LAN read it with GET / and
 		// defeat the PIN gate.
-		const std::string html = BuildFormHtml("", "", "", "", "", "");
+		const std::string html = BuildFormHtml("", "", "", "", "", "", "", "");
 		ASSERT(html.find("123456") == std::string::npos);
 		ASSERT(html.find("PIN: <strong>") == std::string::npos);
 		// The page still asks for the PIN in the form.
@@ -637,7 +707,7 @@ int main()
 	TEST("BuildFormHtml never echoes a credential value")
 	{
 		const std::string html =
-			BuildFormHtml("SECRET_REMID", "SECRET_SID", "QV0SECRET_BEARER", "eyJSECRET_TICKET", "SECRET_USER", "SECRET_DEPOT");
+			BuildFormHtml("SECRET_REMID", "SECRET_SID", "QV0SECRET_BEARER", "eyJSECRET_TICKET", "SECRET_USER", "SECRET_DEPOT", "", "");
 		ASSERT(html.find("SECRET_REMID") == std::string::npos);
 		ASSERT(html.find("SECRET_SID") == std::string::npos);
 		ASSERT(html.find("QV0SECRET_BEARER") == std::string::npos);
@@ -651,7 +721,7 @@ int main()
 
 	TEST("BuildFormHtml reports an unset field without leaking anything")
 	{
-		const std::string html = BuildFormHtml("", "", "", "", "", "");
+		const std::string html = BuildFormHtml("", "", "", "", "", "", "", "");
 		ASSERT(html.find("Not set") != std::string::npos);
 		ASSERT(html.find("Configured") == std::string::npos);
 	}
@@ -659,8 +729,37 @@ int main()
 
 	TEST("BuildFormHtml posts to the submit route")
 	{
-		const std::string html = BuildFormHtml("", "", "", "", "", "");
+		const std::string html = BuildFormHtml("", "", "", "", "", "", "", "");
 		ASSERT(html.find("method=\"POST\" action=\"/submit\"") != std::string::npos);
+	}
+	END_TEST();
+
+	TEST("BuildFormHtml includes logs bearer token field and clear checkbox")
+	{
+		const std::string html = BuildFormHtml("", "", "", "", "", "", "EXISTING_TOKEN", "https://hooks.example.com/hooks/agent");
+		ASSERT(html.find("Logs Bearer Token") != std::string::npos);
+		ASSERT(html.find("name=\"logs_bearer_token\"") != std::string::npos);
+		ASSERT(html.find("name=\"logs_bearer_clear\"") != std::string::npos);
+		ASSERT(html.find("value=\"1\"") != std::string::npos);
+		ASSERT(html.find("Clear stored token") != std::string::npos);
+		ASSERT(html.find("Configured") != std::string::npos);
+	}
+	END_TEST();
+
+	TEST("BuildFormHtml shows Not set when logs bearer token is empty")
+	{
+		const std::string html = BuildFormHtml("", "", "", "", "", "", "", "https://hooks.example.com/hooks/agent");
+		ASSERT(html.find("Not set") != std::string::npos);
+		ASSERT(html.find("Configured") == std::string::npos);
+	}
+	END_TEST();
+
+	TEST("BuildFormHtml includes webhook URL as read-only field")
+	{
+		const std::string html = BuildFormHtml("", "", "", "", "", "", "", "https://hooks.example.com/hooks/agent");
+		ASSERT(html.find("https://hooks.example.com/hooks/agent") != std::string::npos);
+		ASSERT(html.find("readonly") != std::string::npos);
+		ASSERT(html.find("northstar-log-webhook.settings") != std::string::npos);
 	}
 	END_TEST();
 

@@ -16,6 +16,7 @@ namespace northstar::uwp
 		using winrt::Windows::Security::Credentials::PasswordVault;
 		constexpr std::wstring_view kEaResource = L"NorthstarLauncher.EA";
 		constexpr std::wstring_view kSteamResource = L"NorthstarLauncher.Steam.Depot1237970";
+		constexpr std::wstring_view kLogsResource = L"NorthstarLauncher.Diagnostics.Logs";
 
 		std::string ReadSecret(std::wstring_view resource, std::wstring_view name)
 		{
@@ -141,6 +142,28 @@ namespace northstar::uwp
 			local.CreateFileAsync(L"northstar-diagnostics.selection", winrt::Windows::Storage::CreationCollisionOption::ReplaceExisting)
 				.get();
 		winrt::Windows::Storage::FileIO::WriteTextAsync(file, winrt::to_hstring(SerializeDiagnosticsSelection(selection))).get();
+	}
+
+	LogUploadSettings CredentialStore::LoadLogUploadSettings()
+	{
+		LogUploadSettings settings;
+		try
+		{
+			const auto local = winrt::Windows::Storage::ApplicationData::Current().LocalFolder();
+			const auto file = local.GetFileAsync(L"northstar-log-webhook.settings").get();
+			settings = ParseLogWebhookSettings(winrt::to_string(winrt::Windows::Storage::FileIO::ReadTextAsync(file).get()));
+		}
+		catch (...)
+		{
+			// Missing or malformed non-secret configuration retains safe placeholders.
+		}
+		settings.bearerToken = ReadSecret(kLogsResource, L"bearer");
+		return settings;
+	}
+
+	void CredentialStore::SaveLogsBearerToken(std::string_view token)
+	{
+		WriteSecret(kLogsResource, L"bearer", token);
 	}
 
 	std::string CredentialStore::LocalStatePath() const
