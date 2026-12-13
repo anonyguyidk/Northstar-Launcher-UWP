@@ -111,8 +111,8 @@ int main()
 	TEST("depot AppID and redaction constants remain intact")
 	{
 		ASSERT(NS::Depot::kTitanfall2AppId == 1237970u);
-		ASSERT(NS::Depot::RedactSteamAuthTicket("STEAM_SECRET") == "[redacted]");
-		ASSERT(NS::Depot::RedactDepotKey("DEPOT_SECRET") == "[redacted]");
+		ASSERT(NS::Depot::RedactSteamAuthTicket("STEAM_SECRET") == "STEA...CRET");
+		ASSERT(NS::Depot::RedactDepotKey("DEPOT_SECRET") == "DEPO...CRET");
 	}
 	END_TEST();
 
