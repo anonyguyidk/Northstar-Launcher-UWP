@@ -31,6 +31,39 @@ namespace NS::Depot
 {
 	namespace
 	{
+		// SEH-safe wrapper for DepotTransport::Run - catches access violations
+		// that occur when Steam CM is unreachable on Xbox Dev Mode.
+		// Must be a plain C-style function with no C++ objects with destructors
+		// in the __try scope to avoid C2712 "Cannot use __try in functions that
+		// require object unwinding".
+		#if defined(_WIN32)
+		static bool RunTransportWithSEH(NS::Steam::DepotTransport* transport,
+		                                const NS::Steam::DepotTransportConfig& config,
+		                                NS::Steam::DepotTransportResult& result,
+		                                std::string& error)
+		{
+			__try
+			{
+				return transport->Run(config, result, &error);
+			}
+			__except (EXCEPTION_EXECUTE_HANDLER)
+			{
+				const uint32_t code = GetExceptionCode();
+				error = "Depot transport crashed (SEH 0x" + 
+					std::to_string(code) + "): Steam CM connection failed on this platform";
+				return false;
+			}
+		}
+		#else
+		static bool RunTransportWithSEH(NS::Steam::DepotTransport* transport,
+		                                const NS::Steam::DepotTransportConfig& config,
+		                                NS::Steam::DepotTransportResult& result,
+		                                std::string& error)
+		{
+			return transport->Run(config, result, &error);
+		}
+		#endif
+
 		// Manifest filename in LocalState
 		inline constexpr std::string_view kManifestFilename = "depot_resume_manifest.json";
 
