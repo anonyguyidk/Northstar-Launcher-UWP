@@ -303,6 +303,8 @@ namespace northstar::uwp
 			std::string steamTicket;
 			std::string steamUsername;
 			std::string steamDepotKey;
+			std::string logsBearerToken;
+			std::string url;
 			{
 				std::lock_guard<std::mutex> lock(state->mtx);
 				if (!state->IsCurrent(generation))
@@ -313,6 +315,8 @@ namespace northstar::uwp
 				steamTicket = state->steamTicket;
 				steamUsername = state->steamUsername;
 				steamDepotKey = state->steamDepotKey;
+				logsBearerToken = state->logsBearerToken;
+				url = state->url;
 			}
 			SendResponse(
 				socket,
