@@ -63,7 +63,7 @@
             fi
           done
           
-          if [ ${#WINMD_DIRS[@]} -eq 0 ]; then
+          if [ $${#WINMD_DIRS[@]} -eq 0 ]; then
             echo "ERROR: Could not find .winmd files in Windows SDK"
             echo "Searched in:"
             for d in "$winSdk"/UnionMetadata "$winSdk"/References "$winSdk"/sdk/UnionMetadata "$winSdk"/sdk/References; do
@@ -73,13 +73,13 @@
             exit 1
           fi
           
-          echo "Found .winmd directories: ${WINMD_DIRS[@]}"
+          echo "Found .winmd directories: $${WINMD_DIRS[@]}"
           
           # Run cppwinrt.exe via Wine to generate projection headers
           # Use -input with multiple directories
           INPUT_ARGS=""
-          for d in "${WINMD_DIRS[@]}"; do
-            INPUT_ARGS="$INPUT_ARGS -input "$d""
+          for d in "$${WINMD_DIRS[@]}"; do
+            INPUT_ARGS="$INPUT_ARGS -input \"$d\""
           done
           
           eval "wine cppwinrt_pkg/build/native/x64/cppwinrt.exe $INPUT_ARGS -output $out/include -verbose" 2>&1 | tail -30

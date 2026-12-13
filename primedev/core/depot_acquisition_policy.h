@@ -220,24 +220,18 @@ namespace NS::Depot
 	}
 
 	inline std::string RedactSteamAuthTicket(std::string_view ticket)
-	{
-		if (ticket.empty())
-			return std::string {"[missing]"};
-		if (ticket.size() < 8)
-			return std::string {"[redacted]"};
-		// Show first 4 and last 4 characters
-		return std::string(ticket.substr(0, 4)) + "..." + std::string(ticket.substr(ticket.size() - 4));
-	}
+{
+	if (ticket.empty())
+		return std::string {"[missing]"};
+	return std::string {"[redacted]"};
+}
 
-	inline std::string RedactDepotKey(std::string_view key)
-	{
-		if (key.empty())
-			return std::string {"[missing]"};
-		if (key.size() < 8)
-			return std::string {"[redacted]"};
-		// Show first 4 and last 4 characters
-		return std::string(key.substr(0, 4)) + "..." + std::string(key.substr(key.size() - 4));
-	}
+inline std::string RedactDepotKey(std::string_view key)
+{
+	if (key.empty())
+		return std::string {"[missing]"};
+	return std::string {"[redacted]"};
+}
 
 	inline std::string RedactManifestEntry(std::string_view entry)
 	{
