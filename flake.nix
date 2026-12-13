@@ -37,18 +37,53 @@
         cross = pkgs.pkgsCross.x86_64-windows;
 
         # C++/WinRT projection headers (winrt/Windows.*.h) are not part of the
-        # nixpkgs Windows SDK. Use Microsoft.Windows.SDK.CPP NuGet which
-        # contains pre-generated projection headers. Try a version that's more
-        # likely to be available on NuGet mirrors.
+        # nixpkgs Windows SDK. Generate them using cppwinrt.exe from the
+        # Microsoft.Windows.CppWinRT NuGet against the Windows SDK .winmd files
+        # in the xwin SDK.
         cppwinrtHeaders = pkgs.runCommand "cppwinrt-headers" {
-          nativeBuildInputs = [ pkgs.unzip ];
-          # Microsoft.Windows.SDK.CPP contains pre-generated C++/WinRT projection headers
-          # in Include/cppwinrt/winrt/ - use a recent stable version
+          nativeBuildInputs = [ pkgs.unzip pkgs.wine ];
+          # Microsoft.Windows.CppWinRT contains cppwinrt.exe
           cppwinrtSrc = pkgs.fetchurl {
-            url = "https://www.nuget.org/api/v2/package/Microsoft.Windows.SDK.CPP/10.0.22621.756";
-            hash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+            url = "https://www.nuget.org/api/v2/package/Microsoft.Windows.CppWinRT/2.0.240405.15";
+            hash = "sha256-6IkAe12SNZMec0Dd9zfSw0buvdI8YZ8fTyQmoqrkcYA=";
           };
-        } "mkdir -p $out/include && unzip -q -j $cppwinrtSrc 'Include/cppwinrt/winrt/*' -d $out/include/winrt";
+          # Windows SDK from xwin - contains .winmd files
+          winSdk = cross.windows.sdk;
+        } ''
+          mkdir -p $out/include
+          # Extract cppwinrt.exe
+          unzip -q $cppwinrtSrc -d cppwinrt_pkg
+          
+          # Find .winmd files in the xwin Windows SDK
+          # The xwin SDK has them in UnionMetadata or References directories
+          WINMD_DIRS=()
+          for d in "$winSdk"/UnionMetadata "$winSdk"/References "$winSdk"/sdk/UnionMetadata "$winSdk"/sdk/References; do
+            if [ -d "$d" ] && [ -n "$(ls -A "$d"/*.winmd 2>/dev/null)" ]; then
+              WINMD_DIRS+=("$d")
+            fi
+          done
+          
+          if [ ${#WINMD_DIRS[@]} -eq 0 ]; then
+            echo "ERROR: Could not find .winmd files in Windows SDK"
+            echo "Searched in:"
+            for d in "$winSdk"/UnionMetadata "$winSdk"/References "$winSdk"/sdk/UnionMetadata "$winSdk"/sdk/References; do
+              echo "  $d"
+            done
+            ls -la "$winSdk"/
+            exit 1
+          fi
+          
+          echo "Found .winmd directories: ${WINMD_DIRS[@]}"
+          
+          # Run cppwinrt.exe via Wine to generate projection headers
+          # Use -input with multiple directories
+          INPUT_ARGS=""
+          for d in "${WINMD_DIRS[@]}"; do
+            INPUT_ARGS="$INPUT_ARGS -input "$d""
+          done
+          
+          eval "wine cppwinrt_pkg/build/native/x64/cppwinrt.exe $INPUT_ARGS -output $out/include -verbose" 2>&1 | tail -30
+        '';
 
         toolchainHelper = rec {
           base = cross.windows.sdk;
