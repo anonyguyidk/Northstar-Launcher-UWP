@@ -31,39 +31,34 @@ namespace NS::Depot
 {
 	namespace
 	{
-		// SEH-safe wrapper for DepotTransport::Run - catches access violations
-		// that occur when Steam CM is unreachable on Xbox Dev Mode.
-		// Must be a plain C-style function with no C++ objects with destructors
-		// in the __try scope to avoid C2712 "Cannot use __try in functions that
-		// require object unwinding".
-		#if defined(_WIN32)
-		static bool RunTransportWithSEH(NS::Steam::DepotTransport* transport,
-		                                const NS::Steam::DepotTransportConfig& config,
-		                                NS::Steam::DepotTransportResult& result,
-		                                std::string& error)
+	// SEH-safe wrapper for DepotTransport::Run - catches access violations
+	// that occur when Steam CM is unreachable on Xbox Dev Mode.
+	// Returns: 0 = success, non-zero = exception code caught
+	// The error string is populated by the caller based on return value
+	static int RunTransportWithSEH(NS::Steam::DepotTransport* transport,
+	                               const NS::Steam::DepotTransportConfig& config,
+	                               NS::Steam::DepotTransportResult& result,
+	                               std::string* error)
+	{
+		__try
 		{
-			__try
-			{
-				return transport->Run(config, result, &error);
-			}
-			__except (EXCEPTION_EXECUTE_HANDLER)
-			{
-				const uint32_t code = GetExceptionCode();
-				error = "Depot transport crashed (SEH 0x" + 
-					std::to_string(code) + "): Steam CM connection failed on this platform";
-				return false;
-			}
+			return transport->Run(config, result, error) ? 0 : -1;
 		}
-		#else
-		// Non-Windows: direct call, no SEH
-		inline bool RunTransportWithSEH(NS::Steam::DepotTransport* transport,
-		                                const NS::Steam::DepotTransportConfig& config,
-		                                NS::Steam::DepotTransportResult& result,
-		                                std::string& error)
+		__except (EXCEPTION_EXECUTE_HANDLER)
 		{
-			return transport->Run(config, result, &error);
+			return GetExceptionCode();
 		}
-		#endif
+	}
+	#else
+	// Non-Windows: direct call, no SEH
+	inline int RunTransportWithSEH(NS::Steam::DepotTransport* transport,
+	                               const NS::Steam::DepotTransportConfig& config,
+	                               NS::Steam::DepotTransportResult& result,
+	                               std::string* error)
+	{
+		return transport->Run(config, result, error) ? 0 : -1;
+	}
+	#endif
 
 		// Manifest filename in LocalState
 		inline constexpr std::string_view kManifestFilename = "depot_resume_manifest.json";
@@ -894,11 +889,12 @@ namespace NS::Depot
 			m_workerThread = std::thread(
 				[this, config = std::move(config), progressCb, completionCb]()
 				{
-				NS::Steam::DepotTransportResult result;
-				std::string error;
-				const bool ok = RunTransportWithSEH(m_transport.get(), config, result, error);
-
-				std::lock_guard<std::mutex> lock(m_mutex);
+								NS::Steam::DepotTransportResult result;
+								std::string error;
+								int sehResult = RunTransportWithSEH(m_transport.get(), config, result, &error);
+								const bool ok = (sehResult == 0);
+				
+								std::lock_guard<std::mutex> lock(m_mutex);
 					m_progress.activeWorkers = 0;
 					m_progress.currentSpeedBps = 0;
 					m_progress.etaSeconds = 0;
@@ -1338,11 +1334,12 @@ namespace NS::Depot
 			m_workerThread = std::thread(
 				[this, config = std::move(config), progressCb, completionCb]()
 				{
-				NS::Steam::DepotTransportResult result;
-				std::string error;
-				const bool ok = RunTransportWithSEH(m_transport.get(), config, result, error);
-
-				std::lock_guard<std::mutex> lock(m_mutex);
+								NS::Steam::DepotTransportResult result;
+								std::string error;
+								int sehResult = RunTransportWithSEH(m_transport.get(), config, result, &error);
+								const bool ok = (sehResult == 0);
+				
+								std::lock_guard<std::mutex> lock(m_mutex);
 					m_progress.activeWorkers = 0;
 					m_progress.currentSpeedBps = 0;
 					m_progress.etaSeconds = 0;
