@@ -28,7 +28,7 @@ g++ -std=c++20 -Wall -Wextra -Werror -pedantic \
     "$REPO_ROOT/primedev/core/steam_cdn_client.cpp" \
     "$REPO_ROOT/primedev/core/steam_http_curl.cpp" \
     "$REPO_ROOT/primedev/core/steam_depot_transport.cpp" "$REPO_ROOT/primedev/core/uwp_depot_downloader.cpp" \
-    -o "$BINARY" -lz /usr/lib/x86_64-linux-gnu/libssl.so.3 /usr/lib/x86_64-linux-gnu/libcrypto.so.3
+    -o "$BINARY" -lz -lcurl -lssl -lcrypto
 
 "$BINARY"
 
