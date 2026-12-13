@@ -35,6 +35,7 @@ namespace NS::Depot
 	// that occur when Steam CM is unreachable on Xbox Dev Mode.
 	// Returns: 0 = success, non-zero = exception code caught
 	// The error string is populated by the caller based on return value
+	#if defined(_WIN32)
 	static int RunTransportWithSEH(NS::Steam::DepotTransport* transport,
 	                               const NS::Steam::DepotTransportConfig& config,
 	                               NS::Steam::DepotTransportResult& result,
