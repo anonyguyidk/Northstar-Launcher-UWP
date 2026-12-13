@@ -7,9 +7,13 @@
 
 #include "steam_cm_client.h"
 
+#include <cstdint>
 #include <cstring>
+#include <iomanip>
+#include <sstream>
 
 #if defined(_WIN32)
+#include <windows.h>
 #include <winrt/base.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Networking.Sockets.h>
@@ -30,31 +34,36 @@ namespace NS::Steam
 	{
 #if defined(_WIN32)
 		// StreamSocket-backed byte stream (AppContainer safe).
+		class WinRtByteStream;
+
+		// This helper deliberately contains no C++ objects with destructors. MSVC
+		// does not allow __try in functions that require C++ object unwinding.
+		static std::int64_t ConnectWithSEH(WinRtByteStream* stream,
+		                                   const std::string& host,
+		                                   std::uint16_t port,
+		                                   std::string* error);
+
 		class WinRtByteStream final : public IByteStream
 		{
 		public:
 			bool Connect(const std::string& host, std::uint16_t port, std::string* error)
 			{
-				try
+				const std::int64_t sehResult = ConnectWithSEH(this, host, port, error);
+				if (sehResult > 0)
 				{
-					m_socket = winrt::Windows::Networking::Sockets::StreamSocket();
-					winrt::Windows::Networking::HostName hostName {winrt::to_hstring(host)};
-					// ConnectAsync takes (HostName, hstring) for port - convert port to string
-					m_socket.ConnectAsync(hostName, winrt::to_hstring(std::to_string(port))).get();
-					return true;
-				}
-				catch (const winrt::hresult_error& e)
-				{
+					m_socket = nullptr;
 					if (error)
-						*error = "Failed to connect to the Steam CM: " + winrt::to_string(e.message());
+					{
+						std::ostringstream message;
+						message << "Failed to connect to the Steam CM (SEH 0x"
+						        << std::hex << std::uppercase << std::setfill('0') << std::setw(8)
+						        << static_cast<std::uint32_t>(sehResult) << ')';
+						*error = message.str();
+					}
 					return false;
 				}
-				catch (const std::exception& e)
-				{
-					if (error)
-						*error = "Failed to connect to the Steam CM: " + std::string(e.what());
-					return false;
-				}
+
+				return sehResult == 0;
 			}
 
 			std::size_t Read(std::uint8_t* buffer, std::size_t size) override
@@ -114,8 +123,52 @@ namespace NS::Steam
 			}
 
 		private:
+			friend std::int64_t ConnectWithSEH(WinRtByteStream* stream,
+			                                    const std::string& host,
+			                                    std::uint16_t port,
+			                                    std::string* error);
+
+			bool ConnectCore(const std::string& host, std::uint16_t port, std::string* error)
+			{
+				try
+				{
+					m_socket = winrt::Windows::Networking::Sockets::StreamSocket();
+					winrt::Windows::Networking::HostName hostName {winrt::to_hstring(host)};
+					// ConnectAsync takes (HostName, hstring) for port - convert port to string
+					m_socket.ConnectAsync(hostName, winrt::to_hstring(std::to_string(port))).get();
+					return true;
+				}
+				catch (const winrt::hresult_error& e)
+				{
+					if (error)
+						*error = "Failed to connect to the Steam CM: " + winrt::to_string(e.message());
+					return false;
+				}
+				catch (const std::exception& e)
+				{
+					if (error)
+						*error = "Failed to connect to the Steam CM: " + std::string(e.what());
+					return false;
+				}
+			}
+
 			winrt::Windows::Networking::Sockets::StreamSocket m_socket {nullptr};
 		};
+
+		static std::int64_t ConnectWithSEH(WinRtByteStream* stream,
+		                                   const std::string& host,
+		                                   std::uint16_t port,
+		                                   std::string* error)
+		{
+			__try
+			{
+				return stream->ConnectCore(host, port, error) ? 0 : -1;
+			}
+			__except (EXCEPTION_EXECUTE_HANDLER)
+			{
+				return static_cast<std::int64_t>(GetExceptionCode());
+			}
+		}
 #else
 		// BSD socket byte stream (host builds only).
 		class PosixByteStream final : public IByteStream

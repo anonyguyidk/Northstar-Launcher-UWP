@@ -894,6 +894,13 @@ namespace NS::Depot
 								std::string error;
 								int sehResult = RunTransportWithSEH(m_transport.get(), config, result, &error);
 								const bool ok = (sehResult == 0);
+								if (sehResult > 0)
+								{
+									std::ostringstream sehError;
+									sehError << "Depot transport crashed (SEH 0x" << std::hex << std::uppercase << sehResult
+											 << "): Steam CM connection failed on this platform";
+									error = sehError.str();
+								}
 				
 								std::lock_guard<std::mutex> lock(m_mutex);
 					m_progress.activeWorkers = 0;
@@ -1339,6 +1346,13 @@ namespace NS::Depot
 								std::string error;
 								int sehResult = RunTransportWithSEH(m_transport.get(), config, result, &error);
 								const bool ok = (sehResult == 0);
+								if (sehResult > 0)
+								{
+									std::ostringstream sehError;
+									sehError << "Depot transport crashed (SEH 0x" << std::hex << std::uppercase << sehResult
+											 << "): Steam CM connection failed on this platform";
+									error = sehError.str();
+								}
 				
 								std::lock_guard<std::mutex> lock(m_mutex);
 					m_progress.activeWorkers = 0;

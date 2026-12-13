@@ -189,6 +189,15 @@ namespace
 				return;
 			}
 			const auto progress = m_depotDownloader->GetProgress();
+			if (progress.state != m_lastDepotTraceState || progress.currentError != m_lastDepotTraceError)
+			{
+				std::string trace = "Depot: state=" + std::string(NS::Depot::ToString(progress.state));
+				if (!progress.currentError.empty())
+					trace += " error=" + NS::Depot::RedactForLog(progress.currentError);
+				northstar::uwp::WriteStartupTrace(trace);
+				m_lastDepotTraceState = progress.state;
+				m_lastDepotTraceError = progress.currentError;
+			}
 			const bool active = IsDepotActiveState(progress.state);
 			const bool paused = progress.state == NS::Depot::AcquisitionState::Paused;
 			const bool complete = progress.state == NS::Depot::AcquisitionState::Complete;
@@ -1455,6 +1464,8 @@ namespace
 		bool m_steamReady = false;
 		bool m_depotReady = false;
 		bool m_depotCompletionHandled = false;
+		NS::Depot::AcquisitionState m_lastDepotTraceState = NS::Depot::AcquisitionState::Idle;
+		std::string m_lastDepotTraceError;
 		bool m_editingSecret = false;
 		bool m_pickerActive = false;
 		bool m_portalActive = false;
