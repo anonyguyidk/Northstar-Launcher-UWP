@@ -159,11 +159,7 @@ namespace northstar::uwp
 			}
 			else
 			{
-				const auto file =
-					local
-						.CreateFileAsync(
-							winrt::hstring(kLogWebhookSettingsFile), winrt::Windows::Storage::CreationCollisionOption::CreateNew)
-						.get();
+				const auto file = local.CreateFileAsync(winrt::hstring(kLogWebhookSettingsFile)).get();
 				winrt::Windows::Storage::FileIO::WriteTextAsync(file, winrt::to_hstring(SerializeLogWebhookSettings(LogUploadSettings {})))
 					.get();
 			}
