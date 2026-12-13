@@ -132,4 +132,11 @@ else()
     # Desktop-only launch/injection layers.
     add_subdirectory(primelauncher)
     add_subdirectory(wsockproxy)
+
+    # C++/WinRT support for steam_socket.cpp and steam_http_winrt.cpp on Windows desktop builds.
+    # These files use WinRT projection types (StreamSocket, HttpClient) that require the
+    # WinRT activation runtime provided by windowsapp.lib.
+    if(WIN32)
+        target_link_libraries(NorthstarDLL PRIVATE windowsapp.lib runtimeobject.lib)
+    endif()
 endif()

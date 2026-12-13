@@ -64,6 +64,7 @@
             "-imsvc ${WINSDK_INCLUDE}/shared"
             "-imsvc ${WINSDK_INCLUDE}/um"
             "-imsvc ${WINSDK_INCLUDE}/winrt"
+            "-imsvc ${WINSDK_INCLUDE}/cppwinrt"
           ];
         };
 
@@ -111,6 +112,7 @@
             include_directories(${WINSDK_INCLUDE}/shared)
             include_directories(${WINSDK_INCLUDE}/um)
             include_directories(${WINSDK_INCLUDE}/winrt)
+            include_directories(${WINSDK_INCLUDE}/cppwinrt)
 
             set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 
