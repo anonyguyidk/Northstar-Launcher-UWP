@@ -36,6 +36,33 @@
 
         cross = pkgs.pkgsCross.x86_64-windows;
 
+        # C++/WinRT projection headers (winrt/Windows.*.h) are not part of the
+        # nixpkgs Windows SDK; they must be generated from .winmd files using
+        # cppwinrt.exe. Fetch the generator and run it via Wine against the
+        # Windows SDK .winmd files already present in the xwin SDK.
+        cppwinrtHeaders = pkgs.runCommand "cppwinrt-headers" {
+          nativeBuildInputs = [ pkgs.unzip pkgs.wine ];
+          # Microsoft.Windows.CppWinRT contains cppwinrt.exe
+          cppwinrtSrc = pkgs.fetchurl {
+            url = "https://www.nuget.org/api/v2/package/Microsoft.Windows.CppWinRT/2.0.240405.15";
+            hash = "sha256-6IkAe12SNZMec0Dd9zfSw0buvdI8YZ8fTyQmoqrkcYA=";
+          };
+          # Windows SDK .winmd files are in the xwin SDK References directory
+          winSdk = cross.windows.sdk;
+        } ''
+          mkdir -p $out/include
+          # Extract cppwinrt.exe
+          unzip -q $cppwinrtSrc -d cppwinrt_pkg
+          # Find .winmd files in the Windows SDK
+          WINMD_DIR=$(find $winSdk/sdk/References -name "*.winmd" -exec dirname {} \; | head -1)
+          if [ -z "$WINMD_DIR" ]; then
+            echo "ERROR: Could not find .winmd files in Windows SDK"
+            exit 1
+          fi
+          # Run cppwinrt.exe via Wine to generate projection headers
+          wine cppwinrt_pkg/build/native/x64/cppwinrt.exe -input "$WINMD_DIR" -output $out/include -verbose 2>&1 | tail -20
+        '';
+
         toolchainHelper = rec {
           base = cross.windows.sdk;
           arch = "x64";
@@ -64,7 +91,7 @@
             "-imsvc ${WINSDK_INCLUDE}/shared"
             "-imsvc ${WINSDK_INCLUDE}/um"
             "-imsvc ${WINSDK_INCLUDE}/winrt"
-            "-imsvc ${WINSDK_INCLUDE}/cppwinrt"
+            "-imsvc ${cppwinrtHeaders}/include"
           ];
         };
 
@@ -112,7 +139,7 @@
             include_directories(${WINSDK_INCLUDE}/shared)
             include_directories(${WINSDK_INCLUDE}/um)
             include_directories(${WINSDK_INCLUDE}/winrt)
-            include_directories(${WINSDK_INCLUDE}/cppwinrt)
+            include_directories(${cppwinrtHeaders}/include)
 
             set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 
