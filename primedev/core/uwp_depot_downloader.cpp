@@ -55,7 +55,8 @@ namespace NS::Depot
 			}
 		}
 		#else
-		static bool RunTransportWithSEH(NS::Steam::DepotTransport* transport,
+		// Non-Windows: direct call, no SEH
+		inline bool RunTransportWithSEH(NS::Steam::DepotTransport* transport,
 		                                const NS::Steam::DepotTransportConfig& config,
 		                                NS::Steam::DepotTransportResult& result,
 		                                std::string& error)
