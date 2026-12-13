@@ -201,6 +201,7 @@ namespace northstar::uwp
 			std::string steamTicket;
 			std::string steamUsername;
 			std::string steamDepotKey;
+			std::string logsBearerToken;
 			StreamSocketListener listener = nullptr;
 			std::shared_ptr<AsyncSignal> bindSignal;
 			std::vector<std::shared_ptr<PortalWorker>> workers;
@@ -303,8 +304,6 @@ namespace northstar::uwp
 			std::string steamTicket;
 			std::string steamUsername;
 			std::string steamDepotKey;
-			std::string logsBearerToken;
-			std::string url;
 			{
 				std::lock_guard<std::mutex> lock(state->mtx);
 				if (!state->IsCurrent(generation))
@@ -760,6 +759,12 @@ namespace northstar::uwp
 			m_state->pin = pin;
 			m_state->ip = GetLanIp();
 			m_state->url = BuildPortalUrl(m_state->ip);
+			// Load logs bearer token from credential store for portal form
+			{
+				CredentialStore store;
+				const auto settings = store.LoadLogUploadSettings();
+				m_state->logsBearerToken = settings.bearerToken;
+			}
 			m_state->lockouts.clear();
 			m_state->starting = true;
 			m_state->running = false;
