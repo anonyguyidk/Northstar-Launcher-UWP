@@ -304,6 +304,8 @@ namespace northstar::uwp
 			std::string steamTicket;
 			std::string steamUsername;
 			std::string steamDepotKey;
+			std::string logsBearerToken;
+			std::string url;
 			{
 				std::lock_guard<std::mutex> lock(state->mtx);
 				if (!state->IsCurrent(generation))
