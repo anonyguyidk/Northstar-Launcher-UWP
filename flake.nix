@@ -37,31 +37,17 @@
         cross = pkgs.pkgsCross.x86_64-windows;
 
         # C++/WinRT projection headers (winrt/Windows.*.h) are not part of the
-        # nixpkgs Windows SDK; they must be generated from .winmd files using
-        # cppwinrt.exe. Fetch the generator and run it via Wine against the
-        # Windows SDK .winmd files already present in the xwin SDK.
+        # nixpkgs Windows SDK. Use Microsoft.Windows.SDK.CPP NuGet which
+        # contains pre-generated projection headers.
         cppwinrtHeaders = pkgs.runCommand "cppwinrt-headers" {
-          nativeBuildInputs = [ pkgs.unzip pkgs.wine ];
-          # Microsoft.Windows.CppWinRT contains cppwinrt.exe
+          nativeBuildInputs = [ pkgs.unzip ];
+          # Microsoft.Windows.SDK.CPP contains pre-generated C++/WinRT projection headers
+          # in Include/cppwinrt/winrt/ - fetch the correct version matching the Windows SDK
           cppwinrtSrc = pkgs.fetchurl {
-            url = "https://www.nuget.org/api/v2/package/Microsoft.Windows.CppWinRT/2.0.240405.15";
-            hash = "sha256-6IkAe12SNZMec0Dd9zfSw0buvdI8YZ8fTyQmoqrkcYA=";
+            url = "https://www.nuget.org/api/v2/package/Microsoft.Windows.SDK.CPP/10.0.22621.28";
+            hash = "sha256-5VQlt3fGQq9rHEfyxbDgjiuOemOiJrCivVcE77+zwYk=";
           };
-          # Windows SDK .winmd files are in the xwin SDK References directory
-          winSdk = cross.windows.sdk;
-        } ''
-          mkdir -p $out/include
-          # Extract cppwinrt.exe
-          unzip -q $cppwinrtSrc -d cppwinrt_pkg
-          # Find .winmd files in the Windows SDK
-          WINMD_DIR=$(find $winSdk/sdk/References -name "*.winmd" -exec dirname {} \; | head -1)
-          if [ -z "$WINMD_DIR" ]; then
-            echo "ERROR: Could not find .winmd files in Windows SDK"
-            exit 1
-          fi
-          # Run cppwinrt.exe via Wine to generate projection headers
-          wine cppwinrt_pkg/build/native/x64/cppwinrt.exe -input "$WINMD_DIR" -output $out/include -verbose 2>&1 | tail -20
-        '';
+        } "mkdir -p $out/include && unzip -q -j $cppwinrtSrc 'Include/cppwinrt/winrt/*' -d $out/include/winrt";
 
         toolchainHelper = rec {
           base = cross.windows.sdk;
