@@ -38,14 +38,15 @@
 
         # C++/WinRT projection headers (winrt/Windows.*.h) are not part of the
         # nixpkgs Windows SDK. Use Microsoft.Windows.SDK.CPP NuGet which
-        # contains pre-generated projection headers.
+        # contains pre-generated projection headers. Try a version that's more
+        # likely to be available on NuGet mirrors.
         cppwinrtHeaders = pkgs.runCommand "cppwinrt-headers" {
           nativeBuildInputs = [ pkgs.unzip ];
           # Microsoft.Windows.SDK.CPP contains pre-generated C++/WinRT projection headers
-          # in Include/cppwinrt/winrt/ - fetch the correct version matching the Windows SDK
+          # in Include/cppwinrt/winrt/ - use a recent stable version
           cppwinrtSrc = pkgs.fetchurl {
-            url = "https://www.nuget.org/api/v2/package/Microsoft.Windows.SDK.CPP/10.0.22621.28";
-            hash = "sha256-5VQlt3fGQq9rHEfyxbDgjiuOemOiJrCivVcE77+zwYk=";
+            url = "https://www.nuget.org/api/v2/package/Microsoft.Windows.SDK.CPP/10.0.22621.756";
+            hash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
           };
         } "mkdir -p $out/include && unzip -q -j $cppwinrtSrc 'Include/cppwinrt/winrt/*' -d $out/include/winrt";
 
