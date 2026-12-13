@@ -197,7 +197,7 @@ void NSRegisterCustomDXBufferSquirrelFunctions();
 //  defines for the Northstar module together with adding host/uwp/UwpHost.cpp
 //  to it, so the declarations and the definitions always match: without it
 //  there is no host implementation to link against.
-#if defined(NORTHSTAR_UWP_APPCONTAINER)
+#if defined(NORTHSTAR_UWP_STORAGE_APPCONTAINER)
 #define NORTHSTAR_D3D11_HOST_ABI 1
 #endif
 

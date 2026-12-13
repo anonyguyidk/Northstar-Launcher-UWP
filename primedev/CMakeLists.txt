@@ -52,7 +52,7 @@ if(NORTHSTAR_UWP)
     # points. NORTHSTAR_UWP_APPCONTAINER is translated by config/profile.h into NORTHSTAR_UWP_STORAGE_APPCONTAINER, the
     # guard used by the UWP code paths. uwp_depot_downloader.cpp uses the standard C++/WinRT <winrt/...> projection
     # headers, so it stays on the project's C++20 settings without the incompatible /ZW (C++/CX) compiler option.
-    target_compile_definitions(NorthstarDLL PRIVATE NORTHSTAR_UWP_APPCONTAINER=1 WINAPI_FAMILY=WINAPI_FAMILY_PC_APP)
+    target_compile_definitions(NorthstarDLL PRIVATE NORTHSTAR_UWP_STORAGE_APPCONTAINER=1 WINAPI_FAMILY=WINAPI_FAMILY_PC_APP)
 
     # The UWP host is compiled into the Northstar module: the packaged shell calls it directly, in-process, instead of
     # injecting a DLL into the game.
@@ -92,7 +92,7 @@ if(NORTHSTAR_UWP)
         "core/memoryguard.cpp"
         "config/profile.cpp"
         )
-    target_compile_definitions(NorthstarUwpHost PRIVATE NORTHSTAR_UWP_APPCONTAINER=1 WINAPI_FAMILY=WINAPI_FAMILY_PC_APP)
+    target_compile_definitions(NorthstarUwpHost PRIVATE NORTHSTAR_UWP_STORAGE_APPCONTAINER=1 WINAPI_FAMILY=WINAPI_FAMILY_PC_APP)
     if(NORTHSTAR_UWP_HOST_ONLY)
         target_compile_definitions(NorthstarUwpHost PRIVATE NORTHSTAR_UWP_HOST_ONLY=1)
     endif()
