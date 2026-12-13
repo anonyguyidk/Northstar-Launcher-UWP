@@ -864,6 +864,7 @@ namespace NS::Depot
 					std::string error;
 					bool ok = false;
 
+#if defined(_WIN32)
 				// SEH wrapper: catch access violations and other hardware exceptions
 				// that can occur when Steam CM is unreachable on Xbox Dev Mode
 				__try
@@ -877,6 +878,9 @@ namespace NS::Depot
 						std::to_string(code) + "): Steam CM connection failed on this platform";
 					ok = false;
 				}
+#else
+				ok = m_transport->Run(config, result, &error);
+#endif
 
 
 					std::lock_guard<std::mutex> lock(m_mutex);
@@ -1323,6 +1327,7 @@ namespace NS::Depot
 					std::string error;
 					bool ok = false;
 
+#if defined(_WIN32)
 			// SEH wrapper: catch access violations and other hardware exceptions
 			// that can occur when Steam CM is unreachable on Xbox Dev Mode
 			__try
@@ -1336,6 +1341,9 @@ namespace NS::Depot
 					std::to_string(code) + "): Steam CM connection failed on this platform";
 				ok = false;
 			}
+#else
+			ok = m_transport->Run(config, result, &error);
+#endif
 
 
 					std::lock_guard<std::mutex> lock(m_mutex);
