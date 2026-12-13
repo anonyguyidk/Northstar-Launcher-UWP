@@ -106,14 +106,15 @@ namespace northstar::uwp
 			}
 		}
 
+		// Post result returned via out parameters for WinRT compatibility
 		struct PostResult
 		{
 			bool success = false;
 			unsigned status = 0;
 		};
 
-		winrt::Windows::Foundation::IAsyncOperation<PostResult>
-		PostPayloadAsync(std::string payload, LogUploadSettings settings, std::string idempotencyKey)
+		winrt::Windows::Foundation::IAsyncOperation<bool>
+		PostPayloadAsync(std::string payload, LogUploadSettings settings, std::string idempotencyKey, PostResult& result)
 		{
 			using winrt::Windows::Foundation::AsyncStatus;
 			using winrt::Windows::Foundation::Uri;
@@ -128,9 +129,10 @@ namespace northstar::uwp
 			using winrt::Windows::Web::Http::Filters::HttpCacheWriteBehavior;
 			using winrt::Windows::Web::Http::Headers::HttpCredentialsHeaderValue;
 
-			PostResult result;
 			try
 			{
+				result.success = false;
+				result.status = 0;
 				HttpBaseProtocolFilter filter;
 				filter.AllowUI(false);
 				filter.CacheControl().ReadBehavior(HttpCacheReadBehavior::NoCache);
@@ -150,7 +152,9 @@ namespace northstar::uwp
 				if (operation.Status() == AsyncStatus::Started)
 				{
 					operation.Cancel();
-					co_return result;
+					result.success = false;
+					result.status = 0;
+					co_return false;
 				}
 
 				const auto response = operation.GetResults();
@@ -162,7 +166,7 @@ namespace northstar::uwp
 				// DNS, TLS, timeout, cancellation and AppContainer network errors
 				// are all non-fatal and leave the durable queue untouched.
 			}
-			co_return result;
+			co_return false;
 		}
 
 		winrt::fire_and_forget UploadPendingAsync(LogUploadSettings settings)
@@ -208,8 +212,9 @@ namespace northstar::uwp
 					if (!settings.agentId.empty() && !IsPlaceholder(settings.agentId) && payload.find("\"agentId\"") == std::string::npos)
 						payload.insert(payload.size() - 1, ",\"agentId\":\"" + JsonEscape(settings.agentId) + "\"");
 
-					const PostResult result = co_await PostPayloadAsync(payload, settings, path.stem().string());
-					if (result.success)
+					PostResult result;
+					const bool ok = co_await PostPayloadAsync(payload, settings, path.stem().string(), result);
+					if (ok)
 						std::filesystem::remove(path, error);
 				}
 			}
