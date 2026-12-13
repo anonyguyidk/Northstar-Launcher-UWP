@@ -896,28 +896,17 @@ namespace NS::Depot
 				{
 					NS::Steam::DepotTransportResult result;
 					std::string error;
-					bool ok = false;
+									bool ok = false;
 
 #if defined(_WIN32)
-				// SEH wrapper: catch access violations and other hardware exceptions
-				// that can occur when Steam CM is unreachable on Xbox Dev Mode
-				__try
-				{
-					ok = m_transport->Run(config, result, &error);
-				}
-				__except (EXCEPTION_EXECUTE_HANDLER)
-				{
-					const uint32_t code = GetExceptionCode();
-					error = "Depot transport crashed (SEH 0x" + 
-						std::to_string(code) + "): Steam CM connection failed on this platform";
-					ok = false;
-				}
+					// Use SEH-safe helper function to avoid C2712
+					// (cannot use __try in functions that require object unwinding)
 #else
-				ok = m_transport->Run(config, result, &error);
 #endif
 
+				const bool ok = RunTransportWithSEH(m_transport.get(), config, result, error);
 
-					std::lock_guard<std::mutex> lock(m_mutex);
+				std::lock_guard<std::mutex> lock(m_mutex);
 					m_progress.activeWorkers = 0;
 					m_progress.currentSpeedBps = 0;
 					m_progress.etaSeconds = 0;
@@ -1359,28 +1348,17 @@ namespace NS::Depot
 				{
 					NS::Steam::DepotTransportResult result;
 					std::string error;
-					bool ok = false;
+							bool ok = false;
 
 #if defined(_WIN32)
-			// SEH wrapper: catch access violations and other hardware exceptions
-			// that can occur when Steam CM is unreachable on Xbox Dev Mode
-			__try
-			{
-				ok = m_transport->Run(config, result, &error);
-			}
-			__except (EXCEPTION_EXECUTE_HANDLER)
-			{
-				const uint32_t code = GetExceptionCode();
-				error = "Depot transport crashed (SEH 0x" + 
-					std::to_string(code) + "): Steam CM connection failed on this platform";
-				ok = false;
-			}
+			// Use SEH-safe helper function to avoid C2712
+			// (cannot use __try in functions that require object unwinding)
 #else
-			ok = m_transport->Run(config, result, &error);
 #endif
 
+		const bool ok = RunTransportWithSEH(m_transport.get(), config, result, error);
 
-					std::lock_guard<std::mutex> lock(m_mutex);
+		std::lock_guard<std::mutex> lock(m_mutex);
 					m_progress.activeWorkers = 0;
 					m_progress.currentSpeedBps = 0;
 					m_progress.etaSeconds = 0;
