@@ -16,6 +16,10 @@
 #include <sstream>
 #include <thread>
 
+#if defined(_WIN32) || defined(__CYGWIN__)
+#include <windows.h>
+#endif
+
 #if NORTHSTAR_UWP_STORAGE_APPCONTAINER
 #include <winrt/base.h>
 #include <winrt/Windows.Storage.h>
@@ -858,7 +862,22 @@ namespace NS::Depot
 				{
 					NS::Steam::DepotTransportResult result;
 					std::string error;
-					const bool ok = m_transport->Run(config, result, &error);
+					bool ok = false;
+
+				// SEH wrapper: catch access violations and other hardware exceptions
+				// that can occur when Steam CM is unreachable on Xbox Dev Mode
+				__try
+				{
+					ok = m_transport->Run(config, result, &error);
+				}
+				__except (EXCEPTION_EXECUTE_HANDLER)
+				{
+					const uint32_t code = GetExceptionCode();
+					error = "Depot transport crashed (SEH 0x" + 
+						std::to_string(code) + "): Steam CM connection failed on this platform";
+					ok = false;
+				}
+
 
 					std::lock_guard<std::mutex> lock(m_mutex);
 					m_progress.activeWorkers = 0;
@@ -1302,7 +1321,22 @@ namespace NS::Depot
 				{
 					NS::Steam::DepotTransportResult result;
 					std::string error;
-					const bool ok = m_transport->Run(config, result, &error);
+					bool ok = false;
+
+			// SEH wrapper: catch access violations and other hardware exceptions
+			// that can occur when Steam CM is unreachable on Xbox Dev Mode
+			__try
+			{
+				ok = m_transport->Run(config, result, &error);
+			}
+			__except (EXCEPTION_EXECUTE_HANDLER)
+			{
+				const uint32_t code = GetExceptionCode();
+				error = "Depot transport crashed (SEH 0x" + 
+					std::to_string(code) + "): Steam CM connection failed on this platform";
+				ok = false;
+			}
+
 
 					std::lock_guard<std::mutex> lock(m_mutex);
 					m_progress.activeWorkers = 0;
