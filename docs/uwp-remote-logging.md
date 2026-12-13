@@ -19,13 +19,20 @@ Replace these placeholders with your actual values:
 
 | Placeholder | Description | Where to set |
 |-------------|-------------|--------------|
-| `<YOUR-PUBLIC-HOST>` | Public hostname of your OpenClaw gateway (e.g., `hooks.example.com`) | `LocalState/northstar-log-webhook.settings` → `url=` |
+| `<YOUR-PUBLIC-HOST>` | Public hostname of your OpenClaw gateway (e.g., `hooks.example.com`) | LAN Token Portal → **Webhook URL**, or `LocalState/northstar-log-webhook.settings` → `url=` |
 | `<LOGS_BEARER_TOKEN>` | Secret Bearer token for the `/hooks/agent` endpoint | LAN Token Portal (port 8471) **or** `PasswordVault` resource `NorthstarLauncher.Diagnostics.Logs` |
 | `<AGENT_ID>` | Optional agent identifier for routing (omit to disable) | `LocalState/northstar-log-webhook.settings` → `agentId=` |
 
 ### LocalState settings file (`northstar-log-webhook.settings`)
 
-Create this file in the package's `LocalState` folder (next to `northstar.cfg`):
+At first launch, the app automatically creates `northstar-log-webhook.settings` in the package's `LocalState` folder (next to `northstar.cfg`) with a blank, non-secret default:
+
+```ini
+url=
+agentId=
+```
+
+Startup never overwrites an existing settings file, including a malformed one. Edit the file directly, or use the LAN Token Portal's editable **Webhook URL** field, to configure it:
 
 ```ini
 url=https://<YOUR-PUBLIC-HOST>/hooks/agent
@@ -89,11 +96,12 @@ curl -X POST "https://<YOUR-PUBLIC-HOST>/hooks/agent" \
    - Begin a diagnostic session (cold launch on first run, warm thereafter).
 3. On a phone/PC on the same LAN, open the portal URL (e.g., `http://192.168.1.42:8471`).
 4. Enter the 6-digit PIN shown on the launcher.
-5. (Optional) Fill in **Logs Bearer Token** with your `<LOGS_BEARER_TOKEN>`. Leave blank to keep any existing token. Check **Clear stored token** to remove it.
-6. Click **Submit & Save**.
-7. The portal stops, and the launcher immediately retries any queued uploads with the new token.
-8. Launch a game. After the first launcher frame, the diagnostic session completes and the background upload starts.
-9. Check your OpenClaw hook receiver — you should see a compact JSON payload with:
+5. (Optional) Fill in **Webhook URL** with your public HTTPS endpoint. Leave blank to keep the current URL; HTTP and placeholder URLs are rejected.
+6. (Optional) Fill in **Logs Bearer Token** with your `<LOGS_BEARER_TOKEN>`. Leave blank to keep any existing token. Check **Clear stored token** to remove it.
+7. Click **Submit & Save**.
+8. The portal stops, and the launcher immediately retries any queued uploads with the new token and webhook URL.
+9. Launch a game. After the first launcher frame, the diagnostic session completes and the background upload starts.
+10. Check your OpenClaw hook receiver — you should see a compact JSON payload with:
    - `message`: Key=value lines including `launch=cold|warm`, `totalMs`, `previousMs`, `deltaMs`, and breadcrumb lines like `[42ms] preflight: folder ready`.
    - `name`: `"northstar-diagnostics"`
    - `deliver`: `false`
@@ -162,9 +170,9 @@ curl -X POST "https://<YOUR-PUBLIC-HOST>/hooks/agent" \
 
 - `primedev/host/uwp/LogUploadPolicy.h` — Portable policy, JSON payload builder, settings serialization.
 - `primedev/host/uwp/LogUploader.h/.cpp` — Background uploader with LocalState queue, 4 s timeout, Bearer auth.
-- `primedev/host/uwp/UwpCredentialStore.h/.cpp` — `LoadLogUploadSettings` (reads settings file + PasswordVault), `SaveLogsBearerToken`.
-- `primedev/host/uwp/UwpApp.cpp` — Diagnostic session wiring at launch milestones; portal callback saves token and triggers retry.
-- `primedev/host/uwp/UwpLanTokenPortal.h/.cpp` — Added **Logs Bearer Token** field + **Clear stored token** checkbox to the portal form; passes webhook URL to UI.
-- `primedev/tests/uwp/log_uploader_tests.cpp` — 9 portable tests (placeholders, HTTPS validation, payload isolation, cold/warm/delta, breadcrumb bounds).
-- `primedev/tests/uwp/slice9_portal_tests.cpp` — 10 new tests for the logs bearer token field (aliases, clear checkbox, oversized/unsafe rejection, form rendering).
+- `primedev/host/uwp/UwpCredentialStore.h/.cpp` — `LoadLogUploadSettings` (creates a blank file only when absent, reads settings + PasswordVault), `SaveLogUploadSettings`, `SaveLogsBearerToken`.
+- `primedev/host/uwp/UwpApp.cpp` — Diagnostic session wiring at launch milestones; portal callback saves the webhook URL/token and triggers retry.
+- `primedev/host/uwp/UwpLanTokenPortal.h/.cpp` — Added an editable **Webhook URL**, **Logs Bearer Token** field, and **Clear stored token** checkbox to the portal form.
+- `primedev/tests/uwp/log_uploader_tests.cpp` — 10 portable tests (blank defaults, placeholders, HTTPS validation, payload isolation, cold/warm/delta, breadcrumb bounds).
+- `primedev/tests/uwp/slice9_portal_tests.cpp` — Portal policy tests for credentials, the logs bearer token field, editable webhook URL validation/rendering, and HTTP parsing.
 - `docs/uwp-remote-logging.md` — This file.

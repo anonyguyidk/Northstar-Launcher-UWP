@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <iostream>
 #include <vector>
 
 namespace NS::Steam::Crypto
@@ -50,17 +51,16 @@ namespace NS::Steam::Crypto
 		{
 			const std::size_t leftSize = left.size();
 			const std::size_t rightSize = right.size();
+			// After Trim, size reflects significant limbs. Compare sizes first.
+			if (leftSize != rightSize)
+				return leftSize > rightSize ? 1 : -1;
+			// Same size: compare from most significant limb (back of vector).
 			for (std::size_t index = leftSize; index > 0; --index)
 			{
 				const std::uint32_t leftValue = left[index - 1U];
-				const std::uint32_t rightValue = index - 1U < rightSize ? right[index - 1U] : 0U;
+				const std::uint32_t rightValue = right[index - 1U];
 				if (leftValue != rightValue)
 					return leftValue > rightValue ? 1 : -1;
-			}
-			for (std::size_t index = rightSize; index > 0; --index)
-			{
-				if (right[index - 1U] != 0)
-					return -1;
 			}
 			return 0;
 		}
@@ -106,14 +106,17 @@ namespace NS::Steam::Crypto
 
 		BigUint Modulus(const BigUint& dividend, const BigUint& modulus)
 		{
-			BigUint remainder = dividend;
-			Trim(remainder);
-			if (Compare(remainder, modulus) < 0)
-				return remainder;
+			BigUint dividend_copy = dividend;
+			Trim(dividend_copy);
+			if (Compare(dividend_copy, modulus) < 0)
+				return dividend_copy;
 
-			BigUint divisor = modulus;
-			BigUint quotient(dividend.size(), 0);
-			const std::size_t bits = divisor.size() * 32U;
+			// Binary long division. Start with an empty remainder and bring down
+			// every dividend bit exactly once, most-significant bit first.
+			BigUint remainder;
+			const BigUint& divisor = modulus;
+			BigUint quotient(dividend_copy.size(), 0);
+			const std::size_t bits = dividend_copy.size() * 32U;
 			for (std::size_t index = bits; index > 0; --index)
 			{
 				// Bring down the next bit of the dividend.
@@ -121,7 +124,7 @@ namespace NS::Steam::Crypto
 				ShiftLeftOne(remainder);
 				const std::size_t limb = bit / 32U;
 				const std::size_t offset = bit % 32U;
-				if (limb < dividend.size() && ((dividend[limb] >> offset) & 1U) != 0)
+				if (limb < dividend_copy.size() && ((dividend_copy[limb] >> offset) & 1U) != 0)
 				{
 					if (remainder.empty())
 						remainder.push_back(1);
@@ -154,16 +157,17 @@ namespace NS::Steam::Crypto
 				std::size_t index = leftIndex + right.size();
 				while (carry != 0)
 				{
+					if (index >= product.size())
+						product.push_back(0);
 					const std::uint64_t sum = static_cast<std::uint64_t>(product[index]) + carry;
 					product[index] = static_cast<std::uint32_t>(sum & 0xffffffffU);
 					carry = sum >> 32U;
 					++index;
-					if (index >= product.size())
-						break;
 				}
 			}
 			Trim(product);
-			return Modulus(product, modulus);
+			BigUint result = Modulus(product, modulus);
+			return result;
 		}
 
 		BigUint ModPow(const BigUint& base, const BigUint& exponent, const BigUint& modulus)
@@ -177,7 +181,9 @@ namespace NS::Steam::Crypto
 				for (int bit = 0; bit < 32; ++bit)
 				{
 					if (((power[index] >> bit) & 1U) != 0)
+					{
 						result = MultiplyMod(result, current, modulus);
+					}
 					current = MultiplyMod(current, current, modulus);
 				}
 			}

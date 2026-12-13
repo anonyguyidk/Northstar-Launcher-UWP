@@ -41,6 +41,16 @@ namespace
 
 int main()
 {
+	TEST("default settings serialize with the exact blank schema")
+	{
+		LogUploadSettings settings;
+		ASSERT(settings.webhookUrl.empty());
+		ASSERT(settings.agentId.empty());
+		ASSERT(settings.bearerToken.empty());
+		ASSERT(SerializeLogWebhookSettings(settings) == "url=\nagentId=\n");
+	}
+	END_TEST();
+
 	TEST("placeholders and missing token defer remote upload")
 	{
 		LogUploadSettings settings;

@@ -17,6 +17,7 @@ namespace northstar::uwp
 		constexpr std::wstring_view kEaResource = L"NorthstarLauncher.EA";
 		constexpr std::wstring_view kSteamResource = L"NorthstarLauncher.Steam.Depot1237970";
 		constexpr std::wstring_view kLogsResource = L"NorthstarLauncher.Diagnostics.Logs";
+		constexpr std::wstring_view kLogWebhookSettingsFile = L"northstar-log-webhook.settings";
 
 		std::string ReadSecret(std::wstring_view resource, std::wstring_view name)
 		{
@@ -150,15 +151,40 @@ namespace northstar::uwp
 		try
 		{
 			const auto local = winrt::Windows::Storage::ApplicationData::Current().LocalFolder();
-			const auto file = local.GetFileAsync(L"northstar-log-webhook.settings").get();
-			settings = ParseLogWebhookSettings(winrt::to_string(winrt::Windows::Storage::FileIO::ReadTextAsync(file).get()));
+			const auto item = local.TryGetItemAsync(winrt::hstring(kLogWebhookSettingsFile)).get();
+			if (item)
+			{
+				const auto file = item.as<winrt::Windows::Storage::StorageFile>();
+				settings = ParseLogWebhookSettings(winrt::to_string(winrt::Windows::Storage::FileIO::ReadTextAsync(file).get()));
+			}
+			else
+			{
+				const auto file =
+					local
+						.CreateFileAsync(
+							winrt::hstring(kLogWebhookSettingsFile), winrt::Windows::Storage::CreationCollisionOption::CreateNew)
+						.get();
+				winrt::Windows::Storage::FileIO::WriteTextAsync(file, winrt::to_hstring(SerializeLogWebhookSettings(LogUploadSettings {})))
+					.get();
+			}
 		}
 		catch (...)
 		{
-			// Missing or malformed non-secret configuration retains safe placeholders.
+			// Missing or malformed non-secret configuration is non-fatal. In
+			// particular, an existing malformed file is never overwritten.
 		}
 		settings.bearerToken = ReadSecret(kLogsResource, L"bearer");
 		return settings;
+	}
+
+	void CredentialStore::SaveLogUploadSettings(LogUploadSettings const& settings)
+	{
+		const auto local = winrt::Windows::Storage::ApplicationData::Current().LocalFolder();
+		const auto file =
+			local
+				.CreateFileAsync(winrt::hstring(kLogWebhookSettingsFile), winrt::Windows::Storage::CreationCollisionOption::ReplaceExisting)
+				.get();
+		winrt::Windows::Storage::FileIO::WriteTextAsync(file, winrt::to_hstring(SerializeLogWebhookSettings(settings))).get();
 	}
 
 	void CredentialStore::SaveLogsBearerToken(std::string_view token)

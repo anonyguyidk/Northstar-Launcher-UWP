@@ -10,8 +10,9 @@
 
 namespace northstar::uwp
 {
-	inline constexpr std::string_view kDefaultLogWebhookUrl = "https://<YOUR-PUBLIC-HOST>/hooks/agent";
-	inline constexpr std::string_view kDefaultLogAgentId = "<AGENT_ID>";
+	inline constexpr std::string_view kDefaultLogWebhookUrl = "";
+	inline constexpr std::string_view kDefaultLogAgentId = "";
+	inline constexpr std::size_t kMaxLogWebhookUrlLength = 2048;
 	inline constexpr std::size_t kMaxDiagnosticBreadcrumbs = 24;
 	inline constexpr std::size_t kMaxDiagnosticDetailBytes = 240;
 	inline constexpr std::size_t kMaxHookMessageBytes = 6000;
@@ -45,7 +46,7 @@ namespace northstar::uwp
 
 	inline bool IsValidHttpsWebhookUrl(std::string_view url)
 	{
-		if (!url.starts_with("https://") || url.size() <= 8 || url.size() > 2048 || IsPlaceholder(url))
+		if (!url.starts_with("https://") || url.size() <= 8 || url.size() > kMaxLogWebhookUrlLength || IsPlaceholder(url))
 			return false;
 		const std::string_view authority =
 			url.substr(8, url.find('/', 8) == std::string_view::npos ? std::string_view::npos : url.find('/', 8) - 8);

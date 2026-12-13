@@ -223,6 +223,50 @@ namespace
 		}
 	};
 
+	void AppendUint32LittleEndian(std::vector<std::uint8_t>& output, std::uint32_t value)
+	{
+		for (std::size_t index = 0; index < 4; ++index)
+			output.push_back(static_cast<std::uint8_t>((value >> (index * 8U)) & 0xffu));
+	}
+
+	void AppendUint64LittleEndian(std::vector<std::uint8_t>& output, std::uint64_t value)
+	{
+		for (std::size_t index = 0; index < 8; ++index)
+			output.push_back(static_cast<std::uint8_t>((value >> (index * 8U)) & 0xffu));
+	}
+
+	std::uint32_t ReadUint32LittleEndian(const std::uint8_t* data)
+	{
+		std::uint32_t value = 0;
+		for (std::size_t index = 0; index < 4; ++index)
+			value |= static_cast<std::uint32_t>(data[index]) << (index * 8U);
+		return value;
+	}
+
+	std::uint64_t ReadUint64LittleEndian(const std::uint8_t* data)
+	{
+		std::uint64_t value = 0;
+		for (std::size_t index = 0; index < 8; ++index)
+			value |= static_cast<std::uint64_t>(data[index]) << (index * 8U);
+		return value;
+	}
+
+	// Builds a message using the standard 20 byte MsgHdr.
+	std::vector<std::uint8_t> BuildMsgHdrMessage(
+		std::uint32_t msgType,
+		const std::vector<std::uint8_t>& body,
+		std::uint64_t targetJobId = 0xFFFFFFFFFFFFFFFFull,
+		std::uint64_t sourceJobId = 0xFFFFFFFFFFFFFFFFull)
+	{
+		std::vector<std::uint8_t> message;
+		message.reserve(20 + body.size());
+		AppendUint32LittleEndian(message, msgType);
+		AppendUint64LittleEndian(message, targetJobId);
+		AppendUint64LittleEndian(message, sourceJobId);
+		message.insert(message.end(), body.begin(), body.end());
+		return message;
+	}
+
 	// Builds a Steam protobuf message (CMsgProtoBufHeader + body).
 	std::vector<std::uint8_t> BuildProtobufMessage(std::uint32_t msgType, const std::vector<std::uint8_t>& body)
 	{
@@ -267,19 +311,26 @@ namespace
 		return frame;
 	}
 
-	// Builds the ChannelEncryptRequest the CM sends first.
+	// Builds the 44 byte ChannelEncryptRequest the CM sends first:
+	// [20 byte MsgHdr][uint32 protocol][uint32 universe][byte challenge[16]].
 	std::vector<std::uint8_t> BuildChannelEncryptRequest()
 	{
-		std::vector<std::uint8_t> bodyBytes;
-		Protobuf::Writer body {bodyBytes};
-		body.WriteVarint(1, 128); // key size
-		body.WriteVarint(2, 1); // key type
-		body.WriteVarint(3, 1); // universe
-		body.WriteVarint(4, 65581); // protocol version
+		std::vector<std::uint8_t> body;
+		AppendUint32LittleEndian(body, 1); // protocol
+		AppendUint32LittleEndian(body, 1); // universe
 		const std::vector<std::uint8_t> challenge(16, 0xAB);
-		body.WriteBytes(5, challenge.data(), challenge.size());
-		return bodyBytes;
+		body.insert(body.end(), challenge.begin(), challenge.end());
+		return BuildMsgHdrMessage(EMsg::kChannelEncryptRequest, body);
 	}
+
+	// Builds a ChannelEncryptResult with the standard MsgHdr.
+	std::vector<std::uint8_t> BuildChannelEncryptResult()
+	{
+		std::vector<std::uint8_t> body;
+		AppendUint32LittleEndian(body, 1); // EResult OK
+		return BuildMsgHdrMessage(EMsg::kChannelEncryptResult, body);
+	}
+
 
 	// Builds a protobuf manifest payload compatible with the SteamKit
 	// `CSteamContentManifest` layout:
@@ -858,6 +909,83 @@ bool test_test_steamcmclient_decodes_a_protobuf_envelope()
 	ASSERT_EQ(envelope.jobIdSource, 42ull);
 	ASSERT_EQ(envelope.jobIdTarget, 42ull);
 	ASSERT_EQ(envelope.body.size(), 3u);
+	END_TEST();
+}
+
+bool test_test_steamcmclient_decodes_a_fixed_channel_encrypt_request()
+{
+	const std::vector<std::uint8_t> request = BuildChannelEncryptRequest();
+	ASSERT_EQ(request.size(), 44u);
+
+	SteamEnvelope envelope;
+	std::string error;
+	ASSERT(SteamCmClient::DecodeEnvelope(request.data(), request.size(), envelope, &error));
+	ASSERT_EQ(envelope.msgType, EMsg::kChannelEncryptRequest);
+	ASSERT_EQ(envelope.jobIdTarget, 0xFFFFFFFFFFFFFFFFull);
+	ASSERT_EQ(envelope.jobIdSource, 0xFFFFFFFFFFFFFFFFull);
+	ASSERT_EQ(envelope.body.size(), 24u);
+
+	// The fixed fields begin at body offset zero, not at a protobuf field or
+	// at an offset inside the 20 byte MsgHdr.
+	ASSERT_EQ(ReadUint32LittleEndian(envelope.body.data()), 1u);
+	ASSERT_EQ(ReadUint32LittleEndian(envelope.body.data() + 4), 1u);
+	for (std::size_t index = 0; index < 16; ++index)
+		ASSERT_EQ(envelope.body[8 + index], 0xABu);
+	END_TEST();
+}
+
+bool test_test_steamcmclient_writes_a_fixed_channel_encrypt_response()
+{
+	auto sharedStream = std::make_shared<ScriptedByteStream>();
+	sharedStream->reads.push_back(BuildVt01Frame(BuildChannelEncryptRequest()));
+	sharedStream->reads.push_back(BuildVt01Frame(BuildChannelEncryptResult()));
+
+	class SharedStream final : public IByteStream
+	{
+	public:
+		explicit SharedStream(std::shared_ptr<ScriptedByteStream> target)
+			: m_target(std::move(target))
+		{
+		}
+		std::size_t Read(std::uint8_t* buffer, std::size_t size) override { return m_target->Read(buffer, size); }
+		bool Write(const std::uint8_t* buffer, std::size_t size) override { return m_target->Write(buffer, size); }
+		void Close() override { m_target->closed = true; }
+
+	private:
+		std::shared_ptr<ScriptedByteStream> m_target;
+	};
+
+
+	CmClientConfig config;
+	config.timeoutMs = 5000;
+	config.streamFactory = [sharedStream](const std::string&, std::uint16_t) -> std::unique_ptr<IByteStream>
+	{ return std::make_unique<SharedStream>(sharedStream); };
+
+	SteamCmClient client;
+	std::string error;
+	// The plaintext ChannelEncryptResult must be readable before session
+	// encryption is enabled.
+	const bool connected = client.Connect(config, &error);
+	if (!connected)
+		printf("Connect error: %s\n", error.c_str());
+	ASSERT(connected);
+	ASSERT(error.empty());
+
+	// The VT01 frame contains one 164 byte payload.
+	ASSERT_EQ(sharedStream->written.size(), 172u);
+	ASSERT_EQ(ReadUint32LittleEndian(sharedStream->written.data()), 164u);
+	ASSERT_EQ(ReadUint32LittleEndian(sharedStream->written.data() + 4), 0x31305456u);
+
+	const std::uint8_t* response = sharedStream->written.data() + 8;
+	ASSERT_EQ(ReadUint32LittleEndian(response), EMsg::kChannelEncryptResponse);
+	ASSERT_EQ(ReadUint64LittleEndian(response + 4), 0xFFFFFFFFFFFFFFFFull);
+	ASSERT_EQ(ReadUint64LittleEndian(response + 12), 0xFFFFFFFFFFFFFFFFull);
+	ASSERT_EQ(ReadUint32LittleEndian(response + 20), 1u); // protocol
+	ASSERT_EQ(ReadUint32LittleEndian(response + 24), 128u); // key size
+
+	const std::uint8_t* encryptedKey = response + 28;
+	ASSERT_EQ(Crypto::Crc32(encryptedKey, 128), ReadUint32LittleEndian(response + 156));
+	ASSERT_EQ(ReadUint32LittleEndian(response + 160), 0u); // padding
 	END_TEST();
 }
 
@@ -1795,10 +1923,7 @@ bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
 	// The ChannelEncryptResult is delivered after the client responds. The
 	// mock cannot observe the handshake, so the result is queued up front;
 	// the client reads it right after writing its response.
-	std::vector<std::uint8_t> encryptResultBytes;
-	Protobuf::Writer encryptResult {encryptResultBytes};
-	encryptResult.WriteVarint(1, 1); // result = OK
-	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kChannelEncryptResult, encryptResultBytes));
+	cm.EnqueueFrame(BuildChannelEncryptResult());
 
 	// The logon response: 1 = eresult, 2 = heartbeat interval, 3 = cell id.
 	std::vector<std::uint8_t> logonResponseBytes;
@@ -2299,6 +2424,30 @@ int main()
 		++testsFailed;
 		printf("\n  -> FAILED\n");
 	}
+	printf("TEST: %s ... ", "test_test_steamcmclient_decodes_a_fixed_channel_encrypt_request");
+	fflush(stdout);
+	if (test_test_steamcmclient_decodes_a_fixed_channel_encrypt_request())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_steamcmclient_writes_a_fixed_channel_encrypt_response");
+	fflush(stdout);
+	if (test_test_steamcmclient_writes_a_fixed_channel_encrypt_response())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
 	printf("TEST: %s ... ", "test_test_steamcmclient_rejects_a_truncated_envelope");
 	fflush(stdout);
 	if (test_test_steamcmclient_rejects_a_truncated_envelope())
@@ -2524,6 +2673,8 @@ int main()
 	test_test_chunktransformer_decrypts_and_verifies_a_real_encrypted_chunk();
 	test_test_chunktransformer_rejects_a_chunk_with_a_bad_checksum();
 	test_test_chunktransformer_rejects_a_depot_key_that_is_not_32_bytes();
+	test_test_steamcmclient_decodes_a_fixed_channel_encrypt_request();
+	test_test_steamcmclient_writes_a_fixed_channel_encrypt_response();
 	test_test_steamcmclient_decodes_a_protobuf_envelope();
 	test_test_steamcmclient_rejects_a_truncated_envelope();
 	test_test_steamcmclient_unwraps_a_multi_message();

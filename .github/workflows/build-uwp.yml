@@ -49,6 +49,12 @@ jobs:
           chmod +x run_slice5b_depot_tests.sh
           ./run_slice5b_depot_tests.sh
 
+      - name: Run Steam transport tests (CM handshake + CDN/depot)
+        run: |
+          cd primedev/tests/uwp
+          chmod +x run_steam_transport_tests.sh
+          ./run_steam_transport_tests.sh
+
       - name: Run Slice 6 tests (Native Mouse + Frame Input)
         run: |
           cd primedev/tests/uwp
@@ -72,6 +78,12 @@ jobs:
           cd primedev/tests/uwp
           chmod +x run_slice9_portal_tests.sh
           ./run_slice9_portal_tests.sh
+
+      - name: Run Log uploader tests (OpenClaw webhook + retry policy)
+        run: |
+          cd primedev/tests/uwp
+          chmod +x run_log_uploader_tests.sh
+          ./run_log_uploader_tests.sh
 
       - name: Run Slice 10 tests (Runtime + Diagnostics Safeguards)
         run: |

@@ -33,19 +33,16 @@ namespace NS::Steam
 		// This is the well-known Steam network key used for the CM channel
 		// encryption handshake; it is a public key and carries no secrets.
 		const std::uint8_t kSteamPublicKeyDer[] = {
-			0x30, 0x82, 0x9a, 0x06, 0x06, 0x02, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00, 0x03, 0x82, 0x9d, 0x00,
-			0x30, 0x81, 0x89, 0x02, 0x81, 0x81, 0x00, 0xc0, 0xb6, 0x06, 0xfc, 0x1d, 0x9d, 0x7f, 0x56, 0x85, 0x74, 0x27, 0x77, 0x62,
-			0x0d, 0x8b, 0xf6, 0xeb, 0xfb, 0xdb, 0x68, 0x8c, 0x48, 0x8e, 0x54, 0x41, 0x1c, 0xd3, 0xde, 0x0b, 0x21, 0x88, 0x8c, 0x7d,
-			0x6b, 0x37, 0x1b, 0x28, 0x2a, 0x2a, 0x9a, 0x1a, 0x37, 0x1c, 0x1b, 0x1e, 0xaa, 0x15, 0xb2, 0x6e, 0x76, 0x4e, 0x0f, 0xc5,
-			0xda, 0x97, 0x1f, 0x0a, 0x2c, 0x9e, 0x30, 0xfa, 0x0a, 0x0e, 0x2c, 0xbd, 0xd9, 0x9f, 0xf6, 0x22, 0x67, 0x81, 0x95, 0xd0,
-			0x10, 0x35, 0x5b, 0x1c, 0x21, 0x25, 0x5b, 0xb8, 0xf8, 0x9f, 0x5a, 0x87, 0xf5, 0x1f, 0x0c, 0x1f, 0x9d, 0x3e, 0x3f, 0x2d,
-			0x1b, 0x96, 0x84, 0xf5, 0x33, 0x9c, 0x2b, 0x76, 0x77, 0x3c, 0x8e, 0x76, 0x3c, 0x80, 0x70, 0x83, 0xa7, 0x39, 0x88, 0x50,
-			0x72, 0x37, 0x7d, 0x78, 0x82, 0x5f, 0x1d, 0x68, 0x4f, 0x2b, 0x76, 0x2b, 0x38, 0x18, 0x4c, 0x05, 0x60, 0x2d, 0x1e, 0x03,
-			0xf2, 0x74, 0x39, 0x3c, 0x14, 0x3a, 0x0f, 0x34, 0x8d, 0x37, 0x3b, 0x9e, 0x4d, 0x25, 0x2c, 0xad, 0x28, 0xc9, 0x4f, 0x84,
-			0xd7, 0x00, 0xbd, 0x3b, 0x8e, 0xfc, 0x26, 0x14, 0x64, 0xd6, 0x28, 0xb7, 0x97, 0xb2, 0x2f, 0x46, 0xeb, 0x8e, 0x3f, 0x97,
-			0xb4, 0x8a, 0xed, 0x7c, 0x1e, 0x65, 0x2d, 0xa4, 0xcf, 0xf1, 0x74, 0x07, 0x1a, 0x0f, 0x5a, 0x6f, 0x5b, 0xc8, 0x4b, 0x0e,
-			0x37, 0xc0, 0x83, 0xb1, 0x57, 0x67, 0xea, 0x5d, 0x1c, 0xf9, 0x19, 0x0e, 0x0e, 0x4d, 0xb8, 0x0d, 0x4c, 0x72, 0x41, 0x88,
-			0x5c, 0xa1, 0x8d, 0x2d, 0x60, 0x0b, 0x40, 0x1f, 0x02, 0x03, 0x01, 0x00, 0x01};
+			0x30, 0x81, 0x9D, 0x30, 0x0D, 0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01,
+			0x05, 0x00, 0x03, 0x81, 0x8B, 0x00, 0x30, 0x81, 0x87, 0x02, 0x81, 0x81, 0x00, 0xDF, 0xEC, 0x1A,
+			0xD6, 0x2C, 0x10, 0x66, 0x2C, 0x17, 0x35, 0x3A, 0x14, 0xB0, 0x7C, 0x59, 0x11, 0x7F, 0x9D, 0xD3,
+			0xD8, 0x2B, 0x7A, 0xE3, 0xE0, 0x15, 0xCD, 0x19, 0x1E, 0x46, 0xE8, 0x7B, 0x87, 0x74, 0xA2, 0x18,
+			0x46, 0x31, 0xA9, 0x03, 0x14, 0x79, 0x82, 0x8E, 0xE9, 0x45, 0xA2, 0x49, 0x12, 0xA9, 0x23, 0x68,
+			0x73, 0x89, 0xCF, 0x69, 0xA1, 0xB1, 0x61, 0x46, 0xBD, 0xC1, 0xBE, 0xBF, 0xD6, 0x01, 0x1B, 0xD8,
+			0x81, 0xD4, 0xDC, 0x90, 0xFB, 0xFE, 0x4F, 0x52, 0x73, 0x66, 0xCB, 0x95, 0x70, 0xD7, 0xC5, 0x8E,
+			0xBA, 0x1C, 0x7A, 0x33, 0x75, 0xA1, 0x62, 0x34, 0x46, 0xBB, 0x60, 0xB7, 0x80, 0x68, 0xFA, 0x13,
+			0xA7, 0x7A, 0x8A, 0x37, 0x4B, 0x9E, 0xC6, 0xF4, 0x5D, 0x5F, 0x3A, 0x99, 0xF9, 0x9E, 0xC4, 0x3A,
+			0xE9, 0x63, 0xA2, 0xBB, 0x88, 0x19, 0x28, 0xE0, 0xE7, 0x14, 0xC0, 0x42, 0x89, 0x02, 0x01, 0x11};
 
 		void AppendUint32(std::vector<std::uint8_t>& output, std::uint32_t value)
 		{
@@ -59,6 +56,20 @@ namespace NS::Steam
 		{
 			return static_cast<std::uint32_t>(data[0]) | (static_cast<std::uint32_t>(data[1]) << 8U) |
 				   (static_cast<std::uint32_t>(data[2]) << 16U) | (static_cast<std::uint32_t>(data[3]) << 24U);
+		}
+
+		std::uint64_t ReadUint64(const std::uint8_t* data)
+		{
+			std::uint64_t value = 0;
+			for (std::size_t index = 0; index < 8; ++index)
+				value |= static_cast<std::uint64_t>(data[index]) << (index * 8U);
+			return value;
+		}
+
+		void AppendUint64(std::vector<std::uint8_t>& output, std::uint64_t value)
+		{
+			for (std::size_t index = 0; index < 8; ++index)
+				output.push_back(static_cast<std::uint8_t>((value >> (index * 8U)) & 0xffu));
 		}
 
 		// ------------------------------------------------------------------
@@ -442,27 +453,20 @@ namespace NS::Steam
 			return false;
 		}
 
-		// The request body is: key_size (varint), key_type (varint),
-		// universe (varint), protocol_version (varint), challenge (bytes).
-		Protobuf::Reader reader(request.body.data(), request.body.size());
-		std::uint64_t keySize = 0;
-		std::uint64_t keyType = 0;
-		std::uint64_t universe = 0;
-		std::uint64_t protocolVersion = 0;
-		std::vector<std::uint8_t> challenge;
-		if (!reader.ReadVarint(keySize) || !reader.ReadVarint(keyType) || !reader.ReadVarint(universe) ||
-			!reader.ReadVarint(protocolVersion) || !reader.ReadBytes(challenge))
+		// The request body uses the fixed CM channel layout, not protobuf:
+		// [uint32 protocol][uint32 universe][byte challenge[16]].
+		if (request.body.size() < 24)
 		{
 			if (error)
 				*error = "Malformed CM encryption request";
 			return false;
 		}
-		if (challenge.size() < 16)
-		{
-			if (error)
-				*error = "CM encryption challenge is too short";
-			return false;
-		}
+
+		const std::uint32_t protocol = ReadUint32(request.body.data());
+		const std::uint32_t universe = ReadUint32(request.body.data() + 4);
+		const std::vector<std::uint8_t> challenge(request.body.begin() + 8, request.body.begin() + 24);
+		(void)protocol;
+		(void)universe;
 
 		// Generate a session key and encrypt (key || challenge) with the
 		// Steam RSA public key using OAEP-SHA1.
@@ -476,25 +480,49 @@ namespace NS::Steam
 		if (!Crypto::RsaOaepSha1Encrypt(kSteamPublicKeyDer, sizeof(kSteamPublicKeyDer), blob.data(), blob.size(), encryptedBlob, error))
 			return false;
 
-		// Response body: encrypted blob, CRC32 of the blob, padding (0).
-		const std::uint32_t keyCrc = Crypto::Crc32(encryptedBlob.data(), encryptedBlob.size());
-		std::vector<std::uint8_t> responseBody;
-		AppendUint32(responseBody, static_cast<std::uint32_t>(encryptedBlob.size()));
-		responseBody.insert(responseBody.end(), encryptedBlob.begin(), encryptedBlob.end());
-		AppendUint32(responseBody, keyCrc);
-		AppendUint32(responseBody, 0);
+		if (encryptedBlob.size() != 128)
+		{
+			if (error)
+				*error = "Unexpected CM encryption response key size";
+			return false;
+		}
 
-		// The channel encrypt response uses the plain (non protobuf) header:
-		// [uint32 msg][uint32 keySize][uint32 keyType].
+		// Response body: protocol, key size, encrypted key, CRC32, padding.
+		const std::uint32_t keyCrc = Crypto::Crc32(encryptedBlob.data(), encryptedBlob.size());
 		std::vector<std::uint8_t> response;
+		response.reserve(164);
 		AppendUint32(response, EMsg::kChannelEncryptResponse);
-		AppendUint32(response, static_cast<std::uint32_t>(encryptedBlob.size()));
-		AppendUint32(response, 1);
-		response.insert(response.end(), responseBody.begin(), responseBody.end());
+		AppendUint64(response, 0xFFFFFFFFFFFFFFFFull); // target job id
+		AppendUint64(response, 0xFFFFFFFFFFFFFFFFull); // source job id
+		AppendUint32(response, 1); // protocol
+		AppendUint32(response, 128); // key size
+		response.insert(response.end(), encryptedBlob.begin(), encryptedBlob.end());
+		AppendUint32(response, keyCrc);
+		AppendUint32(response, 0); // padding
 
 		if (!m_impl->WriteFrame(response, error))
 			return false;
 
+		// The ChannelEncryptResult is sent in plaintext. Keep session
+		// encryption disabled until that result has been read and accepted.
+		SteamEnvelope result;
+		if (!m_impl->WaitForMessage(EMsg::kChannelEncryptResult, 0, false, result, error))
+			return false;
+
+		// The result body is a fixed-width little-endian EResult.
+		if (result.body.size() < 4)
+		{
+			if (error)
+				*error = "Malformed CM encryption result";
+			return false;
+		}
+		const std::uint32_t resultCode = ReadUint32(result.body.data());
+		if (resultCode != 1)
+		{
+			if (error)
+				*error = "Steam CM rejected the encryption handshake";
+			return false;
+		}
 		if (!m_impl->cipher.Initialise(sessionKey.data()))
 		{
 			if (error)
@@ -502,29 +530,6 @@ namespace NS::Steam
 			return false;
 		}
 		m_impl->encrypted = true;
-
-		// Wait for the ChannelEncryptResult.
-		SteamEnvelope result;
-		if (!m_impl->WaitForMessage(EMsg::kChannelEncryptResult, 0, false, result, error))
-			return false;
-
-		// The result body is: result (varint), key (bytes), crc (uint32).
-		Protobuf::Reader resultReader(result.body.data(), result.body.size());
-		std::uint64_t resultCode = 0;
-		std::vector<std::uint8_t> key;
-		if (!resultReader.ReadVarint(resultCode))
-		{
-			if (error)
-				*error = "Malformed CM encryption result";
-			return false;
-		}
-		if (resultCode != 1)
-		{
-			if (error)
-				*error = "Steam CM rejected the encryption handshake";
-			return false;
-		}
-		(void)key;
 
 		m_cellId = 0;
 		return true;
@@ -1033,16 +1038,19 @@ namespace NS::Steam
 		const std::uint32_t msgType = rawMsg & 0x7fffffffu;
 		envelope.msgType = msgType;
 
-		// The channel encryption messages use the plain 12 byte header.
+		// Channel encryption messages use the standard 20 byte MsgHdr:
+		// [uint32 emsg][int64 target job id][int64 source job id].
 		if (msgType == EMsg::kChannelEncryptRequest || msgType == EMsg::kChannelEncryptResponse || msgType == EMsg::kChannelEncryptResult)
 		{
-			if (size <= 12)
+			if (size < 20)
 			{
 				if (error)
 					*error = "Steam encryption message is too short";
 				return false;
 			}
-			envelope.body.assign(data + 12, data + size);
+			envelope.jobIdTarget = ReadUint64(data + 4);
+			envelope.jobIdSource = ReadUint64(data + 12);
+			envelope.body.assign(data + 20, data + size);
 			return true;
 		}
 

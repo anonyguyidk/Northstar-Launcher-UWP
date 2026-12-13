@@ -355,6 +355,52 @@ int main()
 	}
 	END_TEST();
 
+	TEST("ValidateSubmission accepts a valid HTTPS webhook URL")
+	{
+		PortalSubmission sub;
+		const std::string body =
+			"pin=123456&ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=T&webhook_url=https://hooks.example.com/hooks/agent";
+		ASSERT(ValidateSubmission(body, "123456", false, sub) == PortalSubmitResult::Ok);
+		ASSERT(sub.webhookUrl == "https://hooks.example.com/hooks/agent");
+	}
+	END_TEST();
+
+	TEST("ValidateSubmission rejects invalid HTTP and placeholder webhook URLs")
+	{
+		PortalSubmission sub;
+		ASSERT(
+			ValidateSubmission(
+				"pin=123456&ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=T&webhook_url=http://hooks.example.com/hook",
+				"123456",
+				false,
+				sub) == PortalSubmitResult::InvalidWebhookUrl);
+		ASSERT(
+			ValidateSubmission(
+				"pin=123456&ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=T&webhook_url=https://<YOUR-PUBLIC-HOST>/hooks/agent",
+				"123456",
+				false,
+				sub) == PortalSubmitResult::InvalidWebhookUrl);
+	}
+	END_TEST();
+
+	TEST("ValidateSubmission rejects an oversized webhook URL")
+	{
+		PortalSubmission sub;
+		const std::string longUrl(kMaxLogWebhookUrlLength + 1, 'x');
+		const std::string body = "pin=123456&ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=T&webhook_url=https://" + longUrl;
+		ASSERT(ValidateSubmission(body, "123456", false, sub) == PortalSubmitResult::FieldOversized);
+	}
+	END_TEST();
+
+	TEST("ValidateSubmission leaves a blank webhook URL blank")
+	{
+		PortalSubmission sub;
+		const std::string body = "pin=123456&ea_remid=R&ea_sid=S&ea_bearer=B&steam_ticket=T&webhook_url=";
+		ASSERT(ValidateSubmission(body, "123456", false, sub) == PortalSubmitResult::Ok);
+		ASSERT(sub.webhookUrl.empty());
+	}
+	END_TEST();
+
 	TEST("ValidateSubmission accepts a query-string PIN for POST /submit")
 	{
 		PortalSubmission sub;
@@ -754,12 +800,13 @@ int main()
 	}
 	END_TEST();
 
-	TEST("BuildFormHtml includes webhook URL as read-only field")
+	TEST("BuildFormHtml includes webhook URL as an editable field")
 	{
 		const std::string html = BuildFormHtml("", "", "", "", "", "", "", "https://hooks.example.com/hooks/agent");
 		ASSERT(html.find("https://hooks.example.com/hooks/agent") != std::string::npos);
-		ASSERT(html.find("readonly") != std::string::npos);
-		ASSERT(html.find("northstar-log-webhook.settings") != std::string::npos);
+		ASSERT(html.find("name=\"webhook_url\"") != std::string::npos);
+		ASSERT(html.find("readonly") == std::string::npos);
+		ASSERT(html.find("Leave blank to keep current URL; HTTPS only.") != std::string::npos);
 	}
 	END_TEST();
 

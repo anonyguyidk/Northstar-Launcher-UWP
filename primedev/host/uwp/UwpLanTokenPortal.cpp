@@ -307,7 +307,7 @@ namespace northstar::uwp
 			std::string steamUsername;
 			std::string steamDepotKey;
 			std::string logsBearerToken;
-			std::string url;
+			std::string webhookUrl;
 			{
 				std::lock_guard<std::mutex> lock(state->mtx);
 				if (!state->IsCurrent(generation))
@@ -319,14 +319,14 @@ namespace northstar::uwp
 				steamUsername = state->steamUsername;
 				steamDepotKey = state->steamDepotKey;
 				logsBearerToken = state->logsBearerToken;
-				url = state->url;
+				webhookUrl = state->webhookUrl;
 			}
 			SendResponse(
 				socket,
 				200,
 				"OK",
 				"text/html; charset=utf-8",
-				BuildFormHtml(eaRemid, eaSid, eaBearer, steamTicket, steamUsername, steamDepotKey, logsBearerToken, url));
+				BuildFormHtml(eaRemid, eaSid, eaBearer, steamTicket, steamUsername, steamDepotKey, logsBearerToken, webhookUrl));
 		}
 
 		void HandleSubmit(
@@ -340,12 +340,14 @@ namespace northstar::uwp
 			// callback runs, so a callback that stops the portal cannot deadlock
 			// against the mutex it would otherwise need.
 			std::string pin;
+			std::string currentWebhookUrl;
 			LanTokenPortalSaveCallback onSave;
 			{
 				std::lock_guard<std::mutex> lock(state->mtx);
 				if (!state->IsCurrent(generation))
 					return;
 				pin = state->pin;
+				currentWebhookUrl = state->webhookUrl;
 				onSave = state->onSave;
 			}
 			if (!onSave)
@@ -402,6 +404,9 @@ namespace northstar::uwp
 				state->lockouts[peer].NoteSuccess();
 			}
 
+			if (submission.webhookUrl.empty())
+				submission.webhookUrl = currentWebhookUrl;
+
 			bool saved = false;
 			try
 			{
@@ -428,6 +433,7 @@ namespace northstar::uwp
 				state->steamTicket = submission.steamTicket;
 				state->steamUsername = submission.steamUsername;
 				state->steamDepotKey = submission.steamDepotKey;
+				state->webhookUrl = submission.webhookUrl;
 			}
 
 			SendResponse(socket, 200, "OK", "text/plain; charset=utf-8", PortalSubmitMessage(PortalSubmitResult::Ok));

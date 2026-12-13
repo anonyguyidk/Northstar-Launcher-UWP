@@ -38,10 +38,7 @@ namespace NS::Steam
 
 		// This helper deliberately contains no C++ objects with destructors. MSVC
 		// does not allow __try in functions that require C++ object unwinding.
-		static std::int64_t ConnectWithSEH(WinRtByteStream* stream,
-		                                   const std::string& host,
-		                                   std::uint16_t port,
-		                                   std::string* error);
+		static std::int64_t ConnectWithSEH(WinRtByteStream* stream, const std::string& host, std::uint16_t port, std::string* error);
 
 		class WinRtByteStream final : public IByteStream
 		{
@@ -55,9 +52,8 @@ namespace NS::Steam
 					if (error)
 					{
 						std::ostringstream message;
-						message << "Failed to connect to the Steam CM (SEH 0x"
-						        << std::hex << std::uppercase << std::setfill('0') << std::setw(8)
-						        << static_cast<std::uint32_t>(sehResult) << ')';
+						message << "Failed to connect to the Steam CM (SEH 0x" << std::hex << std::uppercase << std::setfill('0')
+								<< std::setw(8) << static_cast<std::uint32_t>(sehResult) << ')';
 						*error = message.str();
 					}
 					return false;
@@ -80,6 +76,10 @@ namespace NS::Steam
 					// The bytes loaded is the count we asked for (or available)
 					winrt::array_view<std::uint8_t> dataView(buffer, bytesLoaded);
 					reader.ReadBytes(dataView);
+					// The DataReader owns its input stream by default and closes it
+					// when the reader is destroyed. Detach it so reading a frame does
+					// not close the socket underneath the connection.
+					reader.DetachStream();
 					return static_cast<std::size_t>(bytesLoaded);
 				}
 				catch (...)
@@ -99,6 +99,9 @@ namespace NS::Steam
 					writer.WriteBytes(winrt::array_view<const std::uint8_t>(buffer, size));
 					writer.StoreAsync().get();
 					writer.FlushAsync().get();
+					// DataWriter also owns its output stream by default. Detach it so
+					// the writer cannot close the socket when it goes out of scope.
+					writer.DetachStream();
 					return true;
 				}
 				catch (...)
@@ -123,10 +126,7 @@ namespace NS::Steam
 			}
 
 		private:
-			friend std::int64_t ConnectWithSEH(WinRtByteStream* stream,
-			                                    const std::string& host,
-			                                    std::uint16_t port,
-			                                    std::string* error);
+			friend std::int64_t ConnectWithSEH(WinRtByteStream* stream, const std::string& host, std::uint16_t port, std::string* error);
 
 			bool ConnectCore(const std::string& host, std::uint16_t port, std::string* error)
 			{
@@ -155,10 +155,7 @@ namespace NS::Steam
 			winrt::Windows::Networking::Sockets::StreamSocket m_socket {nullptr};
 		};
 
-		static std::int64_t ConnectWithSEH(WinRtByteStream* stream,
-		                                   const std::string& host,
-		                                   std::uint16_t port,
-		                                   std::string* error)
+		static std::int64_t ConnectWithSEH(WinRtByteStream* stream, const std::string& host, std::uint16_t port, std::string* error)
 		{
 			__try
 			{

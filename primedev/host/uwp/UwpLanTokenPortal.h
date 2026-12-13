@@ -1,5 +1,7 @@
 #pragma once
 
+#include "LogUploadPolicy.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
@@ -48,6 +50,7 @@ namespace northstar::uwp
 		MissingSteam,
 		FieldOversized,
 		FieldUnsafe,
+		InvalidWebhookUrl,
 		BodyOversized,
 		Malformed,
 	};
@@ -64,6 +67,7 @@ namespace northstar::uwp
 		std::string steamUsername;
 		std::string steamDepotKey;
 		std::string logsBearerToken;
+		std::string webhookUrl;
 		bool clearLogsBearerToken = false;
 	};
 
@@ -305,6 +309,25 @@ namespace northstar::uwp
 		if (status == PortalFieldStatus::Unsafe)
 			return PortalSubmitResult::FieldUnsafe;
 
+		const std::string* webhookUrl = nullptr;
+		for (const std::string_view alias : {"webhook_url", "logs_webhook_url", "log_webhook_url"})
+		{
+			const auto it = fields.find(std::string(alias));
+			if (it != fields.end())
+			{
+				webhookUrl = &it->second;
+				break;
+			}
+		}
+		if (webhookUrl && !webhookUrl->empty())
+		{
+			if (webhookUrl->size() > kMaxLogWebhookUrlLength)
+				return PortalSubmitResult::FieldOversized;
+			if (!IsValidHttpsWebhookUrl(*webhookUrl))
+				return PortalSubmitResult::InvalidWebhookUrl;
+			normalized.webhookUrl = *webhookUrl;
+		}
+
 		// checkbox to clear the stored logs bearer token
 		const auto clearIt = fields.find("logs_bearer_clear");
 		if (clearIt != fields.end())
@@ -344,6 +367,8 @@ namespace northstar::uwp
 			return "Field too large";
 		case PortalSubmitResult::FieldUnsafe:
 			return "Field contains invalid characters";
+		case PortalSubmitResult::InvalidWebhookUrl:
+			return "Webhook URL must be a valid HTTPS URL";
 		case PortalSubmitResult::BodyOversized:
 			return "Request body too large";
 		case PortalSubmitResult::Malformed:
@@ -726,10 +751,10 @@ input[type=text], input[type=password] { width: 100%; padding: 0.5rem; box-sizin
 	</div>
 </fieldset>
 <div class="field">
-	<label>Webhook URL (read-only)</label>
-	<input type="text" value=")" +
-			   HtmlEscape(webhookUrl) + R"(" readonly />
-	<div class="status">Configure via LocalState file <code>northstar-log-webhook.settings</code>.</div>
+	<label>Webhook URL</label>
+	<input type="text" name="webhook_url" value=")" +
+			   HtmlEscape(webhookUrl) + R"(" />
+	<div class="status">Leave blank to keep current URL; HTTPS only.</div>
 </div>
 <button type="submit" class="btn">Submit & Save</button>
 </form>

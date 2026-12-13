@@ -778,6 +778,15 @@ namespace
 							m_credentialStore.SaveLogsBearerToken(submission.logsBearerToken);
 							m_logUploadSettings.bearerToken = submission.logsBearerToken;
 						}
+						if (submission.webhookUrl != m_logUploadSettings.webhookUrl)
+						{
+							if (!northstar::uwp::IsValidHttpsWebhookUrl(submission.webhookUrl))
+								return false;
+							auto logSettings = m_logUploadSettings;
+							logSettings.webhookUrl = submission.webhookUrl;
+							m_credentialStore.SaveLogUploadSettings(logSettings);
+							m_logUploadSettings.webhookUrl = submission.webhookUrl;
+						}
 
 						// Update in-memory copies
 						m_eaCredential = eaCred;

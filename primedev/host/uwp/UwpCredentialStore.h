@@ -23,6 +23,7 @@ namespace northstar::uwp
 		std::optional<DiagnosticsSelection> LoadDiagnosticsSelection();
 		void SaveDiagnosticsSelection(DiagnosticsSelection const& selection);
 		LogUploadSettings LoadLogUploadSettings();
+		void SaveLogUploadSettings(LogUploadSettings const& settings);
 		void SaveLogsBearerToken(std::string_view token);
 		std::string LocalStatePath() const;
 	};
