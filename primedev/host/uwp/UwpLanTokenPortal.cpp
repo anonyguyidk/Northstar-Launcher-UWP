@@ -319,7 +319,7 @@ namespace northstar::uwp
 				200,
 				"OK",
 				"text/html; charset=utf-8",
-				BuildFormHtml(eaRemid, eaSid, eaBearer, steamTicket, steamUsername, steamDepotKey));
+				BuildFormHtml(eaRemid, eaSid, eaBearer, steamTicket, steamUsername, steamDepotKey, logsBearerToken, url));
 		}
 
 		void HandleSubmit(
