@@ -894,16 +894,8 @@ namespace NS::Depot
 			m_workerThread = std::thread(
 				[this, config = std::move(config), progressCb, completionCb]()
 				{
-					NS::Steam::DepotTransportResult result;
-					std::string error;
-									bool ok = false;
-
-#if defined(_WIN32)
-					// Use SEH-safe helper function to avoid C2712
-					// (cannot use __try in functions that require object unwinding)
-#else
-#endif
-
+				NS::Steam::DepotTransportResult result;
+				std::string error;
 				const bool ok = RunTransportWithSEH(m_transport.get(), config, result, error);
 
 				std::lock_guard<std::mutex> lock(m_mutex);
@@ -1346,19 +1338,11 @@ namespace NS::Depot
 			m_workerThread = std::thread(
 				[this, config = std::move(config), progressCb, completionCb]()
 				{
-					NS::Steam::DepotTransportResult result;
-					std::string error;
-							bool ok = false;
+				NS::Steam::DepotTransportResult result;
+				std::string error;
+				const bool ok = RunTransportWithSEH(m_transport.get(), config, result, error);
 
-#if defined(_WIN32)
-			// Use SEH-safe helper function to avoid C2712
-			// (cannot use __try in functions that require object unwinding)
-#else
-#endif
-
-		const bool ok = RunTransportWithSEH(m_transport.get(), config, result, error);
-
-		std::lock_guard<std::mutex> lock(m_mutex);
+				std::lock_guard<std::mutex> lock(m_mutex);
 					m_progress.activeWorkers = 0;
 					m_progress.currentSpeedBps = 0;
 					m_progress.etaSeconds = 0;
