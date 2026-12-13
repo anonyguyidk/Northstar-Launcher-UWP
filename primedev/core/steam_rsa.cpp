@@ -313,34 +313,39 @@ namespace NS::Steam::Crypto
 			return false;
 		}
 
-		// EME-OAEP encoding with an empty label.
-		const std::vector<std::uint8_t> random = RandomBytes(hLen);
+		// EME-OAEP encoding with an empty label (RFC 3447 Section 7.1.1).
+		// 1. lHash = Hash(L) where L is the empty label.
+		const std::vector<std::uint8_t> random = RandomBytes(hLen); // seed
 		std::vector<std::uint8_t> labelHash(hLen);
 		Sha1(nullptr, 0, labelHash.data());
 
-		std::vector<std::uint8_t> maskedSeed(hLen);
-		Mgf1(plaintext, plaintextSize, maskedSeed.data(), hLen);
-		for (std::size_t index = 0; index < hLen; ++index)
-			maskedSeed[index] ^= random[index];
-
+		// 2. DB = lHash || PS || 0x01 || M
 		std::vector<std::uint8_t> db(k - hLen - 1U, 0);
 		std::memcpy(db.data(), labelHash.data(), hLen);
 		db[db.size() - 1U] = 0x01U;
 		std::memcpy(db.data() + db.size() - plaintextSize, plaintext, plaintextSize);
 
+		// 3. dbMask = MGF1(seed, k - hLen - 1)
 		std::vector<std::uint8_t> dbMask(k - hLen - 1U);
-		Mgf1(maskedSeed.data(), maskedSeed.size(), dbMask.data(), dbMask.size());
+		Mgf1(random.data(), random.size(), dbMask.data(), dbMask.size());
+
+		// 4. maskedDB = DB XOR dbMask
 		for (std::size_t index = 0; index < dbMask.size(); ++index)
 			db[index] ^= dbMask[index];
 
+		// 5. seedMask = MGF1(maskedDB, hLen)
 		std::vector<std::uint8_t> seedMask(hLen);
 		Mgf1(db.data(), db.size(), seedMask.data(), hLen);
-		for (std::size_t index = 0; index < hLen; ++index)
-			seedMask[index] ^= maskedSeed[index];
 
+		// 6. maskedSeed = seed XOR seedMask
+		std::vector<std::uint8_t> maskedSeed(hLen);
+		for (std::size_t index = 0; index < hLen; ++index)
+			maskedSeed[index] = random[index] ^ seedMask[index];
+
+		// 7. EM = 0x00 || maskedSeed || maskedDB
 		std::vector<std::uint8_t> encoded(k, 0);
 		encoded[0] = 0x00U;
-		std::memcpy(encoded.data() + 1, seedMask.data(), hLen);
+		std::memcpy(encoded.data() + 1, maskedSeed.data(), hLen);
 		std::memcpy(encoded.data() + 1 + hLen, db.data(), db.size());
 
 		const BigUint modulus = FromBytes(modulusBytes.data(), modulusBytes.size());
