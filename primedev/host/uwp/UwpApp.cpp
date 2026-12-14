@@ -1281,6 +1281,7 @@ namespace
 			northstar::uwp::WriteStartupTrace("Graphics: D3D11 launcher swapchain ready");
 			SyncLauncherState();
 			CoreDispatcher dispatcher = window.Dispatcher();
+			m_dispatcher = dispatcher;
 			bool firstFrame = true;
 			ULONGLONG nextMemorySample = GetTickCount64() + 1000;
 			while (!m_quit)
