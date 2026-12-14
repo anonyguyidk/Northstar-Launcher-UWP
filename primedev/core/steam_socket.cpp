@@ -62,23 +62,36 @@ namespace NS::Steam
 				return sehResult == 0;
 			}
 
-			std::size_t Read(std::uint8_t* buffer, std::size_t size) override
+			std::size_t Read(std::uint8_t* buffer, std::size_t size, std::uint32_t timeoutMs) override
 			{
 				if (!m_socket || size == 0)
 					return 0;
 				try
 				{
 					winrt::Windows::Storage::Streams::DataReader reader(m_socket.InputStream());
-					const std::uint32_t bytesLoaded = reader.LoadAsync(static_cast<std::uint32_t>(size)).get();
+					// Apply timeout if specified
+					if (timeoutMs > 0)
+					{
+						auto loadOp = reader.LoadAsync(static_cast<std::uint32_t>(size));
+						const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+						while (loadOp.Status() == winrt::Windows::Foundation::AsyncStatus::Started &&
+						       std::chrono::steady_clock::now() < deadline)
+						{
+							std::this_thread::sleep_for(std::chrono::milliseconds(10));
+						}
+						if (loadOp.Status() == winrt::Windows::Foundation::AsyncStatus::Started)
+						{
+							loadOp.Cancel();
+							return 0; // timeout
+						}
+					}
+					const std::uint32_t bytesLoaded = timeoutMs > 0
+						? reader.LoadAsync(static_cast<std::uint32_t>(size)).get()
+						: reader.LoadAsync(static_cast<std::uint32_t>(size)).get();
 					if (bytesLoaded == 0)
 						return 0;
-					// ReadBytes takes an array_view as output buffer, returns void
-					// The bytes loaded is the count we asked for (or available)
 					winrt::array_view<std::uint8_t> dataView(buffer, bytesLoaded);
 					reader.ReadBytes(dataView);
-					// The DataReader owns its input stream by default and closes it
-					// when the reader is destroyed. Detach it so reading a frame does
-					// not close the socket underneath the connection.
 					reader.DetachStream();
 					return static_cast<std::size_t>(bytesLoaded);
 				}
