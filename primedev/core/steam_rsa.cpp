@@ -83,7 +83,9 @@ static bool ParseSubjectPublicKeyInfo(
 }
 
 #if defined(_WIN32)
-#include <ntstatus.h>
+// On Windows/UWP, include windows.h first to get winnt.h (STATUS_SUCCESS)
+// before bcrypt.h, avoiding macro redefinitions and C++ 'override' keyword conflicts.
+#include <windows.h>
 #include <bcrypt.h>
 
 // BCrypt-based RSA-OAEP-SHA1 encryption for Windows/UWP.
