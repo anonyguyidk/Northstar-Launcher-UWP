@@ -326,6 +326,7 @@ namespace
 						NS::Depot::kTitanfall2CoreDepotId,
 						m_steamCredentials.authTicket,
 						m_steamCredentials.depotKey,
+						m_steamCredentials.accountName,
 						{},
 						{});
 					m_depotReady = !error.has_value();
@@ -755,53 +756,70 @@ namespace
 			northstar::uwp::StartLanTokenPortal(
 				[this](const northstar::uwp::PortalSubmission& submission) -> bool
 				{
-					// This runs on the portal thread. Save to PasswordVault and refresh UI.
-					try
-					{
-						northstar::uwp::Credential eaCred;
-						eaCred.remid = submission.eaRemid;
-						eaCred.sid = submission.eaSid;
-						eaCred.bearer_token = submission.eaBearer;
-						m_credentialStore.SaveEaCredential(eaCred);
-
-						northstar::uwp::SteamCredentials steamCred;
-						steamCred.authTicket = submission.steamTicket;
-						steamCred.depotKey = submission.steamDepotKey;
-						m_credentialStore.SaveSteamCredentials(steamCred);
-						if (submission.clearLogsBearerToken)
-						{
-							m_credentialStore.SaveLogsBearerToken({});
-							m_logUploadSettings.bearerToken.clear();
-						}
-						else if (!submission.logsBearerToken.empty())
-						{
-							m_credentialStore.SaveLogsBearerToken(submission.logsBearerToken);
-							m_logUploadSettings.bearerToken = submission.logsBearerToken;
-						}
-						if (submission.webhookUrl != m_logUploadSettings.webhookUrl)
-						{
-							if (!northstar::uwp::IsValidHttpsWebhookUrl(submission.webhookUrl))
-								return false;
-							auto logSettings = m_logUploadSettings;
-							logSettings.webhookUrl = submission.webhookUrl;
-							m_credentialStore.SaveLogUploadSettings(logSettings);
-							m_logUploadSettings.webhookUrl = submission.webhookUrl;
-						}
-
-						// Update in-memory copies
-						m_eaCredential = eaCred;
-						m_steamCredentials = steamCred;
-
-						m_portalSaveCompleted.store(true);
-						northstar::uwp::WriteStartupTrace("Portal: credentials and log settings saved via LAN [redacted]");
-						northstar::uwp::StartBackgroundLogUpload(m_logUploadSettings);
-						return true;
-					}
-					catch (...)
-					{
-						northstar::uwp::WriteStartupTrace("Portal: credential save failed");
+					// This runs on the portal thread. Marshal credential updates to UI thread.
+					if (!m_dispatcher)
 						return false;
-					}
+					
+					std::promise<bool> promise;
+					auto future = promise.get_future();
+					
+					m_dispatcher.RunAsync(
+						winrt::Windows::UI::Core::CoreDispatcherPriority::Normal,
+						[this, submission, &promise]()
+						{
+							try
+							{
+								northstar::uwp::Credential eaCred;
+								eaCred.remid = submission.eaRemid;
+								eaCred.sid = submission.eaSid;
+								eaCred.bearer_token = submission.eaBearer;
+								m_credentialStore.SaveEaCredential(eaCred);
+
+								northstar::uwp::SteamCredentials steamCred;
+								steamCred.authTicket = submission.steamTicket;
+								steamCred.depotKey = submission.steamDepotKey;
+								steamCred.accountName = submission.steamUsername;
+								m_credentialStore.SaveSteamCredentials(steamCred);
+								if (submission.clearLogsBearerToken)
+								{
+									m_credentialStore.SaveLogsBearerToken({});
+									m_logUploadSettings.bearerToken.clear();
+								}
+								else if (!submission.logsBearerToken.empty())
+								{
+									m_credentialStore.SaveLogsBearerToken(submission.logsBearerToken);
+									m_logUploadSettings.bearerToken = submission.logsBearerToken;
+								}
+								if (submission.webhookUrl != m_logUploadSettings.webhookUrl)
+								{
+									if (!northstar::uwp::IsValidHttpsWebhookUrl(submission.webhookUrl))
+									{
+										promise.set_value(false);
+										return;
+									}
+									auto logSettings = m_logUploadSettings;
+									logSettings.webhookUrl = submission.webhookUrl;
+									m_credentialStore.SaveLogUploadSettings(logSettings);
+									m_logUploadSettings.webhookUrl = submission.webhookUrl;
+								}
+
+								// Update in-memory copies
+								m_eaCredential = eaCred;
+								m_steamCredentials = steamCred;
+
+								m_portalSaveCompleted.store(true);
+								northstar::uwp::WriteStartupTrace("Portal: credentials and log settings saved via LAN [redacted]");
+								northstar::uwp::StartBackgroundLogUpload(m_logUploadSettings);
+								promise.set_value(true);
+							}
+							catch (...)
+							{
+								northstar::uwp::WriteStartupTrace("Portal: credential save failed");
+								promise.set_value(false);
+							}
+						});
+					
+					return future.get();
 				},
 				!m_logUploadSettings.bearerToken.empty(),
 				m_logUploadSettings.webhookUrl);
@@ -1425,8 +1443,17 @@ namespace
 				{
 					if (!args.Visible())
 					{
-						if (m_depotDownloader && m_depotDownloader->GetProgress().state == NS::Depot::AcquisitionState::Downloading)
-							m_depotDownloader->Pause();
+						if (m_depotDownloader)
+						{
+							auto state = m_depotDownloader->GetProgress().state;
+							if (state == NS::Depot::AcquisitionState::Downloading ||
+							    state == NS::Depot::AcquisitionState::FetchingManifest ||
+							    state == NS::Depot::AcquisitionState::ValidatingDiskSpace ||
+							    state == NS::Depot::AcquisitionState::VerifyingIntegrity)
+							{
+								m_depotDownloader->Pause();
+							}
+						}
 						northstar::uwp::StopLanTokenPortal();
 						m_portalActive = false;
 						m_ui.SetPortal(false, {}, {});
@@ -1443,6 +1470,7 @@ namespace
 
 		northstar::uwp::FramePresenter m_presenter;
 		CoreWindow m_window {nullptr};
+		CoreDispatcher m_dispatcher {nullptr};
 		MouseDevice m_mouseDevice {nullptr};
 		northstar::uwp::MouseInput m_mouseInput;
 		northstar::uwp::LauncherUiModel m_ui;

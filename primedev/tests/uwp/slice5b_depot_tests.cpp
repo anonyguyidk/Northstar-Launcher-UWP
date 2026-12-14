@@ -486,6 +486,7 @@ int main()
 			kTitanfall2CoreDepotId,
 			"FAKE_STEAM_AUTH_TICKET_12345678901234567890",
 			"FAKE_DEPOT_KEY_12345678901234567890",
+			"", // steamAccountName
 			[](const DownloadProgress&) {},
 			[](AcquisitionState, std::string_view) {});
 
@@ -505,6 +506,7 @@ int main()
 			kTitanfall2CoreDepotId,
 			"FAKE_STEAM_AUTH_TICKET",
 			"FAKE_DEPOT_KEY",
+			"", // steamAccountName
 			[](const DownloadProgress&) {},
 			[](AcquisitionState, std::string_view) {});
 
@@ -522,6 +524,7 @@ int main()
 			999999, // Invalid DepotID
 			"FAKE_STEAM_AUTH_TICKET",
 			"FAKE_DEPOT_KEY",
+			"", // steamAccountName
 			[](const DownloadProgress&) {},
 			[](AcquisitionState, std::string_view) {});
 
@@ -539,6 +542,7 @@ int main()
 			kTitanfall2CoreDepotId,
 			"FAKE_STEAM_AUTH_TICKET",
 			"FAKE_DEPOT_KEY",
+			"", // steamAccountName
 			[](const DownloadProgress&) {},
 			[](AcquisitionState, std::string_view) {});
 		ASSERT(!err.has_value());
@@ -560,6 +564,7 @@ int main()
 			kTitanfall2CoreDepotId,
 			"TICKET",
 			"KEY",
+			"", // steamAccountName
 			[](const DownloadProgress&) {},
 			[](AcquisitionState, std::string_view) {});
 		ASSERT(!err.has_value());
@@ -584,6 +589,7 @@ int main()
 			kTitanfall2CoreDepotId,
 			"TICKET",
 			"KEY",
+			"", // steamAccountName
 			[](const DownloadProgress&) {},
 			[&](AcquisitionState state, std::string_view)
 			{
@@ -638,6 +644,7 @@ int main()
 			kTitanfall2CoreDepotId,
 			"TICKET",
 			"KEY",
+			"", // steamAccountName
 			[](const DownloadProgress&) {},
 			[](AcquisitionState, std::string_view) {});
 		ASSERT(!err.has_value());
@@ -658,6 +665,7 @@ int main()
 			kTitanfall2CoreDepotId,
 			"TICKET",
 			"KEY",
+			"", // steamAccountName
 			[](const DownloadProgress&) {},
 			[](AcquisitionState, std::string_view) {});
 		ASSERT(!err.has_value());
@@ -684,6 +692,7 @@ int main()
 			kTitanfall2CoreDepotId,
 			"TICKET",
 			"KEY",
+			"", // steamAccountName
 			[](const DownloadProgress&) {},
 			[](AcquisitionState, std::string_view) {});
 		ASSERT(!err.has_value());
@@ -887,6 +896,7 @@ int main()
 			kTitanfall2CoreDepotId,
 			"TICKET",
 			"KEY",
+			"", // steamAccountName
 			[&](const DownloadProgress& p)
 			{
 				++progressCalls;

@@ -42,8 +42,16 @@ namespace NS::Steam
 
 					if (response.success)
 					{
-						const auto body = result.Content().ReadAsStringAsync().get();
-						response.body = winrt::to_string(body);
+						// Use ReadAsBufferAsync to safely handle binary content
+						// (ReadAsStringAsync may corrupt non-UTF8 binary data)
+						const auto buffer = result.Content().ReadAsBufferAsync().get();
+						if (buffer && buffer.Length() > 0)
+						{
+							auto dataReader = winrt::Windows::Storage::Streams::DataReader::FromBuffer(buffer);
+							std::vector<std::uint8_t> bytes(buffer.Length());
+							dataReader.ReadBytes(bytes);
+							response.body.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+						}
 					}
 					else
 					{

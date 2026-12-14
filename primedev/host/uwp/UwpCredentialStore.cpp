@@ -64,7 +64,7 @@ namespace northstar::uwp
 
 	SteamCredentials CredentialStore::LoadSteamCredentials()
 	{
-		return {ReadSecret(kSteamResource, L"ticket"), ReadSecret(kSteamResource, L"depot-key")};
+		return {ReadSecret(kSteamResource, L"ticket"), ReadSecret(kSteamResource, L"depot-key"), ReadSecret(kSteamResource, L"account-name")};
 	}
 
 	void CredentialStore::SaveEaCredential(Credential const& credential)
@@ -78,6 +78,7 @@ namespace northstar::uwp
 	{
 		WriteSecret(kSteamResource, L"ticket", credentials.authTicket);
 		WriteSecret(kSteamResource, L"depot-key", credentials.depotKey);
+		WriteSecret(kSteamResource, L"account-name", credentials.accountName);
 	}
 
 	std::optional<StorageSelection> CredentialStore::LoadStorageSelection()

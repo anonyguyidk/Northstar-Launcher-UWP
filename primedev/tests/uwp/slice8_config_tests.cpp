@@ -56,10 +56,10 @@ int main()
 	TEST("Steam ticket is required and depot key is optional")
 	{
 		ASSERT(ClassifySteamCredentials({}) == SteamReadiness::Missing);
-		ASSERT(ClassifySteamCredentials({"", "OPTIONAL_KEY"}) == SteamReadiness::Invalid);
-		ASSERT(ClassifySteamCredentials({"TICKET", ""}) == SteamReadiness::Ready);
-		ASSERT(ClassifySteamCredentials({"TICKET", "KEY"}) == SteamReadiness::Ready);
-		ASSERT(ClassifySteamCredentials({"BAD TICKET", ""}) == SteamReadiness::Invalid);
+		ASSERT(ClassifySteamCredentials({"", "OPTIONAL_KEY", ""}) == SteamReadiness::Invalid);
+		ASSERT(ClassifySteamCredentials({"TICKET", "", ""}) == SteamReadiness::Ready);
+		ASSERT(ClassifySteamCredentials({"TICKET", "KEY", ""}) == SteamReadiness::Ready);
+		ASSERT(ClassifySteamCredentials({"BAD TICKET", "", ""}) == SteamReadiness::Invalid);
 	}
 	END_TEST();
 

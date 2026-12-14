@@ -222,14 +222,28 @@ namespace NS::Steam
 				return true;
 			}
 
-			std::size_t Read(std::uint8_t* buffer, std::size_t size) override
+			std::size_t Read(std::uint8_t* buffer, std::size_t size, std::uint32_t timeoutMs) override
 			{
 				if (m_socket < 0 || size == 0)
 					return 0;
-				const ssize_t read = ::recv(m_socket, reinterpret_cast<char*>(buffer), size, 0);
-				if (read <= 0)
-					return 0;
-				return static_cast<std::size_t>(read);
+			
+			if (timeoutMs > 0)
+			{
+				fd_set readSet;
+				FD_ZERO(&readSet);
+				FD_SET(m_socket, &readSet);
+				timeval tv;
+				tv.tv_sec = timeoutMs / 1000;
+				tv.tv_usec = (timeoutMs % 1000) * 1000;
+				const int selectResult = ::select(m_socket + 1, &readSet, nullptr, nullptr, &tv);
+				if (selectResult <= 0)
+					return 0; // timeout or error
+			}
+			
+			const ssize_t read = ::recv(m_socket, reinterpret_cast<char*>(buffer), size, 0);
+			if (read <= 0)
+				return 0;
+			return static_cast<std::size_t>(read);
 			}
 
 			bool Write(const std::uint8_t* buffer, std::size_t size) override

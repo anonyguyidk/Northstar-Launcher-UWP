@@ -54,8 +54,6 @@
     <!-- FolderPicker grants persist through FutureAccessList. Direct
          DevelopmentFiles/USB scanning uses the same Cemu-UWP brokered-access model. -->
     <rescap:Capability Name="broadFileSystemAccess" />
-    <DeviceCapability Name="microphone" />
-    <DeviceCapability Name="webcam" />
   </Capabilities>
 
 </Package>

@@ -155,8 +155,9 @@ namespace
 		std::vector<std::uint8_t> written;
 		bool closed = false;
 
-		std::size_t Read(std::uint8_t* buffer, std::size_t size) override
+		std::size_t Read(std::uint8_t* buffer, std::size_t size, std::uint32_t timeoutMs) override
 		{
+			(void)timeoutMs;
 			if (reads.empty())
 				return 0;
 			std::vector<std::uint8_t>& next = reads.front();
@@ -947,7 +948,7 @@ bool test_test_steamcmclient_writes_a_fixed_channel_encrypt_response()
 			: m_target(std::move(target))
 		{
 		}
-		std::size_t Read(std::uint8_t* buffer, std::size_t size) override { return m_target->Read(buffer, size); }
+		std::size_t Read(std::uint8_t* buffer, std::size_t size, std::uint32_t timeoutMs) override { return m_target->Read(buffer, size, timeoutMs); }
 		bool Write(const std::uint8_t* buffer, std::size_t size) override { return m_target->Write(buffer, size); }
 		void Close() override { m_target->closed = true; }
 
@@ -1274,6 +1275,7 @@ namespace
 			1237971,
 			"test-ticket",
 			"test-key",
+			"", // steamAccountName
 
 			[](const DownloadProgress&) {},
 
@@ -1335,6 +1337,7 @@ namespace
 			1237971,
 			"test-ticket",
 			"test-key",
+			"", // steamAccountName
 
 			[](const DownloadProgress&) {},
 
@@ -1469,6 +1472,7 @@ namespace
 			1237971,
 			"test-ticket",
 			"test-key",
+			"", // steamAccountName
 
 			[](const DownloadProgress&) {},
 
@@ -2067,7 +2071,7 @@ bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
 				: m_target(std::move(target))
 			{
 			}
-			std::size_t Read(std::uint8_t* buffer, std::size_t size) override { return m_target->Read(buffer, size); }
+			std::size_t Read(std::uint8_t* buffer, std::size_t size, std::uint32_t timeoutMs) override { return m_target->Read(buffer, size, timeoutMs); }
 			bool Write(const std::uint8_t* buffer, std::size_t size) override { return m_target->Write(buffer, size); }
 			void Close() override { m_target->closed = true; }
 

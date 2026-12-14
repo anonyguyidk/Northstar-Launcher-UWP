@@ -91,6 +91,7 @@ namespace NS::Depot
 			uint32_t depotId,
 			std::string_view steamAuthTicket, // Will be redacted in all logs
 			std::string_view depotDecryptionKey, // Will be redacted in all logs
+			std::string_view steamAccountName, // Steam account name for CM logon
 			const ProgressCallback& progressCb,
 			const CompletionCallback& completionCb) = 0;
 

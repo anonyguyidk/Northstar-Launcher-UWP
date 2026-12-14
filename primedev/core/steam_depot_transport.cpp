@@ -122,6 +122,7 @@ namespace NS::Steam
 	struct DepotTransport::Impl
 	{
 		std::atomic<bool> cancelled {false};
+		std::atomic<bool> paused {false};
 		mutable std::mutex progressMutex;
 		DepotTransportProgress progress;
 		TransportProgressCallback progressCallback;
@@ -173,6 +174,21 @@ namespace NS::Steam
 	bool DepotTransport::IsCancelled() const
 	{
 		return m_impl->cancelled.load();
+	}
+
+	void DepotTransport::Pause()
+	{
+		m_impl->paused.store(true);
+	}
+
+	void DepotTransport::Resume()
+	{
+		m_impl->paused.store(false);
+	}
+
+	bool DepotTransport::IsPaused() const
+	{
+		return m_impl->paused.load();
 	}
 
 	bool DepotTransport::Run(const DepotTransportConfig& config, DepotTransportResult& result, std::string* error)
@@ -449,11 +465,23 @@ namespace NS::Steam
 		}
 		m_impl->ReportProgress();
 
-		// The chunk cache holds the transformed chunks. It is bounded by the
-		// in-flight cap so the download never exceeds the Game Mode memory
-		// budget.
-		std::mutex chunkMutex;
-		std::map<std::string, std::vector<std::uint8_t>> chunkCache;
+		// Spool chunks to temporary files to avoid unbounded memory usage.
+		// Each transformed chunk is written to a file named by its SHA256 hash.
+		// This keeps memory usage bounded regardless of depot size.
+		std::filesystem::path chunkSpoolDir = std::filesystem::path(config.targetDirectory) / ".northstar_chunks";
+		std::error_code fsError;
+		std::filesystem::create_directories(chunkSpoolDir, fsError);
+		if (fsError)
+		{
+			if (error)
+				*error = "Failed to create chunk spool directory";
+			return false;
+		}
+
+		auto chunkPath = [&](const std::string& key) -> std::filesystem::path
+		{
+			return chunkSpoolDir / (key + ".chunk");
+		};
 
 		const std::uint32_t workerCount = std::max<std::uint32_t>(1, std::min<std::uint32_t>(config.maxWorkers, kMaxTransportWorkers));
 		std::atomic<std::size_t> nextChunk {0};
@@ -461,36 +489,57 @@ namespace NS::Steam
 		std::mutex errorMutex;
 		std::string workerError;
 
-		auto downloadChunk = [&](const ManifestChunk& chunk)
+		auto downloadChunk = [&](const ManifestChunk& chunk) -> bool
 		{
 			const std::string key = ToHexString(chunk.sha);
-			{
-				std::lock_guard<std::mutex> lock(chunkMutex);
-				if (chunkCache.find(key) != chunkCache.end())
-					return true;
-			}
+			const std::filesystem::path chunkFile = chunkPath(key);
+
+			// Check if chunk already exists on disk
+			if (std::filesystem::exists(chunkFile, fsError) && !fsError)
+				return true;
 
 			std::vector<std::uint8_t> encrypted;
-			if (!cdn.DownloadChunk(chunk.sha.data(), chunk.sha.size(), encrypted, &workerError))
-				return false;
-
-			TransformedChunk transformed;
-			if (!ChunkTransformer::Transform(
-					encrypted.data(),
-					encrypted.size(),
-					depotKey.data(),
-					depotKey.size(),
-					chunk.uncompressedSize,
-					chunk.checksum,
-					true,
-					transformed,
-					&workerError))
 			{
-				return false;
+				std::lock_guard<std::mutex> lock(errorMutex);
+				if (!cdn.DownloadChunk(chunk.sha.data(), chunk.sha.size(), encrypted, &workerError))
+					return false;
 			}
 
-			std::lock_guard<std::mutex> lock(chunkMutex);
-			chunkCache.emplace(key, std::move(transformed.data));
+			TransformedChunk transformed;
+			{
+				std::lock_guard<std::mutex> lock(errorMutex);
+				if (!ChunkTransformer::Transform(
+						encrypted.data(),
+						encrypted.size(),
+						depotKey.data(),
+						depotKey.size(),
+						chunk.uncompressedSize,
+						chunk.checksum,
+						true,
+						transformed,
+						&workerError))
+				{
+					return false;
+				}
+			}
+
+			// Write transformed chunk to temp file atomically
+			std::filesystem::path tempFile = chunkFile;
+			tempFile += ".tmp";
+			{
+				std::ofstream out(tempFile, std::ios::binary | std::ios::trunc);
+				if (!out || !out.write(reinterpret_cast<const char*>(transformed.data.data()), static_cast<std::streamsize>(transformed.data.size())).flush())
+				{
+					std::filesystem::remove(tempFile, fsError);
+					return false;
+				}
+			}
+			std::filesystem::rename(tempFile, chunkFile, fsError);
+			if (fsError)
+			{
+				std::filesystem::remove(tempFile, fsError);
+				return false;
+			}
 			return true;
 		};
 
@@ -499,6 +548,13 @@ namespace NS::Steam
 		{
 			while (!failed.load() && !m_impl->cancelled.load())
 			{
+				// Check for pause - wait with short sleeps
+				while (m_impl->paused.load() && !failed.load() && !m_impl->cancelled.load())
+				{
+					std::this_thread::sleep_for(std::chrono::milliseconds(100));
+				}
+				if (failed.load() || m_impl->cancelled.load())
+					break;
 				const std::size_t index = nextChunk.fetch_add(1);
 				if (index >= totalChunks)
 					break;

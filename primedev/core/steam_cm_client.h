@@ -24,9 +24,10 @@ namespace NS::Steam
 	public:
 		virtual ~IByteStream() = default;
 
-		// Reads up to `size` bytes. Returns the number of bytes read; 0 means
-		// the peer closed the connection.
-		virtual std::size_t Read(std::uint8_t* buffer, std::size_t size) = 0;
+		// Reads up to `size` bytes with the given timeout. Returns the number
+		// of bytes read; 0 means the peer closed the connection or timeout.
+		// timeoutMs = 0 means no timeout (blocking).
+		virtual std::size_t Read(std::uint8_t* buffer, std::size_t size, std::uint32_t timeoutMs) = 0;
 
 		// Writes exactly `size` bytes. Returns false on failure.
 		virtual bool Write(const std::uint8_t* buffer, std::size_t size) = 0;

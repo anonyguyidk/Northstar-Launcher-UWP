@@ -198,21 +198,24 @@ namespace NS::Steam
 			}
 
 			std::vector<std::uint8_t> wire;
-			wire.reserve(payload.size() + 8);
-			AppendUint32(wire, static_cast<std::uint32_t>(payload.size()));
-			AppendUint32(wire, kVt01Magic);
+			wire.reserve(payload.size() + 8 + (encrypted ? 16 : 0));
+			std::vector<std::uint8_t> wirePayload;
 
 			if (encrypted)
 			{
 				std::vector<std::uint8_t> encryptedPayload;
 				if (!cipher.Encrypt(payload.data(), payload.size(), encryptedPayload, error))
 					return false;
-				wire.insert(wire.end(), encryptedPayload.begin(), encryptedPayload.end());
+				wirePayload = std::move(encryptedPayload);
 			}
 			else
 			{
-				wire.insert(wire.end(), payload.begin(), payload.end());
+				wirePayload = payload;
 			}
+
+			AppendUint32(wire, static_cast<std::uint32_t>(wirePayload.size()));
+			AppendUint32(wire, kVt01Magic);
+			wire.insert(wire.end(), wirePayload.begin(), wirePayload.end());
 
 			if (!stream->Write(wire.data(), wire.size()))
 			{
@@ -269,13 +272,14 @@ namespace NS::Steam
 		bool ReadExact(std::uint8_t* buffer, std::size_t size, std::string* error)
 		{
 			std::size_t offset = 0;
+			const std::uint32_t readTimeoutMs = config.timeoutMs > 0 ? 5000 : 0; // 5s per read chunk
 			while (offset < size)
 			{
-				const std::size_t read = stream->Read(buffer + offset, size - offset);
+				const std::size_t read = stream->Read(buffer + offset, size - offset, readTimeoutMs);
 				if (read == 0)
 				{
 					if (error)
-						*error = "Steam CM connection closed while reading";
+						*error = "Steam CM connection closed or timed out while reading";
 					return false;
 				}
 				offset += read;
@@ -297,7 +301,7 @@ namespace NS::Steam
 					pending.pop_front();
 					if (candidate.msgType != expectedMsgType)
 						continue;
-					if (matchJobId && candidate.jobIdSource != expectedJobId)
+					if (matchJobId && candidate.jobIdTarget != expectedJobId)
 						continue;
 					result = std::move(candidate);
 					return true;
@@ -331,7 +335,7 @@ namespace NS::Steam
 
 				for (SteamEnvelope& message : messages)
 				{
-					if (message.msgType == expectedMsgType && (!matchJobId || message.jobIdSource == expectedJobId))
+					if (message.msgType == expectedMsgType && (!matchJobId || message.jobIdTarget == expectedJobId))
 					{
 						result = std::move(message);
 						return true;
@@ -342,6 +346,7 @@ namespace NS::Steam
 		}
 
 		// Builds a protobuf-framed client message.
+		// The 0x80000000 flag indicates a protobuf-framed message (post-handshake).
 		std::vector<std::uint8_t> BuildMessage(
 			std::uint32_t msgType,
 			const std::vector<std::uint8_t>& body,
@@ -362,7 +367,8 @@ namespace NS::Steam
 				headerWriter.WriteFixed64(11, jobIdTarget);
 
 			std::vector<std::uint8_t> message;
-			AppendUint32(message, msgType);
+			// Set protobuf flag (0x80000000) on message type for post-handshake messages
+			AppendUint32(message, msgType | 0x80000000u);
 			AppendUint32(message, static_cast<std::uint32_t>(header.size()));
 			message.insert(message.end(), header.begin(), header.end());
 			message.insert(message.end(), body.begin(), body.end());

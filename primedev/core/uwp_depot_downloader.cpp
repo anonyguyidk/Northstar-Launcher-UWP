@@ -436,6 +436,7 @@ namespace NS::Depot
 			uint32_t depotId,
 			std::string_view steamAuthTicket,
 			std::string_view depotDecryptionKey,
+			std::string_view steamAccountName,
 			const ProgressCallback& progressCb,
 			const CompletionCallback& completionCb) override
 		{
@@ -447,6 +448,7 @@ namespace NS::Depot
 			m_depotId = depotId;
 			m_steamAuthTicketRedacted = RedactSteamAuthTicket(steamAuthTicket);
 			m_depotKeyRedacted = RedactDepotKey(depotDecryptionKey);
+			m_steamAccountName = std::string(steamAccountName);
 			m_progressCb = progressCb;
 			m_completionCb = completionCb;
 			m_progress.state = AcquisitionState::Idle;
@@ -491,6 +493,8 @@ namespace NS::Depot
 			{
 				return "Not in Downloading state";
 			}
+			if (m_transport)
+				m_transport->Pause();
 			m_progress.state = AcquisitionState::Paused;
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 			if (m_progressCb)
@@ -595,6 +599,7 @@ namespace NS::Depot
 		uint32_t m_depotId = 0;
 		std::string m_steamAuthTicketRedacted;
 		std::string m_depotKeyRedacted;
+		std::string m_steamAccountName;
 		uint32_t m_maxWorkers = kMaxConcurrentWorkers;
 		uint64_t m_chunkSize = kDefaultChunkSize;
 		bool m_hasManifest = false;
@@ -622,6 +627,7 @@ namespace NS::Depot
 			uint32_t depotId,
 			std::string_view steamAuthTicket,
 			std::string_view depotDecryptionKey,
+			std::string_view steamAccountName,
 			const ProgressCallback& progressCb,
 			const CompletionCallback& completionCb) override
 		{
@@ -633,6 +639,7 @@ namespace NS::Depot
 			m_depotId = depotId;
 			m_steamAuthTicketRedacted = RedactSteamAuthTicket(steamAuthTicket);
 			m_depotKeyRedacted = RedactDepotKey(depotDecryptionKey);
+			m_steamAccountName = std::string(steamAccountName);
 			// The raw refresh token is required for the CM logon. It is kept
 			// in memory only and is never written to disk or logged.
 			m_refreshToken.assign(steamAuthTicket);
@@ -707,6 +714,8 @@ namespace NS::Depot
 				return "Not in Downloading state";
 			}
 			m_pauseRequested.store(true);
+			if (m_transport)
+				m_transport->Pause();
 			m_progress.state = AcquisitionState::Paused;
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 			if (m_progressCb)
@@ -822,6 +831,7 @@ namespace NS::Depot
 		uint32_t m_depotId = 0;
 		std::string m_steamAuthTicketRedacted;
 		std::string m_depotKeyRedacted;
+		std::string m_steamAccountName;
 		// The raw refresh token / depot key used by the transport. These are
 		// held in memory only; they are never logged and never persisted.
 		std::string m_refreshToken;
@@ -849,6 +859,7 @@ namespace NS::Depot
 			NS::Steam::DepotTransportConfig config;
 			config.appId = m_appId;
 			config.depotId = m_depotId;
+			config.accountName = m_steamAccountName;
 			config.refreshToken = m_refreshToken;
 			config.depotKeyHex = m_depotKeyHex;
 			config.targetDirectory = m_storageRoot.string();
@@ -886,6 +897,13 @@ namespace NS::Depot
 					if (progressCb)
 						progressCb(m_progress);
 				});
+
+			// If resuming from pause, tell the transport to resume
+			if (m_pauseRequested.load())
+			{
+				m_transport->Resume();
+				m_pauseRequested.store(false);
+			}
 
 			m_workerThread = std::thread(
 				[this, config = std::move(config), progressCb, completionCb]()
@@ -1125,6 +1143,7 @@ namespace NS::Depot
 			uint32_t depotId,
 			std::string_view steamAuthTicket,
 			std::string_view depotDecryptionKey,
+			std::string_view steamAccountName,
 			const ProgressCallback& progressCb,
 			const CompletionCallback& completionCb) override
 		{
@@ -1136,6 +1155,7 @@ namespace NS::Depot
 			m_depotId = depotId;
 			m_steamAuthTicketRedacted = RedactSteamAuthTicket(steamAuthTicket);
 			m_depotKeyRedacted = RedactDepotKey(depotDecryptionKey);
+			m_steamAccountName = std::string(steamAccountName);
 			m_refreshToken.assign(steamAuthTicket);
 			m_depotKeyHex.assign(depotDecryptionKey);
 			m_progressCb = progressCb;
@@ -1183,6 +1203,8 @@ namespace NS::Depot
 			if (m_progress.state != AcquisitionState::Downloading && m_progress.state != AcquisitionState::FetchingManifest)
 				return "Not in Downloading state";
 			m_pauseRequested.store(true);
+			if (m_transport)
+				m_transport->Pause();
 			m_progress.state = AcquisitionState::Paused;
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 			if (m_progressCb)
@@ -1282,6 +1304,7 @@ namespace NS::Depot
 		uint32_t m_depotId = 0;
 		std::string m_steamAuthTicketRedacted;
 		std::string m_depotKeyRedacted;
+		std::string m_steamAccountName;
 		std::string m_refreshToken;
 		std::string m_depotKeyHex;
 		uint32_t m_maxWorkers = kMaxConcurrentWorkers;
@@ -1305,6 +1328,7 @@ namespace NS::Depot
 			NS::Steam::DepotTransportConfig config;
 			config.appId = m_appId;
 			config.depotId = m_depotId;
+			config.accountName = m_steamAccountName;
 			config.refreshToken = m_refreshToken;
 			config.depotKeyHex = m_depotKeyHex;
 			config.targetDirectory = m_storageRoot.string();
@@ -1338,6 +1362,13 @@ namespace NS::Depot
 					if (progressCb)
 						progressCb(m_progress);
 				});
+
+			// If resuming from pause, tell the transport to resume
+			if (m_pauseRequested.load())
+			{
+				m_transport->Resume();
+				m_pauseRequested.store(false);
+			}
 
 			m_workerThread = std::thread(
 				[this, config = std::move(config), progressCb, completionCb]()

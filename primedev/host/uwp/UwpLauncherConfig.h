@@ -16,6 +16,7 @@ namespace northstar::uwp
 	{
 		std::string authTicket;
 		std::string depotKey;
+		std::string accountName; // Steam account name for CM logon
 	};
 
 	enum class SteamReadiness
@@ -98,7 +99,15 @@ namespace northstar::uwp
 
 	inline bool IsExternalStorageSelection(std::string_view candidate, std::string_view localStatePath)
 	{
-		return IsSafeStoragePath(candidate) && !WindowsPathEqualOrChild(candidate, localStatePath);
+		if (!IsSafeStoragePath(candidate))
+			return false;
+		if (WindowsPathEqualOrChild(candidate, localStatePath))
+			return false;
+		// Reject system drive (C:\) to prevent accidental system folder access
+		std::string normalized = NormalizeWindowsPath(candidate);
+		if (normalized.size() >= 3 && std::toupper(static_cast<unsigned char>(normalized[0])) == 'C' && normalized[1] == ':' && normalized[2] == '\\')
+			return false;
+		return true;
 	}
 
 	inline std::string DepotTargetFor(std::string_view selectedPath)

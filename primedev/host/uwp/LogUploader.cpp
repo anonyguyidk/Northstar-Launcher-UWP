@@ -30,6 +30,7 @@ namespace northstar::uwp
 		constexpr auto kPollInterval = 50ms;
 		constexpr std::size_t kMaxQueuedPayloadBytes = 16U * 1024U;
 		constexpr std::size_t kMaxUploadsPerRun = 4;
+		constexpr std::size_t kMaxQueuedFiles = 64; // Cap total queued diagnostics
 
 		struct DiagnosticState
 		{
@@ -89,6 +90,22 @@ namespace northstar::uwp
 				if (snapshot.breadcrumbs.size() > kMaxDiagnosticBreadcrumbs)
 					snapshot.breadcrumbs.resize(kMaxDiagnosticBreadcrumbs);
 				g_diagnostics.dirty = false;
+			}
+
+			// Check queue cap before adding
+			std::error_code error;
+			const auto directory = QueueDirectory();
+			if (std::filesystem::exists(directory, error) && !error)
+			{
+				std::size_t existingCount = 0;
+				for (const auto& entry : std::filesystem::directory_iterator(directory, error))
+				{
+					if (error) break;
+					if (entry.is_regular_file(error) && !error && entry.path().extension() == L".json")
+						++existingCount;
+				}
+				if (existingCount >= kMaxQueuedFiles)
+					return; // Drop new summary if queue is full
 			}
 
 			const auto now =
@@ -166,7 +183,7 @@ namespace northstar::uwp
 				// DNS, TLS, timeout, cancellation and AppContainer network errors
 				// are all non-fatal and leave the durable queue untouched.
 			}
-			co_return false;
+			co_return result.success;
 		}
 
 		winrt::fire_and_forget UploadPendingAsync(LogUploadSettings settings)

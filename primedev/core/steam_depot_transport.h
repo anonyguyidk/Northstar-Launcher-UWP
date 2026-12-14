@@ -86,6 +86,12 @@ namespace NS::Steam
 		void Cancel();
 		bool IsCancelled() const;
 
+		// Requests pause. The transport stops accepting new chunks at the
+		// next checkpoint (between chunks).
+		void Pause();
+		void Resume();
+		bool IsPaused() const;
+
 	private:
 		struct Impl;
 		std::unique_ptr<Impl> m_impl;
