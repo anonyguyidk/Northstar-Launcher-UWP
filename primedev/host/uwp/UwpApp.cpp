@@ -15,6 +15,8 @@
 #include <winrt/Windows.Storage.AccessCache.h>
 #include <winrt/Windows.UI.ViewManagement.Core.h>
 
+#include <future>
+
 #include "config/profile.h"
 
 #ifdef NORTHSTAR_UWP_STORAGE_APPCONTAINER
