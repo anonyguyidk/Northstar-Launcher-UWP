@@ -279,7 +279,7 @@ namespace
 		const std::vector<std::uint8_t> headerBytes = headerBytesOut;
 
 		std::vector<std::uint8_t> message;
-		const std::uint32_t raw = msgType;
+		const std::uint32_t raw = msgType | 0x80000000u; // protobuf mask
 		message.push_back(static_cast<std::uint8_t>(raw & 0xffu));
 		message.push_back(static_cast<std::uint8_t>((raw >> 8U) & 0xffu));
 		message.push_back(static_cast<std::uint8_t>((raw >> 16U) & 0xffu));
