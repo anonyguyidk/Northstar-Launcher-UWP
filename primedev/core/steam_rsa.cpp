@@ -83,10 +83,15 @@ static bool ParseSubjectPublicKeyInfo(
 }
 
 #if defined(_WIN32)
-// On Windows/UWP, include windows.h first to get winnt.h (STATUS_SUCCESS)
-// before bcrypt.h, avoiding macro redefinitions and C++ 'override' keyword conflicts.
+// On Windows/UWP, include windows.h first to get winnt.h before bcrypt.h,
+// avoiding macro redefinitions and C++ 'override' keyword conflicts.
+// STATUS_SUCCESS may not be exposed in UWP SDK; define if missing.
 #include <windows.h>
 #include <bcrypt.h>
+
+#ifndef STATUS_SUCCESS
+#define STATUS_SUCCESS ((NTSTATUS)0x00000000L)
+#endif
 
 // BCrypt-based RSA-OAEP-SHA1 encryption for Windows/UWP.
 // Uses the native CNG implementation which is known to be compatible with Steam CM.
