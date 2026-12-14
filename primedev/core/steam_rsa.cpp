@@ -322,7 +322,10 @@ namespace NS::Steam::Crypto
 		// 2. DB = lHash || PS || 0x01 || M
 		std::vector<std::uint8_t> db(k - hLen - 1U, 0);
 		std::memcpy(db.data(), labelHash.data(), hLen);
-		db[db.size() - 1U] = 0x01U;
+		// The 0x01 separator goes immediately before the message M.
+		// db.size() = k - hLen - 1. Message occupies the last plaintextSize bytes.
+		// So separator index = db.size() - plaintextSize - 1.
+		db[db.size() - plaintextSize - 1U] = 0x01U;
 		std::memcpy(db.data() + db.size() - plaintextSize, plaintext, plaintextSize);
 
 		// 3. dbMask = MGF1(seed, k - hLen - 1)

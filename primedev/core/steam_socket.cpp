@@ -69,7 +69,7 @@ namespace NS::Steam
 				try
 				{
 					winrt::Windows::Storage::Streams::DataReader reader(m_socket.InputStream());
-					// Apply timeout if specified
+					std::uint32_t bytesLoaded = 0;
 					if (timeoutMs > 0)
 					{
 						auto loadOp = reader.LoadAsync(static_cast<std::uint32_t>(size));
@@ -84,10 +84,14 @@ namespace NS::Steam
 							loadOp.Cancel();
 							return 0; // timeout
 						}
+						// loadOp completed; get the result
+						bytesLoaded = loadOp.get();
 					}
-					const std::uint32_t bytesLoaded = timeoutMs > 0
-						? reader.LoadAsync(static_cast<std::uint32_t>(size)).get()
-						: reader.LoadAsync(static_cast<std::uint32_t>(size)).get();
+					else
+					{
+						// No timeout: blocking wait
+						bytesLoaded = reader.LoadAsync(static_cast<std::uint32_t>(size)).get();
+					}
 					if (bytesLoaded == 0)
 						return 0;
 					winrt::array_view<std::uint8_t> dataView(buffer, bytesLoaded);
