@@ -422,7 +422,7 @@ namespace NS::Steam::Crypto
 		}
 
 		std::vector<std::uint8_t> modulusBytes;
-		std::vector<std::.uint8_t> exponentBytes;
+		std::vector<std::uint8_t> exponentBytes;
 		if (!ParseSubjectPublicKeyInfo(publicKeySpkiDer, publicKeySize, modulusBytes, exponentBytes))
 		{
 			if (error)
