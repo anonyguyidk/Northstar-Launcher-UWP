@@ -469,7 +469,6 @@ namespace NS::Steam
 		// Each transformed chunk is written to a file named by its SHA256 hash.
 		// This keeps memory usage bounded regardless of depot size.
 		std::filesystem::path chunkSpoolDir = std::filesystem::path(config.targetDirectory) / ".northstar_chunks";
-		std::error_code fsError;
 		std::filesystem::create_directories(chunkSpoolDir, fsError);
 		if (fsError)
 		{
@@ -604,7 +603,7 @@ namespace NS::Steam
 			return false;
 		}
 
-		// Write the files.
+		// Write the files by reading chunks from spool directory.
 		for (const ManifestFile& file : manifest.files)
 		{
 			if (m_impl->cancelled.load())
@@ -645,30 +644,49 @@ namespace NS::Steam
 			std::uint64_t written = 0;
 			for (const ManifestChunk& chunk : file.chunks)
 			{
-				std::vector<std::uint8_t> data;
-				{
-					std::lock_guard<std::mutex> lock(chunkMutex);
-					const auto it = chunkCache.find(ToHexString(chunk.sha));
-					if (it == chunkCache.end())
-					{
-						if (error)
-							*error = "A depot chunk was missing when writing the output file";
-						return false;
-					}
-					data = it->second;
-				}
+				const std::string key = ToHexString(chunk.sha);
+				const std::filesystem::path chunkFile = chunkPath(key);
 
-				output.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
-				if (!output)
+				if (!std::filesystem::exists(chunkFile, fsError) || fsError)
 				{
 					if (error)
-						*error = "Failed to write a depot output file";
+						*error = "Missing chunk " + key + " for file " + relativePath;
 					return false;
 				}
-				written += data.size();
 
-				std::lock_guard<std::mutex> lock(m_impl->progressMutex);
-				m_impl->progress.bytesDownloaded += data.size();
+				std::ifstream chunkInput(chunkFile, std::ios::binary);
+				if (!chunkInput)
+				{
+					if (error)
+						*error = "Failed to open chunk " + key + " for file " + relativePath;
+					return false;
+				}
+
+				// Stream chunk data directly to output file
+				constexpr std::size_t kCopyBufferSize = 64 * 1024;
+				std::vector<char> copyBuffer(kCopyBufferSize);
+				while (chunkInput)
+				{
+					chunkInput.read(copyBuffer.data(), static_cast<std::streamsize>(copyBuffer.size()));
+					std::streamsize bytesRead = chunkInput.gcount();
+					if (bytesRead > 0)
+					{
+						output.write(copyBuffer.data(), bytesRead);
+						if (!output)
+						{
+							if (error)
+								*error = "Failed to write chunk for " + relativePath;
+							return false;
+						}
+
+						{
+							std::lock_guard<std::mutex> lock(m_impl->progressMutex);
+							m_impl->progress.bytesDownloaded += static_cast<std::uint64_t>(bytesRead);
+						}
+						m_impl->ReportProgress();
+					}
+				}
+				written += chunk.uncompressedSize; // Track expected size
 			}
 			output.close();
 
