@@ -82,6 +82,7 @@ static bool ParseSubjectPublicKeyInfo(
     return readInteger(modulus) && readInteger(exponent);
 }
 
+
 #if defined(_WIN32)
 // On Windows/UWP, include windows.h first to get winnt.h before bcrypt.h,
 // avoiding macro redefinitions and C++ 'override' keyword conflicts.
@@ -89,10 +90,13 @@ static bool ParseSubjectPublicKeyInfo(
 #include <windows.h>
 #include <bcrypt.h>
 
+// Undefine min/max macros from windows.h to allow std::min/std::max usage
+#undef min
+#undef max
+
 #ifndef STATUS_SUCCESS
 #define STATUS_SUCCESS ((NTSTATUS)0x00000000L)
 #endif
-
 // BCrypt-based RSA-OAEP-SHA1 encryption for Windows/UWP.
 // Uses the native CNG implementation which is known to be compatible with Steam CM.
 static bool RsaOaepSha1Encrypt_BCrypt(
