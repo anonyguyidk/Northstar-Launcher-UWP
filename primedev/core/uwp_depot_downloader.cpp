@@ -493,8 +493,6 @@ namespace NS::Depot
 			{
 				return "Not in Downloading state";
 			}
-			if (m_transport)
-				m_transport->Pause();
 			m_progress.state = AcquisitionState::Paused;
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 			if (m_progressCb)
