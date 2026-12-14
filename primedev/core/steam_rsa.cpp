@@ -13,8 +13,16 @@
 #include <iostream>
 #include <vector>
 
+#include <ntstatus.h>
+
 #if defined(_WIN32)
 #include <bcrypt.h>
+
+// Forward declaration - definition is in the NS::Steam::Crypto namespace below
+bool ParseSubjectPublicKeyInfo(
+    const std::uint8_t* der, std::size_t size,
+    std::vector<std::uint8_t>& modulus,
+    std::vector<std::uint8_t>& exponent);
 
 // BCrypt-based RSA-OAEP-SHA1 encryption for Windows/UWP.
 // Uses the native CNG implementation which is known to be compatible with Steam CM.
@@ -169,7 +177,7 @@ namespace NS::Steam::Crypto
 				value.pop_back();
 		}
 
-		int Compare(const BigUint& left, const BigUint& right)
+		int Compare(const BigUint& left, const std::uint32_t right)
 		{
 			const std::size_t leftSize = left.size();
 			const std::size_t rightSize = right.size();
