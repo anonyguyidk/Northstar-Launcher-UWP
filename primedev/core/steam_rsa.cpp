@@ -13,11 +13,8 @@
 #include <iostream>
 #include <vector>
 
-#if defined(_WIN32)
-#include <ntstatus.h>
-#include <bcrypt.h>
-
-// SPKI parser used by BCrypt path (global namespace, static linkage for TU-local visibility)
+// SPKI parser used by both BCrypt (Windows) and portable (non-Windows) paths.
+// Static linkage for TU-local visibility; identical logic on all platforms.
 static bool ParseSubjectPublicKeyInfo(
     const std::uint8_t* der, std::size_t size,
     std::vector<std::uint8_t>& modulus,
@@ -84,6 +81,10 @@ static bool ParseSubjectPublicKeyInfo(
 
     return readInteger(modulus) && readInteger(exponent);
 }
+
+#if defined(_WIN32)
+#include <ntstatus.h>
+#include <bcrypt.h>
 
 // BCrypt-based RSA-OAEP-SHA1 encryption for Windows/UWP.
 // Uses the native CNG implementation which is known to be compatible with Steam CM.
@@ -421,7 +422,7 @@ namespace NS::Steam::Crypto
 		}
 
 		std::vector<std::uint8_t> modulusBytes;
-		std::vector<std::uint8_t> exponentBytes;
+		std::vector<std::.uint8_t> exponentBytes;
 		if (!ParseSubjectPublicKeyInfo(publicKeySpkiDer, publicKeySize, modulusBytes, exponentBytes))
 		{
 			if (error)
