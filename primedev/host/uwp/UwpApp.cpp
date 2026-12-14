@@ -756,82 +756,7 @@ namespace
 			northstar::uwp::StartLanTokenPortal(
 				[this](const northstar::uwp::PortalSubmission& submission) -> bool
 				{
-					// This runs on the portal thread. Marshal credential updates to UI thread.
-					if (!m_dispatcher)
-						return false;
-					
-					// Copy submission fields for async lambda capture
-					const std::string eaRemid = submission.eaRemid;
-					const std::string eaSid = submission.eaSid;
-					const std::string eaBearer = submission.eaBearer;
-					const std::string steamTicket = submission.steamTicket;
-					const std::string steamDepotKey = submission.steamDepotKey;
-					const std::string steamUsername = submission.steamUsername;
-					const bool clearLogsBearerToken = submission.clearLogsBearerToken;
-					const std::string logsBearerToken = submission.logsBearerToken;
-					const std::string webhookUrl = submission.webhookUrl;
-					
-					std::promise<bool> promise;
-					auto future = promise.get_future();
-					
-					m_dispatcher.RunAsync(
-						winrt::Windows::UI::Core::CoreDispatcherPriority::Normal,
-						[this, eaRemid, eaSid, eaBearer, steamTicket, steamDepotKey, steamUsername,
-						 clearLogsBearerToken, logsBearerToken, webhookUrl, &promise]()
-						{
-							try
-							{
-								northstar::uwp::Credential eaCred;
-								eaCred.remid = eaRemid;
-								eaCred.sid = eaSid;
-								eaCred.bearer_token = eaBearer;
-								m_credentialStore.SaveEaCredential(eaCred);
-
-								northstar::uwp::SteamCredentials steamCred;
-								steamCred.authTicket = steamTicket;
-								steamCred.depotKey = steamDepotKey;
-								steamCred.accountName = steamUsername;
-								m_credentialStore.SaveSteamCredentials(steamCred);
-								if (clearLogsBearerToken)
-								{
-									m_credentialStore.SaveLogsBearerToken({});
-									m_logUploadSettings.bearerToken.clear();
-								}
-								else if (!logsBearerToken.empty())
-								{
-									m_credentialStore.SaveLogsBearerToken(logsBearerToken);
-									m_logUploadSettings.bearerToken = logsBearerToken;
-								}
-								if (webhookUrl != m_logUploadSettings.webhookUrl)
-								{
-									if (!northstar::uwp::IsValidHttpsWebhookUrl(webhookUrl))
-									{
-										promise.set_value(false);
-										return;
-									}
-									auto logSettings = m_logUploadSettings;
-									logSettings.webhookUrl = webhookUrl;
-									m_credentialStore.SaveLogUploadSettings(logSettings);
-									m_logUploadSettings.webhookUrl = webhookUrl;
-								}
-
-								// Update in-memory copies
-								m_eaCredential = eaCred;
-								m_steamCredentials = steamCred;
-
-								m_portalSaveCompleted.store(true);
-								northstar::uwp::WriteStartupTrace("Portal: credentials and log settings saved via LAN [redacted]");
-								northstar::uwp::StartBackgroundLogUpload(m_logUploadSettings);
-								promise.set_value(true);
-							}
-							catch (...)
-							{
-								northstar::uwp::WriteStartupTrace("Portal: credential save failed");
-								promise.set_value(false);
-							}
-						});
-					
-					return future.get();
+					return HandlePortalSubmission(submission);
 				},
 				!m_logUploadSettings.bearerToken.empty(),
 				m_logUploadSettings.webhookUrl);
@@ -848,6 +773,85 @@ namespace
 				m_ui.SetStatus("PORTAL FAILED TO START. CHECK NETWORK CONNECTION.");
 				northstar::uwp::WriteStartupTrace("Portal: failed to start");
 			}
+		}
+
+		bool HandlePortalSubmission(const northstar::uwp::PortalSubmission& submission)
+		{
+			if (!m_dispatcher)
+				return false;
+
+			std::promise<bool> promise;
+			auto future = promise.get_future();
+
+			// Copy submission fields for async execution
+			const std::string eaRemid = submission.eaRemid;
+			const std::string eaSid = submission.eaSid;
+			const std::string eaBearer = submission.eaBearer;
+			const std::string steamTicket = submission.steamTicket;
+			const std::string steamDepotKey = submission.steamDepotKey;
+			const std::string steamUsername = submission.steamUsername;
+			const bool clearLogsBearerToken = submission.clearLogsBearerToken;
+			const std::string logsBearerToken = submission.logsBearerToken;
+			const std::string webhookUrl = submission.webhookUrl;
+
+			m_dispatcher.RunAsync(
+				winrt::Windows::UI::Core::CoreDispatcherPriority::Normal,
+				[this, eaRemid, eaSid, eaBearer, steamTicket, steamDepotKey, steamUsername,
+				 clearLogsBearerToken, logsBearerToken, webhookUrl, &promise]()
+				{
+					try
+					{
+						northstar::uwp::Credential eaCred;
+						eaCred.remid = eaRemid;
+						eaCred.sid = eaSid;
+						eaCred.bearer_token = eaBearer;
+						m_credentialStore.SaveEaCredential(eaCred);
+
+						northstar::uwp::SteamCredentials steamCred;
+						steamCred.authTicket = steamTicket;
+						steamCred.depotKey = steamDepotKey;
+						steamCred.accountName = steamUsername;
+						m_credentialStore.SaveSteamCredentials(steamCred);
+						if (clearLogsBearerToken)
+						{
+							m_credentialStore.SaveLogsBearerToken({});
+							m_logUploadSettings.bearerToken.clear();
+						}
+						else if (!logsBearerToken.empty())
+						{
+							m_credentialStore.SaveLogsBearerToken(logsBearerToken);
+							m_logUploadSettings.bearerToken = logsBearerToken;
+						}
+						if (webhookUrl != m_logUploadSettings.webhookUrl)
+						{
+							if (!northstar::uwp::IsValidHttpsWebhookUrl(webhookUrl))
+							{
+								promise.set_value(false);
+								return;
+							}
+							auto logSettings = m_logUploadSettings;
+							logSettings.webhookUrl = webhookUrl;
+							m_credentialStore.SaveLogUploadSettings(logSettings);
+							m_logUploadSettings.webhookUrl = webhookUrl;
+						}
+
+						// Update in-memory copies
+						m_eaCredential = eaCred;
+						m_steamCredentials = steamCred;
+
+						m_portalSaveCompleted.store(true);
+						northstar::uwp::WriteStartupTrace("Portal: credentials and log settings saved via LAN [redacted]");
+						northstar::uwp::StartBackgroundLogUpload(m_logUploadSettings);
+						promise.set_value(true);
+					}
+					catch (...)
+					{
+						northstar::uwp::WriteStartupTrace("Portal: credential save failed");
+						promise.set_value(false);
+					}
+				});
+
+			return future.get();
 		}
 
 		void HandleAction(northstar::uwp::LauncherAction action)
