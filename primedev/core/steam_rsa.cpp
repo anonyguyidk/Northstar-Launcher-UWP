@@ -13,9 +13,8 @@
 #include <iostream>
 #include <vector>
 
-#include <ntstatus.h>
-
 #if defined(_WIN32)
+#include <ntstatus.h>
 #include <bcrypt.h>
 
 // Forward declaration - definition is in the NS::Steam::Crypto namespace below
@@ -177,7 +176,7 @@ namespace NS::Steam::Crypto
 				value.pop_back();
 		}
 
-		int Compare(const BigUint& left, const std::uint32_t right)
+		int Compare(const BigUint& left, const BigUint& right)
 		{
 			const std::size_t leftSize = left.size();
 			const std::size_t rightSize = right.size();
