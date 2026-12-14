@@ -17,11 +17,73 @@
 #include <ntstatus.h>
 #include <bcrypt.h>
 
-// Forward declaration - definition is in the NS::Steam::Crypto namespace below
-bool ParseSubjectPublicKeyInfo(
+// SPKI parser used by BCrypt path (global namespace, static linkage for TU-local visibility)
+static bool ParseSubjectPublicKeyInfo(
     const std::uint8_t* der, std::size_t size,
     std::vector<std::uint8_t>& modulus,
-    std::vector<std::uint8_t>& exponent);
+    std::vector<std::uint8_t>& exponent)
+{
+    std::size_t position = 0;
+    auto readTag = [&](std::uint8_t& tag, std::size_t& length) -> bool
+    {
+        if (position >= size)
+            return false;
+        tag = der[position++];
+        if (position >= size)
+            return false;
+        const std::uint8_t first = der[position++];
+        if ((first & 0x80U) == 0)
+        {
+            length = first;
+            return true;
+        }
+        const std::size_t count = static_cast<std::size_t>(first & 0x7fU);
+        if (count == 0 || count > 4 || position + count > size)
+            return false;
+        length = 0;
+        for (std::size_t index = 0; index < count; ++index)
+            length = (length << 8U) | der[position++];
+        return true;
+    };
+
+    std::uint8_t tag = 0;
+    std::size_t length = 0;
+    if (!readTag(tag, length) || tag != 0x30U)
+        return false;
+    if (position + length > size)
+        return false;
+
+    // AlgorithmIdentifier
+    if (!readTag(tag, length) || tag != 0x30U)
+        return false;
+    position += length;
+
+    // BIT STRING
+    if (!readTag(tag, length) || tag != 0x03U)
+        return false;
+    position += 1U; // unused bits
+    if (!readTag(tag, length) || tag != 0x30U)
+        return false;
+    if (position + length > size)
+        return false;
+
+    auto readInteger = [&](std::vector<std::uint8_t>& value) -> bool
+    {
+        std::size_t intLength = 0;
+        if (!readTag(tag, intLength) || tag != 0x02U)
+            return false;
+        if (intLength == 0 || position + intLength > size)
+            return false;
+        std::size_t offset = position;
+        if (der[offset] == 0x00U)
+            ++offset;
+        value.assign(der + offset, der + position + intLength);
+        position += intLength;
+        return true;
+    };
+
+    return readInteger(modulus) && readInteger(exponent);
+}
 
 // BCrypt-based RSA-OAEP-SHA1 encryption for Windows/UWP.
 // Uses the native CNG implementation which is known to be compatible with Steam CM.
@@ -336,71 +398,6 @@ namespace NS::Steam::Crypto
 						break;
 				}
 			}
-		}
-
-		bool ParseSubjectPublicKeyInfo(
-			const std::uint8_t* der, std::size_t size, std::vector<std::uint8_t>& modulus, std::vector<std::uint8_t>& exponent)
-		{
-			std::size_t position = 0;
-			auto readTag = [&](std::uint8_t& tag, std::size_t& length) -> bool
-			{
-				if (position >= size)
-					return false;
-				tag = der[position++];
-				if (position >= size)
-					return false;
-				const std::uint8_t first = der[position++];
-				if ((first & 0x80U) == 0)
-				{
-					length = first;
-					return true;
-				}
-				const std::size_t count = static_cast<std::size_t>(first & 0x7fU);
-				if (count == 0 || count > 4 || position + count > size)
-					return false;
-				length = 0;
-				for (std::size_t index = 0; index < count; ++index)
-					length = (length << 8U) | der[position++];
-				return true;
-			};
-
-			std::uint8_t tag = 0;
-			std::size_t length = 0;
-			if (!readTag(tag, length) || tag != 0x30U)
-				return false;
-			if (position + length > size)
-				return false;
-
-			// AlgorithmIdentifier
-			if (!readTag(tag, length) || tag != 0x30U)
-				return false;
-			position += length;
-
-			// BIT STRING
-			if (!readTag(tag, length) || tag != 0x03U)
-				return false;
-			position += 1U; // unused bits
-			if (!readTag(tag, length) || tag != 0x30U)
-				return false;
-			if (position + length > size)
-				return false;
-
-			auto readInteger = [&](std::vector<std::uint8_t>& value) -> bool
-			{
-				std::size_t intLength = 0;
-				if (!readTag(tag, intLength) || tag != 0x02U)
-					return false;
-				if (intLength == 0 || position + intLength > size)
-					return false;
-				std::size_t offset = position;
-				if (der[offset] == 0x00U)
-					++offset;
-				value.assign(der + offset, der + position + intLength);
-				position += intLength;
-				return true;
-			};
-
-			return readInteger(modulus) && readInteger(exponent);
 		}
 	} // namespace
 
