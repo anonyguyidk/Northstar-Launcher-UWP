@@ -760,47 +760,59 @@ namespace
 					if (!m_dispatcher)
 						return false;
 					
+					// Copy submission fields for async lambda capture
+					const std::string eaRemid = submission.eaRemid;
+					const std::string eaSid = submission.eaSid;
+					const std::string eaBearer = submission.eaBearer;
+					const std::string steamTicket = submission.steamTicket;
+					const std::string steamDepotKey = submission.steamDepotKey;
+					const std::string steamUsername = submission.steamUsername;
+					const bool clearLogsBearerToken = submission.clearLogsBearerToken;
+					const std::string logsBearerToken = submission.logsBearerToken;
+					const std::string webhookUrl = submission.webhookUrl;
+					
 					std::promise<bool> promise;
 					auto future = promise.get_future();
 					
 					m_dispatcher.RunAsync(
 						winrt::Windows::UI::Core::CoreDispatcherPriority::Normal,
-						[this, submission, &promise]()
+						[this, eaRemid, eaSid, eaBearer, steamTicket, steamDepotKey, steamUsername,
+						 clearLogsBearerToken, logsBearerToken, webhookUrl, &promise]()
 						{
 							try
 							{
 								northstar::uwp::Credential eaCred;
-								eaCred.remid = submission.eaRemid;
-								eaCred.sid = submission.eaSid;
-								eaCred.bearer_token = submission.eaBearer;
+								eaCred.remid = eaRemid;
+								eaCred.sid = eaSid;
+								eaCred.bearer_token = eaBearer;
 								m_credentialStore.SaveEaCredential(eaCred);
 
 								northstar::uwp::SteamCredentials steamCred;
-								steamCred.authTicket = submission.steamTicket;
-								steamCred.depotKey = submission.steamDepotKey;
-								steamCred.accountName = submission.steamUsername;
+								steamCred.authTicket = steamTicket;
+								steamCred.depotKey = steamDepotKey;
+								steamCred.accountName = steamUsername;
 								m_credentialStore.SaveSteamCredentials(steamCred);
-								if (submission.clearLogsBearerToken)
+								if (clearLogsBearerToken)
 								{
 									m_credentialStore.SaveLogsBearerToken({});
 									m_logUploadSettings.bearerToken.clear();
 								}
-								else if (!submission.logsBearerToken.empty())
+								else if (!logsBearerToken.empty())
 								{
-									m_credentialStore.SaveLogsBearerToken(submission.logsBearerToken);
-									m_logUploadSettings.bearerToken = submission.logsBearerToken;
+									m_credentialStore.SaveLogsBearerToken(logsBearerToken);
+									m_logUploadSettings.bearerToken = logsBearerToken;
 								}
-								if (submission.webhookUrl != m_logUploadSettings.webhookUrl)
+								if (webhookUrl != m_logUploadSettings.webhookUrl)
 								{
-									if (!northstar::uwp::IsValidHttpsWebhookUrl(submission.webhookUrl))
+									if (!northstar::uwp::IsValidHttpsWebhookUrl(webhookUrl))
 									{
 										promise.set_value(false);
 										return;
 									}
 									auto logSettings = m_logUploadSettings;
-									logSettings.webhookUrl = submission.webhookUrl;
+									logSettings.webhookUrl = webhookUrl;
 									m_credentialStore.SaveLogUploadSettings(logSettings);
-									m_logUploadSettings.webhookUrl = submission.webhookUrl;
+									m_logUploadSettings.webhookUrl = webhookUrl;
 								}
 
 								// Update in-memory copies
