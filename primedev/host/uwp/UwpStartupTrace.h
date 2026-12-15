@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <winrt/Windows.Storage.h>
+#include <winrt/Windows.ApplicationModel.h>
 
 #include "UwpDiagnosticBufferPolicy.h"
 #include "UwpLauncherConfig.h"
@@ -25,6 +26,8 @@ namespace northstar::uwp
 		inline std::filesystem::path g_diagnosticsDirectory;
 		inline std::filesystem::path g_localStateDirectory;
 		inline std::string g_diagnosticsDetail = "DIAGNOSTICS: LOCALSTATE (DEFAULT)";
+		inline std::mutex g_startupTraceMutex;
+		inline std::filesystem::path g_initializedTracePath;
 
 		inline std::filesystem::path LocalStateDirectory()
 		{
@@ -129,6 +132,41 @@ namespace northstar::uwp
 		return GetDiagnosticsDirectory() / L"NorthstarUwpHost-entry.log";
 	}
 
+	inline std::string CurrentPackageVersion()
+	{
+		try
+		{
+			static const std::string version = []
+			{
+				const auto packageVersion = winrt::Windows::ApplicationModel::Package::Current().Id().Version();
+				return std::to_string(packageVersion.Major) + "." + std::to_string(packageVersion.Minor) + "." +
+					std::to_string(packageVersion.Build) + "." + std::to_string(packageVersion.Revision);
+			}();
+			return version;
+		}
+		catch (...)
+		{
+			return "unpackaged";
+		}
+	}
+
+	// Runs once per diagnostics path per process. The log carries its own
+	// package version, so upgrades are detected even after LocalState or the
+	// external diagnostics folder is reused by a newer MSIX.
+	inline void EnsureVersionedStartupTrace(std::filesystem::path const& path) noexcept
+	{
+		if (detail::g_initializedTracePath == path)
+			return;
+
+		const std::time_t now = std::time(nullptr);
+		std::tm utc {};
+		gmtime_s(&utc, &now);
+		char timestamp[32] {};
+		std::strftime(timestamp, sizeof(timestamp), "%Y%m%dT%H%M%SZ", &utc);
+		if (PrepareVersionedEntryLog(path, CurrentPackageVersion(), timestamp, std::to_string(GetCurrentProcessId())))
+			detail::g_initializedTracePath = path;
+	}
+
 	inline void FallbackDiagnosticsToLocalState() noexcept
 	{
 		try
@@ -159,10 +197,15 @@ namespace northstar::uwp
 			char timestamp[32] {};
 			std::strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%SZ", &utc);
 			const std::string line = std::string("[") + timestamp + "] " + std::string(milestone);
-			if (!AppendFlushedBreadcrumb(GetStartupTracePath(), line) && GetDiagnosticsTargetResolution().usingExternal)
+			std::lock_guard traceLock(detail::g_startupTraceMutex);
+			auto tracePath = GetStartupTracePath();
+			EnsureVersionedStartupTrace(tracePath);
+			if (!AppendFlushedBreadcrumb(tracePath, line) && GetDiagnosticsTargetResolution().usingExternal)
 			{
 				FallbackDiagnosticsToLocalState();
-				AppendFlushedBreadcrumb(GetStartupTracePath(), line);
+				tracePath = GetStartupTracePath();
+				EnsureVersionedStartupTrace(tracePath);
+				AppendFlushedBreadcrumb(tracePath, line);
 			}
 		}
 		catch (...)

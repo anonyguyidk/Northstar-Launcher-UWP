@@ -150,6 +150,64 @@ int main()
 	}
 	END_TEST();
 
+	TEST("entry log starts fresh and preserves same-version history")
+	{
+		const auto root = std::filesystem::temp_directory_path() /
+			("northstar-log-new-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+		const auto path = root / "NorthstarUwpHost-entry.log";
+		ASSERT(PrepareVersionedEntryLog(path, "0.0.228.0", "20261215T090000Z", "100"));
+		ASSERT(AppendFlushedBreadcrumb(path, "first milestone"));
+		ASSERT(PrepareVersionedEntryLog(path, "0.0.228.0", "20261215T090100Z", "100"));
+		ASSERT(AppendFlushedBreadcrumb(path, "second milestone"));
+		ASSERT(!std::filesystem::exists(root / "old_logs"));
+		std::ifstream input(path);
+		const std::string contents((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+		input.close();
+		ASSERT(contents.find(EntryLogVersionHeader("0.0.228.0")) == 0);
+		ASSERT(contents.find("first milestone") != std::string::npos);
+		ASSERT(contents.find("second milestone") != std::string::npos);
+		std::filesystem::remove_all(root);
+	}
+	END_TEST();
+
+	TEST("entry log upgrade archives previous package into old_logs")
+	{
+		const auto root = std::filesystem::temp_directory_path() /
+			("northstar-log-upgrade-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+		const auto path = root / "NorthstarUwpHost-entry.log";
+		ASSERT(PrepareVersionedEntryLog(path, "0.0.227.0", "20261215T085000Z", "100"));
+		ASSERT(AppendFlushedBreadcrumb(path, "old package milestone"));
+		ASSERT(PrepareVersionedEntryLog(path, "0.0.228.0", "20261215T090000Z", "101"));
+		const auto archive = root / "old_logs" / "NorthstarUwpHost-entry-0.0.227.0-20261215T090000Z-101.log";
+		ASSERT(std::filesystem::exists(archive));
+		std::ifstream oldInput(archive);
+		const std::string oldContents((std::istreambuf_iterator<char>(oldInput)), std::istreambuf_iterator<char>());
+		oldInput.close();
+		ASSERT(oldContents.find("old package milestone") != std::string::npos);
+		std::ifstream newInput(path);
+		const std::string newContents((std::istreambuf_iterator<char>(newInput)), std::istreambuf_iterator<char>());
+		newInput.close();
+		ASSERT(newContents == EntryLogVersionHeader("0.0.228.0") + "\n");
+		std::filesystem::remove_all(root);
+	}
+	END_TEST();
+
+	TEST("entry log treats unversioned log as legacy and archives it")
+	{
+		const auto root = std::filesystem::temp_directory_path() /
+			("northstar-log-legacy-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+		std::filesystem::create_directories(root);
+		const auto path = root / "NorthstarUwpHost-entry.log";
+		ASSERT(AppendFlushedBreadcrumb(path, "[2026-12-14T00:00:00Z] legacy milestone"));
+		ASSERT(PrepareVersionedEntryLog(path, "0.0.228.0", "20261215T090000Z", "102"));
+		const auto archive = root / "old_logs" / "NorthstarUwpHost-entry-legacy-20261215T090000Z-102.log";
+		ASSERT(std::filesystem::exists(archive));
+		ASSERT(EntryLogPackageVersion("not a version header") == "");
+		ASSERT(EntryLogPackageVersion(EntryLogVersionHeader("0.0.228.0")) == "0.0.228.0");
+		std::filesystem::remove_all(root);
+	}
+	END_TEST();
+
 	TEST("memory guard preserves five GiB ceiling and safe-abort threshold")
 	{
 		using namespace NS::MemoryGuard;

@@ -1118,6 +1118,35 @@ bool test_test_steamcmclient_unwraps_a_gzip_compressed_multi_message()
 	END_TEST();
 }
 
+bool test_test_steamcmclient_parses_text_vdf_app_info()
+{
+	const std::string vdf = R"(
+		"appinfo" {
+			"common" { "name" "Titanfall 2" }
+			"depots" {
+				"1237971" {
+					"maxsize" "12345"
+					"oslist" "windows"
+					"manifests" { "public" { "gid" "67890" } }
+				}
+			}
+		})";
+	std::vector<std::uint8_t> appInfoBytes;
+	Protobuf::Writer appInfo {appInfoBytes};
+	appInfo.WriteVarint(1, 1237970);
+	appInfo.WriteBytes(5, reinterpret_cast<const std::uint8_t*>(vdf.data()), vdf.size());
+
+	ProductInfo info;
+	SteamCmClient::ParseAppInfo(appInfoBytes, info);
+	ASSERT_EQ(info.appId, 1237970u);
+	ASSERT_EQ(info.depots.size(), 1u);
+	ASSERT_EQ(info.depots[0].depotId, 1237971u);
+	ASSERT_EQ(info.depots[0].manifestId, 67890ull);
+	ASSERT_EQ(info.depots[0].maxSize, 12345u);
+	ASSERT_EQ(info.depots[0].osList, "windows");
+	END_TEST();
+}
+
 // =====================================================================
 // CDN client
 // =====================================================================
@@ -1938,23 +1967,22 @@ bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
 	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kClientLogOnResponse, logonResponseBytes));
 
 	// The PICS product info response. CMsgClientPICSProductInfoResponse:
-	// 2 = repeated app info, 5 = response pending.
+	// 1 = repeated app info, 6 = response pending.
 	// CMsgClientPICSAppInfo: 1 = app id, 2 = change number, 3 = missing
-	// tokens, 4 = app info (binary VDF), 5 = sha1, 6 = pics token.
+	// token, 4 = sha, 5 = app info (text VDF), 7 = size.
 	//
-	// The mock uses a minimal binary VDF payload so the parser extracts the
-	// depot ids.
-	const std::string vdf = "appinfo";
+	// Canonical PICS app info is a text VDF document.
+	const std::string vdf = R"("appinfo" { "depots" { "1237971" { "manifests" { "public" { "gid" "555" } } } } })";
 	std::vector<std::uint8_t> appInfoBytes;
 	Protobuf::Writer appInfo {appInfoBytes};
 	appInfo.WriteVarint(1, 1237970);
 	appInfo.WriteVarint(2, 1);
-	appInfo.WriteString(4, vdf);
+	appInfo.WriteString(5, vdf);
 
 	std::vector<std::uint8_t> picsResponseBytes;
 	Protobuf::Writer picsResponse {picsResponseBytes};
-	picsResponse.WriteMessage(2, appInfoBytes);
-	picsResponse.WriteVarint(5, 0); // no more pending responses
+	picsResponse.WriteMessage(1, appInfoBytes);
+	picsResponse.WriteVarint(6, 0); // no more pending responses
 	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kClientPICSProductInfoResponse, picsResponseBytes));
 
 	// The depot key response: 1 = eresult, 2 = depot id, 3 = key.
@@ -2683,6 +2711,7 @@ int main()
 	test_test_steamcmclient_rejects_a_truncated_envelope();
 	test_test_steamcmclient_unwraps_a_multi_message();
 	test_test_steamcmclient_unwraps_a_gzip_compressed_multi_message();
+	test_test_steamcmclient_parses_text_vdf_app_info();
 	test_test_steamcdnclient_builds_the_manifest_and_chunk_urls();
 	test_test_steamcdnclient_downloads_a_manifest_and_a_chunk_through_the_mock();
 	test_test_steamcdnclient_reports_an_http_failure();

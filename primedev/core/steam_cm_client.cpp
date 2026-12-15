@@ -672,7 +672,7 @@ namespace NS::Steam
 			return false;
 
 		// The PICS response may be split across several messages; the
-		// response_pending flag (field 5) tells us whether to keep waiting.
+		// response_pending flag (field 6) tells us whether to keep waiting.
 		std::vector<SteamEnvelope> responses;
 		bool pending = true;
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(m_impl->config.timeoutMs);
@@ -686,7 +686,7 @@ namespace NS::Steam
 			}
 
 			SteamEnvelope response;
-			if (!m_impl->WaitForMessage(EMsg::kClientPICSProductInfoResponse, jobId, true, response, error))
+			if (!m_impl->WaitForMessage(EMsg::kClientPICSProductInfoResponse, jobId, false, response, error))
 				return false;
 			responses.push_back(response);
 
@@ -696,7 +696,7 @@ namespace NS::Steam
 			pending = false;
 			while (reader.ReadField(field, wireType))
 			{
-				if (field == 5 && wireType == Protobuf::WireType::Varint)
+				if (field == 6 && wireType == Protobuf::WireType::Varint)
 				{
 					std::uint64_t value = 0;
 					reader.ReadVarint(value);
@@ -717,7 +717,7 @@ namespace NS::Steam
 			Protobuf::WireType wireType = Protobuf::WireType::Varint;
 			while (reader.ReadField(field, wireType))
 			{
-				if (field == 2 && wireType == Protobuf::WireType::LengthDelimited)
+				if (field == 1 && wireType == Protobuf::WireType::LengthDelimited)
 				{
 					std::vector<std::uint8_t> appInfo;
 					if (!reader.ReadBytes(appInfo))
