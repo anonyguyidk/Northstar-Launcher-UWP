@@ -851,6 +851,7 @@ namespace NS::Depot
 		std::unique_ptr<NS::Steam::DepotTransport> m_transport;
 		std::atomic<bool> m_cancelRequested {false};
 		std::atomic<bool> m_pauseRequested {false};
+		DiagnosticCallback m_diagnosticCb;
 		EtaCalculator m_etaCalculator;
 
 		void StartTransportWorker()
@@ -876,6 +877,18 @@ namespace NS::Depot
 			// variables without a lock.
 			const ProgressCallback progressCb = m_progressCb;
 			const CompletionCallback completionCb = m_completionCb;
+			const DiagnosticCallback logCb = m_diagnosticCb;
+
+			m_transport->SetLogCallback([this, logCb](const std::string& message)
+			{
+				DiagnosticCallback cb;
+				{
+					std::lock_guard<std::mutex> lock(m_mutex);
+					cb = logCb;
+				}
+				if (cb)
+					cb(message);
+			});
 
 			m_transport->SetProgressCallback(
 				[this, progressCb](const NS::Steam::DepotTransportProgress& transportProgress)
@@ -1290,6 +1303,7 @@ namespace NS::Depot
 			return std::nullopt;
 		}
 
+
 		bool SetMaxWorkers(uint32_t maxWorkers) override
 		{
 			if (maxWorkers < 1 || maxWorkers > kMaxConcurrentWorkers)
@@ -1352,7 +1366,6 @@ namespace NS::Depot
 
 			const ProgressCallback progressCb = m_progressCb;
 			const CompletionCallback completionCb = m_completionCb;
-
 			m_transport->SetProgressCallback(
 				[this, progressCb](const NS::Steam::DepotTransportProgress& transportProgress)
 				{

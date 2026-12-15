@@ -63,6 +63,9 @@ namespace NS::Steam
 		std::uint32_t timeoutMs = 30000;
 		// Overrides the default StreamSocket factory (used by tests).
 		ByteStreamFactory streamFactory;
+		// Optional protocol diagnostics. Receives message types/sizes only;
+		// callers must never attach tokens or payload contents.
+		std::function<void(const std::string&)> log;
 	};
 
 	// Native Steam Content Manager client.

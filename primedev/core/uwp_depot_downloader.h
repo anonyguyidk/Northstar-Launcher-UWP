@@ -34,6 +34,7 @@ namespace NS::Depot
 	using ProgressCallback = std::function<void(const DownloadProgress&)>;
 	using CompletionCallback = std::function<void(AcquisitionState, std::string_view errorMessage)>;
 	using ChunkReadyCallback = std::function<void(uint64_t chunkIndex, const std::vector<uint8_t>& data)>;
+	using DiagnosticCallback = std::function<void(std::string_view message)>;
 
 	// Download progress information
 	struct DownloadProgress
@@ -116,6 +117,10 @@ namespace NS::Depot
 		// Verifies integrity of downloaded chunks against manifest.
 		// Returns empty optional if all verified, error message on failure.
 		virtual std::optional<std::string> VerifyIntegrity() = 0;
+
+		// Optional diagnostic messages from the active transport.
+		// Test doubles may ignore this; messages never include credential values.
+		virtual void SetDiagnosticCallback(DiagnosticCallback callback) { (void)callback; }
 
 		// Sets the maximum number of concurrent workers (1 to kMaxConcurrentWorkers).
 		// Returns false if value is out of range.

@@ -321,8 +321,17 @@ namespace NS::Steam
 
 				std::vector<SteamEnvelope> messages;
 				std::string decodeError;
+				const bool isMulti = payload.size() >= 4 && (ReadUint32(payload.data()) & 0x7fffffffu) == EMsg::kMulti;
 				if (!SteamCmClient::DecodeMulti(payload.data(), payload.size(), messages, &decodeError))
 				{
+					if (isMulti)
+					{
+						if (config.log)
+							config.log("CM: Multi decode failed: " + decodeError);
+						if (error)
+							*error = "Failed to decode Steam Multi message: " + decodeError;
+						return false;
+					}
 					// Not a Multi message: decode it directly.
 					SteamEnvelope envelope;
 					if (!SteamCmClient::DecodeEnvelope(payload.data(), payload.size(), envelope, &decodeError))
@@ -336,6 +345,10 @@ namespace NS::Steam
 
 				for (SteamEnvelope& message : messages)
 				{
+					if (config.log)
+						config.log(
+							"CM rx: emsg=" + std::to_string(message.msgType) + " body=" + std::to_string(message.body.size()) +
+							" jobSource=" + std::to_string(message.jobIdSource) + " jobTarget=" + std::to_string(message.jobIdTarget));
 					if (message.msgType == expectedMsgType && (!matchJobId || message.jobIdTarget == expectedJobId))
 					{
 						result = std::move(message);

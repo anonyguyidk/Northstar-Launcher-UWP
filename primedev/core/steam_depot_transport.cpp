@@ -233,6 +233,7 @@ namespace NS::Steam
 		cmConfig.accountName = config.accountName;
 		cmConfig.refreshToken = config.refreshToken;
 		cmConfig.streamFactory = config.streamFactory;
+		cmConfig.log = m_impl->logCallback;
 
 		SteamCmClient cm;
 		std::string cmError;

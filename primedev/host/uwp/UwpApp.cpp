@@ -321,6 +321,10 @@ namespace
 				NS::Depot::ValidateDiskSpace(northstar::uwp::AvailableStorageBytes(m_storageSelection.path)))
 			{
 				m_depotDownloader = NS::Depot::CreateUwpDepotDownloader(m_depotTarget, {}, {});
+				m_depotDownloader->SetDiagnosticCallback([this](std::string_view message)
+				{
+					northstar::uwp::WriteStartupTrace("Depot: "+std::string(message));
+				});
 				if (m_depotDownloader)
 				{
 					const auto error = m_depotDownloader->Initialize(
