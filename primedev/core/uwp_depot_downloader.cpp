@@ -799,6 +799,12 @@ namespace NS::Depot
 			return std::nullopt;
 		}
 
+		void SetDiagnosticCallback(DiagnosticCallback callback) override
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			m_diagnosticCb = std::move(callback);
+		}
+
 		bool SetMaxWorkers(uint32_t maxWorkers) override
 		{
 			if (maxWorkers < 1 || maxWorkers > kMaxConcurrentWorkers)

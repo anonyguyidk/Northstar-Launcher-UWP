@@ -1971,12 +1971,14 @@ bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
 	// the client reads it right after writing its response.
 	cm.EnqueueFrame(BuildChannelEncryptResult());
 
-	// The logon response: 1 = eresult, 2 = heartbeat interval, 3 = cell id.
+	// The logon response: 1 = eresult, 3 = heartbeat seconds,
+	// 7 = cell id, 20 = client_supplied_steamid (fixed64).
 	std::vector<std::uint8_t> logonResponseBytes;
 	Protobuf::Writer logonResponse {logonResponseBytes};
 	logonResponse.WriteVarint(1, 1); // EResult OK
-	logonResponse.WriteVarint(2, 30000); // heartbeat interval
-	logonResponse.WriteVarint(3, 1); // cell id
+	logonResponse.WriteVarint(3, 30); // heartbeat seconds
+	logonResponse.WriteVarint(7, 1); // cell id
+	logonResponse.WriteFixed64(20, 0x0110000101234567ull);
 	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kClientLogOnResponse, logonResponseBytes));
 
 	// PICS access token response: 3 = repeated AppToken; AppToken has
@@ -2736,7 +2738,7 @@ int main()
 	test_test_steamcmclient_unwraps_a_multi_message();
 	test_test_steamcmclient_unwraps_a_gzip_compressed_multi_message();
 	test_test_deflate_decompresses_real_dynamic_huffman_gzip();
-test_test_steamcmclient_parses_text_vdf_app_info();
+	test_test_steamcmclient_parses_text_vdf_app_info();
 	test_test_steamcdnclient_builds_the_manifest_and_chunk_urls();
 	test_test_steamcdnclient_downloads_a_manifest_and_a_chunk_through_the_mock();
 	test_test_steamcdnclient_reports_an_http_failure();

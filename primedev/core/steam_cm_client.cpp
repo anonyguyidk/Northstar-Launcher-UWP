@@ -594,13 +594,12 @@ namespace NS::Steam
 		if (!m_impl->WaitForMessage(EMsg::kClientLogOnResponse, 0, false, response, error))
 			return false;
 
-		m_impl->m_steamId = response.steamId;
+		const std::uint64_t headerSteamId = response.steamId;
 		m_impl->m_clientSessionId = response.clientSessionId;
-		m_steamId = response.steamId;
 		m_clientSessionId = response.clientSessionId;
 
-		// CMsgClientLogonResponse: 1 = eresult, 2 = heartbeat_interval,
-		// 3 = cell_id, 4 = steamid.
+		// CMsgClientLogonResponse: 1 = eresult, 3 = heartbeat_seconds,
+		// 7 = cell_id, 20 = client_supplied_steamid (fixed64).
 		Protobuf::Reader reader(response.body.data(), response.body.size());
 		std::uint32_t field = 0;
 		Protobuf::WireType wireType = Protobuf::WireType::Varint;
@@ -616,19 +615,19 @@ namespace NS::Steam
 				reader.ReadVarint(value);
 				eresult = static_cast<std::int32_t>(value);
 			}
-			else if (field == 2 && wireType == Protobuf::WireType::Varint)
+			else if (field == 3 && wireType == Protobuf::WireType::Varint)
 			{
 				std::uint64_t value = 0;
 				reader.ReadVarint(value);
 				heartbeat = static_cast<std::uint32_t>(value);
 			}
-			else if (field == 3 && wireType == Protobuf::WireType::Varint)
+			else if (field == 7 && wireType == Protobuf::WireType::Varint)
 			{
 				std::uint64_t value = 0;
 				reader.ReadVarint(value);
 				cellId = static_cast<std::uint32_t>(value);
 			}
-			else if (field == 4 && wireType == Protobuf::WireType::Fixed64)
+			else if (field == 20 && wireType == Protobuf::WireType::Fixed64)
 			{
 				std::uint64_t value = 0;
 				reader.ReadFixed64(value);
@@ -645,14 +644,23 @@ namespace NS::Steam
 			return false;
 		}
 
-		if (steamId != 0)
-		{
-			m_impl->m_steamId = steamId;
-			m_steamId = steamId;
-		}
+		const bool hasBodySteamId = steamId != 0;
+		if (steamId == 0)
+			steamId = headerSteamId != 0 ? headerSteamId : m_impl->m_steamId;
+		m_impl->m_steamId = steamId;
+		m_steamId = steamId;
+		if (m_impl->config.log)
+			m_impl->config.log(
+				"CM: logon eresult=" + std::to_string(eresult) +
+				" headerSteamId=" + (headerSteamId != 0 ? "present" : "absent") +
+				" bodySteamId=" + (hasBodySteamId ? "present" : "absent") +
+				" accountType=" + std::to_string((steamId >> 52U) & 0x0fU) +
+				" sessionId=" + (m_clientSessionId != 0 ? "present" : "absent") +
+				" heartbeatSeconds=" + std::to_string(heartbeat) +
+				" cellId=" + std::to_string(cellId));
 		m_cellId = cellId;
-		m_heartbeatIntervalMs = heartbeat;
-		m_impl->m_heartbeatIntervalMs = heartbeat;
+		m_heartbeatIntervalMs = heartbeat * 1000;
+		m_impl->m_heartbeatIntervalMs = heartbeat * 1000;
 		m_impl->loggedOn = true;
 		return true;
 	}
@@ -867,7 +875,9 @@ namespace NS::Steam
 		if (result.eResult != EResult::kOK)
 		{
 			if (error)
-				*error = "Failed to obtain the depot decryption key (EResult " + std::to_string(result.eResult) + ")";
+				*error = "Failed to obtain the depot decryption key (EResult " + std::to_string(result.eResult) +
+					", app=" + std::to_string(appId) + ", depot=" + std::to_string(depotId) +
+					", accountType=" + std::to_string((m_steamId >> 52U) & 0x0fU) + ")";
 			return false;
 		}
 		if (result.key.size() != Crypto::kAesKeySize)
