@@ -1966,6 +1966,17 @@ bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
 	logonResponse.WriteVarint(3, 1); // cell id
 	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kClientLogOnResponse, logonResponseBytes));
 
+	// PICS access token response: 3 = repeated AppToken; AppToken has
+	// 1 = appid, 2 = access_token. Titanfall 2 uses this token in product info.
+	std::vector<std::uint8_t> appTokenBytes;
+	Protobuf::Writer appToken {appTokenBytes};
+	appToken.WriteVarint(1, 1237970);
+	appToken.WriteVarint(2, 42);
+	std::vector<std::uint8_t> accessTokenResponseBytes;
+	Protobuf::Writer accessTokenResponse {accessTokenResponseBytes};
+	accessTokenResponse.WriteMessage(3, appTokenBytes);
+	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kClientPICSAccessTokenResponse, accessTokenResponseBytes));
+
 	// The PICS product info response. CMsgClientPICSProductInfoResponse:
 	// 1 = repeated app info, 6 = response pending.
 	// CMsgClientPICSAppInfo: 1 = app id, 2 = change number, 3 = missing

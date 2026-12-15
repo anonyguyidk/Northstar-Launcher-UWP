@@ -29,6 +29,8 @@ namespace NS::Steam
 		inline constexpr std::uint32_t kClientLogon = 5514;
 		inline constexpr std::uint32_t kClientPICSProductInfoRequest = 8903;
 		inline constexpr std::uint32_t kClientPICSProductInfoResponse = 8904;
+		inline constexpr std::uint32_t kClientPICSAccessTokenRequest = 8905;
+		inline constexpr std::uint32_t kClientPICSAccessTokenResponse = 8906;
 	} // namespace EMsg
 
 	// Steam EResult values referenced by the transport.

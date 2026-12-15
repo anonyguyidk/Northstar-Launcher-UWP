@@ -273,7 +273,7 @@ namespace NS::Steam
 		bool ReadExact(std::uint8_t* buffer, std::size_t size, std::string* error)
 		{
 			std::size_t offset = 0;
-			const std::uint32_t readTimeoutMs = config.timeoutMs > 0 ? 5000 : 0; // 5s per read chunk
+			const std::uint32_t readTimeoutMs = config.timeoutMs; // 0 = blocking; default 30s per read chunk
 			while (offset < size)
 			{
 				const std::size_t read = stream->Read(buffer + offset, size - offset, readTimeoutMs);
@@ -653,13 +653,77 @@ namespace NS::Steam
 			return false;
 		}
 
+		// CMsgClientPICSAccessTokenRequest: 2 = repeated appids.
+		// Paid apps such as Titanfall 2 require this token in the subsequent
+		// product-info request. Public apps may return zero/denied; that is still
+		// a valid response and we continue without a token (greenhouse behavior).
+		std::uint64_t accessToken = 0;
+		{
+			std::vector<std::uint8_t> tokenBody;
+			Protobuf::Writer tokenWriter(tokenBody);
+			tokenWriter.WriteVarint(2, appId);
+			const std::uint64_t tokenJobId = m_impl->nextJobId++;
+			const std::vector<std::uint8_t> tokenMessage =
+				m_impl->BuildMessage(EMsg::kClientPICSAccessTokenRequest, tokenBody, tokenJobId);
+			if (!m_impl->WriteFrame(tokenMessage, error))
+				return false;
+
+			SteamEnvelope tokenResponse;
+			if (!m_impl->WaitForMessage(EMsg::kClientPICSAccessTokenResponse, tokenJobId, false, tokenResponse, error))
+			{
+				if (error && !error->empty())
+					*error = "PICS access token request failed: " + *error;
+				return false;
+			}
+
+			// CMsgClientPICSAccessTokenResponse: 3 = repeated AppToken.
+			// AppToken: 1 = appid, 2 = access_token (both varints).
+			Protobuf::Reader tokenReader(tokenResponse.body.data(), tokenResponse.body.size());
+			std::uint32_t tokenField = 0;
+			Protobuf::WireType tokenWire = Protobuf::WireType::Varint;
+			while (tokenReader.ReadField(tokenField, tokenWire))
+			{
+				if (tokenField == 3 && tokenWire == Protobuf::WireType::LengthDelimited)
+				{
+					std::vector<std::uint8_t> tokenEntry;
+					if (!tokenReader.ReadBytes(tokenEntry))
+						break;
+					Protobuf::Reader entryReader(tokenEntry.data(), tokenEntry.size());
+					std::uint32_t entryField = 0;
+					Protobuf::WireType entryWire = Protobuf::WireType::Varint;
+					std::uint32_t entryAppId = 0;
+					std::uint64_t entryToken = 0;
+					while (entryReader.ReadField(entryField, entryWire))
+					{
+						if (entryField == 1 && entryWire == Protobuf::WireType::Varint)
+						{
+							std::uint64_t value = 0;
+							entryReader.ReadVarint(value);
+							entryAppId = static_cast<std::uint32_t>(value);
+						}
+						else if (entryField == 2 && entryWire == Protobuf::WireType::Varint)
+						{
+							entryReader.ReadVarint(entryToken);
+						}
+						else if (!entryReader.SkipField(entryWire))
+							break;
+					}
+					if (entryAppId == appId)
+						accessToken = entryToken;
+				}
+				else if (!tokenReader.SkipField(tokenWire))
+					break;
+			}
+		}
+
 		// CMsgClientPICSProductInfoRequest:
 		// 1 = repeated package info, 2 = repeated app info.
-		// CMsgClientPICSAppInfo: 1 = appid, 2 = access token, 3 = only if changed.
+		// CMsgClientPICSAppInfo: 1 = appid, 2 = access token.
 		std::vector<std::uint8_t> appInfo;
 		Protobuf::Writer appWriter(appInfo);
 		appWriter.WriteVarint(1, appId);
-		// Match greenhouse: no access_token for public apps, no only_if_changed
+		if (accessToken != 0)
+			appWriter.WriteVarint(2, accessToken);
 
 		std::vector<std::uint8_t> body;
 		Protobuf::Writer writer(body);
