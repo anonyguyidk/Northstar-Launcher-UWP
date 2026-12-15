@@ -59,6 +59,12 @@ namespace NS::Steam
 				   (static_cast<std::uint32_t>(data[2]) << 16U) | (static_cast<std::uint32_t>(data[3]) << 24U);
 		}
 
+
+		std::uint16_t ReadUint16(const std::uint8_t* data)
+		{
+			return static_cast<std::uint16_t>(data[0]) | (static_cast<std::uint16_t>(data[1]) << 8U);
+		}
+
 		std::uint64_t ReadUint64(const std::uint8_t* data)
 		{
 			std::uint64_t value = 0;
@@ -1211,6 +1217,7 @@ namespace NS::Steam
 
 		const std::uint32_t rawMsg = ReadUint32(data);
 		const std::uint32_t msgType = rawMsg & 0x7fffffffu;
+		const bool isProtobuf = (rawMsg & 0x80000000u) != 0;
 		envelope.msgType = msgType;
 
 		// Channel encryption messages use the standard 20 byte MsgHdr:
@@ -1229,102 +1236,145 @@ namespace NS::Steam
 			return true;
 		}
 
-		const std::uint32_t headerLength = ReadUint32(data + 4);
-		if (headerLength > size - 8)
+		if (isProtobuf)
 		{
-			if (error)
-				*error = "Steam message header length is invalid";
-			return false;
-		}
-
-		// Parse the protobuf header.
-		Protobuf::Reader headerReader(data + 8, headerLength);
-		std::uint32_t field = 0;
-		Protobuf::WireType wireType = Protobuf::WireType::Varint;
-		while (headerReader.ReadField(field, wireType))
-		{
-			switch (field)
+			// Protobuf-framed message: [uint32 msgType|0x80000000][uint32 headerLength][protobuf header][body]
+			const std::uint32_t headerLength = ReadUint32(data + 4);
+			if (headerLength > size - 8)
 			{
-			case 1:
-				if (wireType == Protobuf::WireType::Fixed64)
-				{
-					std::uint64_t value = 0;
-					headerReader.ReadFixed64(value);
-					envelope.steamId = value;
-				}
-				else if (!headerReader.SkipField(wireType))
-					return false;
-				break;
-			case 2:
-				if (wireType == Protobuf::WireType::Varint)
-				{
-					std::uint64_t value = 0;
-					headerReader.ReadVarint(value);
-					envelope.clientSessionId = static_cast<std::uint32_t>(value);
-				}
-				else if (!headerReader.SkipField(wireType))
-					return false;
-				break;
-			case 3:
-				if (wireType == Protobuf::WireType::Varint)
-				{
-					std::uint64_t value = 0;
-					headerReader.ReadVarint(value);
-					envelope.routingAppId = static_cast<std::uint32_t>(value);
-				}
-				else if (!headerReader.SkipField(wireType))
-					return false;
-				break;
-			case 10:
-				if (wireType == Protobuf::WireType::Fixed64)
-				{
-					std::uint64_t value = 0;
-					headerReader.ReadFixed64(value);
-					envelope.jobIdSource = value;
-				}
-				else if (!headerReader.SkipField(wireType))
-					return false;
-				break;
-			case 11:
-				if (wireType == Protobuf::WireType::Fixed64)
-				{
-					std::uint64_t value = 0;
-					headerReader.ReadFixed64(value);
-					envelope.jobIdTarget = value;
-				}
-				else if (!headerReader.SkipField(wireType))
-					return false;
-				break;
-			case 13:
-				if (wireType == Protobuf::WireType::Varint)
-				{
-					std::uint64_t value = 0;
-					headerReader.ReadVarint(value);
-					envelope.eResult = static_cast<std::int32_t>(value);
-				}
-				else if (!headerReader.SkipField(wireType))
-					return false;
-				break;
-			case 14:
-				if (wireType == Protobuf::WireType::LengthDelimited)
-				{
-					std::string text;
-					if (!headerReader.ReadString(text))
-						return false;
-					envelope.errorMessage = std::move(text);
-				}
-				else if (!headerReader.SkipField(wireType))
-					return false;
-				break;
-			default:
-				if (!headerReader.SkipField(wireType))
-					return false;
-				break;
+				if (error)
+					*error = "Steam message header length is invalid";
+				return false;
 			}
-		}
 
-		envelope.body.assign(data + 8 + headerLength, data + size);
-		return true;
+			// Parse the protobuf header.
+			Protobuf::Reader headerReader(data + 8, headerLength);
+			std::uint32_t field = 0;
+			Protobuf::WireType wireType = Protobuf::WireType::Varint;
+			while (headerReader.ReadField(field, wireType))
+			{
+				switch (field)
+				{
+				case 1:
+					if (wireType == Protobuf::WireType::Fixed64)
+					{
+						std::uint64_t value = 0;
+						headerReader.ReadFixed64(value);
+						envelope.steamId = value;
+					}
+					else if (!headerReader.SkipField(wireType))
+						return false;
+					break;
+				case 2:
+					if (wireType == Protobuf::WireType::Varint)
+					{
+						std::uint64_t value = 0;
+						headerReader.ReadVarint(value);
+						envelope.clientSessionId = static_cast<std::uint32_t>(value);
+					}
+					else if (!headerReader.SkipField(wireType))
+						return false;
+					break;
+				case 3:
+					if (wireType == Protobuf::WireType::Varint)
+					{
+						std::uint64_t value = 0;
+						headerReader.ReadVarint(value);
+						envelope.routingAppId = static_cast<std::uint32_t>(value);
+					}
+					else if (!headerReader.SkipField(wireType))
+						return false;
+					break;
+				case 10:
+					if (wireType == Protobuf::WireType::Fixed64)
+					{
+						std::uint64_t value = 0;
+						headerReader.ReadFixed64(value);
+						envelope.jobIdSource = value;
+					}
+					else if (!headerReader.SkipField(wireType))
+						return false;
+					break;
+				case 11:
+					if (wireType == Protobuf::WireType::Fixed64)
+					{
+						std::uint64_t value = 0;
+						headerReader.ReadFixed64(value);
+						envelope.jobIdTarget = value;
+					}
+					else if (!headerReader.SkipField(wireType))
+						return false;
+					break;
+				case 13:
+					if (wireType == Protobuf::WireType::Varint)
+					{
+						std::uint64_t value = 0;
+						headerReader.ReadVarint(value);
+						envelope.eResult = static_cast<std::int32_t>(value);
+					}
+					else if (!headerReader.SkipField(wireType))
+						return false;
+					break;
+				case 14:
+					if (wireType == Protobuf::WireType::LengthDelimited)
+					{
+						std::string text;
+						if (!headerReader.ReadString(text))
+							return false;
+						envelope.errorMessage = std::move(text);
+					}
+					else if (!headerReader.SkipField(wireType))
+						return false;
+					break;
+				default:
+					if (!headerReader.SkipField(wireType))
+						return false;
+					break;
+				}
+			}
+
+			envelope.body.assign(data + 8 + headerLength, data + size);
+			return true;
+		}
+		else
+		{
+			// Legacy-framed message (ExtendedMsgHdr or MsgHdr).
+			// ExtendedMsgHdr (36 bytes): [uint32 emsg][uint8 headerSize][uint16 headerVersion][int64 targetJobID][int64 sourceJobID][uint8 headerCanary][uint64 steamID][int32 sessionID]
+			// MsgHdr (20 bytes): [uint32 emsg][int64 targetJobID][int64 sourceJobID]
+			if (size >= 36)
+			{
+				const std::uint8_t headerSize = data[4];
+				const std::uint16_t headerVersion = ReadUint16(data + 5);
+				if (headerSize == 36 && headerVersion == 2)
+				{
+					// ExtendedMsgHdr
+					if (size < 36)
+					{
+						if (error)
+							*error = "Steam extended message is too short";
+						return false;
+					}
+					envelope.jobIdTarget = ReadUint64(data + 7);
+					envelope.jobIdSource = ReadUint64(data + 15);
+					envelope.steamId = ReadUint64(data + 24);
+					envelope.clientSessionId = static_cast<std::uint32_t>(ReadUint32(data + 32));
+					envelope.body.assign(data + 36, data + size);
+					return true;
+				}
+			}
+
+			// Fall back to basic MsgHdr (20 bytes)
+			if (size < 20)
+			{
+				if (error)
+					*error = "Steam legacy message is too short";
+				return false;
+			}
+			envelope.jobIdTarget = ReadUint64(data + 4);
+			envelope.jobIdSource = ReadUint64(data + 12);
+			envelope.body.assign(data + 20, data + size);
+			return true;
+		}
 	}
 
 	bool SteamCmClient::DecodeMulti(const std::uint8_t* data, std::size_t size, std::vector<SteamEnvelope>& messages, std::string* error)

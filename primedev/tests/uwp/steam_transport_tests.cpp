@@ -1119,6 +1119,244 @@ bool test_test_steamcmclient_unwraps_a_gzip_compressed_multi_message()
 	END_TEST();
 }
 
+
+bool test_test_steamcmclient_unwraps_a_multi_message_with_legacy_msgHdr()
+{
+	// Legacy 20-byte MsgHdr sub-message inside Multi (no protobuf flag)
+	const std::vector<std::uint8_t> body {7, 8, 9};
+	std::vector<std::uint8_t> sub;
+	{
+		auto push32 = [](std::vector<std::uint8_t>& out, std::uint32_t value)
+		{
+			out.push_back(static_cast<std::uint8_t>(value & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 16U) & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 24U) & 0xffu));
+		};
+		auto push64 = [](std::vector<std::uint8_t>& out, std::uint64_t value)
+		{
+			for (int i = 0; i < 8; ++i)
+				out.push_back(static_cast<std::uint8_t>((value >> (i * 8U)) & 0xffu));
+		};
+		push32(sub, EMsg::kClientLogOnResponse); // 751, no protobuf flag
+		push64(sub, 0xFFFFFFFFFFFFFFFFull); // target job id
+		push64(sub, 0xFFFFFFFFFFFFFFFFull); // source job id
+		sub.insert(sub.end(), body.begin(), body.end());
+	}
+
+	// Build Multi body with length-prefixed sub-message
+	std::vector<std::uint8_t> multiBodyBytes;
+	{
+		auto push32 = [](std::vector<std::uint8_t>& out, std::uint32_t value)
+		{
+			out.push_back(static_cast<std::uint8_t>(value & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 16U) & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 24U) & 0xffu));
+		};
+		std::vector<std::uint8_t> innerBody;
+		push32(innerBody, static_cast<std::uint32_t>(sub.size()));
+		innerBody.insert(innerBody.end(), sub.begin(), sub.end());
+
+		Protobuf::Writer multiBody {multiBodyBytes};
+		multiBody.WriteVarint(1, 0); // not compressed
+		multiBody.WriteBytes(2, innerBody.data(), innerBody.size());
+	}
+
+	std::vector<std::uint8_t> message;
+	{
+		const std::uint32_t raw = EMsg::kMulti | 0x80000000u; // protobuf-framed outer
+		message.push_back(static_cast<std::uint8_t>(raw & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((raw >> 8U) & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((raw >> 16U) & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((raw >> 24U) & 0xffu));
+		const std::uint32_t headerLength = 0; // empty protobuf header
+		message.push_back(static_cast<std::uint8_t>(headerLength & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((headerLength >> 8U) & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((headerLength >> 16U) & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((headerLength >> 24U) & 0xffu));
+		message.insert(message.end(), multiBodyBytes.begin(), multiBodyBytes.end());
+	}
+
+	std::vector<SteamEnvelope> messages;
+	std::string error;
+	ASSERT(SteamCmClient::DecodeMulti(message.data(), message.size(), messages, &error));
+	ASSERT_EQ(messages.size(), 1u);
+	ASSERT_EQ(messages[0].msgType, EMsg::kClientLogOnResponse);
+	ASSERT_EQ(messages[0].jobIdTarget, 0xFFFFFFFFFFFFFFFFull);
+	ASSERT_EQ(messages[0].jobIdSource, 0xFFFFFFFFFFFFFFFFull);
+	END_TEST();
+}
+
+bool test_test_steamcmclient_unwraps_a_multi_message_with_extended_msgHdr()
+{
+	// ExtendedMsgHdr (36 bytes) sub-message inside Multi
+	const std::vector<std::uint8_t> body {10, 11, 12, 13};
+	std::vector<std::uint8_t> sub;
+	{
+		auto push32 = [](std::vector<std::uint8_t>& out, std::uint32_t value)
+		{
+			out.push_back(static_cast<std::uint8_t>(value & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 16U) & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 24U) & 0xffu));
+		};
+		auto push64 = [](std::vector<std::uint8_t>& out, std::uint64_t value)
+		{
+			for (int i = 0; i < 8; ++i)
+				out.push_back(static_cast<std::uint8_t>((value >> (i * 8U)) & 0xffu));
+		};
+		auto push16 = [](std::vector<std::uint8_t>& out, std::uint16_t value)
+		{
+			out.push_back(static_cast<std::uint8_t>(value & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xffu));
+		};
+
+		push32(sub, EMsg::kClientPICSProductInfoResponse); // 8904
+		sub.push_back(36); // headerSize
+		push16(sub, 2); // headerVersion
+		push64(sub, 0xFFFFFFFFFFFFFFFFull); // target job id
+		push64(sub, 0xFFFFFFFFFFFFFFFFull); // source job id
+		sub.push_back(239); // headerCanary
+		push64(sub, 76561198000000000ull); // steamId
+		push32(sub, 1); // sessionId
+		sub.insert(sub.end(), body.begin(), body.end());
+	}
+
+	// Build Multi body with length-prefixed sub-message
+	std::vector<std::uint8_t> multiBodyBytes;
+	{
+		auto push32 = [](std::vector<std::uint8_t>& out, std::uint32_t value)
+		{
+			out.push_back(static_cast<std::uint8_t>(value & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 16U) & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 24U) & 0xffu));
+		};
+		std::vector<std::uint8_t> innerBody;
+		push32(innerBody, static_cast<std::uint32_t>(sub.size()));
+		innerBody.insert(innerBody.end(), sub.begin(), sub.end());
+
+		Protobuf::Writer multiBody {multiBodyBytes};
+		multiBody.WriteVarint(1, 0); // not compressed
+		multiBody.WriteBytes(2, innerBody.data(), innerBody.size());
+	}
+
+	std::vector<std::uint8_t> message;
+	{
+		const std::uint32_t raw = EMsg::kMulti | 0x80000000u;
+		message.push_back(static_cast<std::uint8_t>(raw & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((raw >> 8U) & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((raw >> 16U) & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((raw >> 24U) & 0xffu));
+		const std::uint32_t headerLength = 0;
+		message.push_back(static_cast<std::uint8_t>(headerLength & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((headerLength >> 8U) & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((headerLength >> 16U) & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((headerLength >> 24U) & 0xffu));
+		message.insert(message.end(), multiBodyBytes.begin(), multiBodyBytes.end());
+	}
+
+	std::vector<SteamEnvelope> messages;
+	std::string error;
+	ASSERT(SteamCmClient::DecodeMulti(message.data(), message.size(), messages, &error));
+	ASSERT_EQ(messages.size(), 1u);
+	ASSERT_EQ(messages[0].msgType, EMsg::kClientPICSProductInfoResponse);
+	ASSERT_EQ(messages[0].steamId, 76561198000000000ull);
+	ASSERT_EQ(messages[0].clientSessionId, 1u);
+	END_TEST();
+}
+
+bool test_test_steamcmclient_unwraps_a_multi_message_mixed_protobuf_and_legacy()
+{
+	// Mixed: one protobuf-framed, one legacy MsgHdr sub-message
+	std::vector<std::uint8_t> sub1; // protobuf-framed ClientLogOnResponse
+	{
+		const std::vector<std::uint8_t> body {0x10};
+		std::vector<std::uint8_t> protoHeader;
+		Protobuf::Writer h {protoHeader};
+		h.WriteVarint(2, 1); // client_session_id = 1
+
+		auto push32 = [](std::vector<std::uint8_t>& out, std::uint32_t value)
+		{
+			out.push_back(static_cast<std::uint8_t>(value & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 16U) & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 24U) & 0xffu));
+		};
+		push32(sub1, EMsg::kClientLogOnResponse | 0x80000000u);
+		push32(sub1, static_cast<std::uint32_t>(protoHeader.size()));
+		sub1.insert(sub1.end(), protoHeader.begin(), protoHeader.end());
+		sub1.insert(sub1.end(), body.begin(), body.end());
+	}
+
+	std::vector<std::uint8_t> sub2; // legacy MsgHdr ClientPICSProductInfoResponse
+	{
+		const std::vector<std::uint8_t> body {0x20};
+		auto push32 = [](std::vector<std::uint8_t>& out, std::uint32_t value)
+		{
+			out.push_back(static_cast<std::uint8_t>(value & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 16U) & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 24U) & 0xffu));
+		};
+		auto push64 = [](std::vector<std::uint8_t>& out, std::uint64_t value)
+		{
+			for (int i = 0; i < 8; ++i)
+				out.push_back(static_cast<std::uint8_t>((value >> (i * 8U)) & 0xffu));
+		};
+		push32(sub2, EMsg::kClientPICSProductInfoResponse); // no protobuf flag
+		push64(sub2, 0xFFFFFFFFFFFFFFFFull);
+		push64(sub2, 0xFFFFFFFFFFFFFFFFull);
+		sub2.insert(sub2.end(), body.begin(), body.end());
+	}
+
+	// Build Multi body with both sub-messages
+	std::vector<std::uint8_t> multiBodyBytes;
+	{
+		auto push32 = [](std::vector<std::uint8_t>& out, std::uint32_t value)
+		{
+			out.push_back(static_cast<std::uint8_t>(value & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 16U) & 0xffu));
+			out.push_back(static_cast<std::uint8_t>((value >> 24U) & 0xffu));
+		};
+		std::vector<std::uint8_t> innerBody;
+		push32(innerBody, static_cast<std::uint32_t>(sub1.size()));
+		innerBody.insert(innerBody.end(), sub1.begin(), sub1.end());
+		push32(innerBody, static_cast<std::uint32_t>(sub2.size()));
+		innerBody.insert(innerBody.end(), sub2.begin(), sub2.end());
+
+		Protobuf::Writer multiBody {multiBodyBytes};
+		multiBody.WriteVarint(1, 0);
+		multiBody.WriteBytes(2, innerBody.data(), innerBody.size());
+	}
+
+	std::vector<std::uint8_t> message;
+	{
+		const std::uint32_t raw = EMsg::kMulti | 0x80000000u;
+		message.push_back(static_cast<std::uint8_t>(raw & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((raw >> 8U) & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((raw >> 16U) & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((raw >> 24U) & 0xffu));
+		const std::uint32_t headerLength = 0;
+		message.push_back(static_cast<std::uint8_t>(headerLength & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((headerLength >> 8U) & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((headerLength >> 16U) & 0xffu));
+		message.push_back(static_cast<std::uint8_t>((headerLength >> 24U) & 0xffu));
+		message.insert(message.end(), multiBodyBytes.begin(), multiBodyBytes.end());
+	}
+
+	std::vector<SteamEnvelope> messages;
+	std::string error;
+	ASSERT(SteamCmClient::DecodeMulti(message.data(), message.size(), messages, &error));
+	ASSERT_EQ(messages.size(), 2u);
+	ASSERT_EQ(messages[0].msgType, EMsg::kClientLogOnResponse);
+	ASSERT_EQ(messages[0].clientSessionId, 1u);
+	ASSERT_EQ(messages[1].msgType, EMsg::kClientPICSProductInfoResponse);
+	END_TEST();
+}
+
 bool test_test_deflate_decompresses_real_dynamic_huffman_gzip()
 {
 	#include "steam_deflate_fixture.h"
@@ -2553,6 +2791,42 @@ int main()
 		++testsFailed;
 		printf("\n  -> FAILED\n");
 	}
+	printf("TEST: %s ... ", "test_test_steamcmclient_unwraps_a_multi_message_with_legacy_msgHdr");
+	fflush(stdout);
+	if (test_test_steamcmclient_unwraps_a_multi_message_with_legacy_msgHdr())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_steamcmclient_unwraps_a_multi_message_with_extended_msgHdr");
+	fflush(stdout);
+	if (test_test_steamcmclient_unwraps_a_multi_message_with_extended_msgHdr())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_steamcmclient_unwraps_a_multi_message_mixed_protobuf_and_legacy");
+	fflush(stdout);
+	if (test_test_steamcmclient_unwraps_a_multi_message_mixed_protobuf_and_legacy())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
 	printf("TEST: %s ... ", "test_test_steamcdnclient_builds_the_manifest_and_chunk_urls");
 	fflush(stdout);
 	if (test_test_steamcdnclient_builds_the_manifest_and_chunk_urls())
@@ -2748,6 +3022,9 @@ int main()
 	test_test_steamcmclient_rejects_a_truncated_envelope();
 	test_test_steamcmclient_unwraps_a_multi_message();
 	test_test_steamcmclient_unwraps_a_gzip_compressed_multi_message();
+	test_test_steamcmclient_unwraps_a_multi_message_with_legacy_msgHdr();
+	test_test_steamcmclient_unwraps_a_multi_message_with_extended_msgHdr();
+	test_test_steamcmclient_unwraps_a_multi_message_mixed_protobuf_and_legacy();
 	test_test_deflate_decompresses_real_dynamic_huffman_gzip();
 	test_test_steamcmclient_extracts_steamid_from_refresh_token();
 	test_test_steamcmclient_parses_text_vdf_app_info();
