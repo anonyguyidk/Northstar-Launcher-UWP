@@ -39,6 +39,7 @@
 #include "../../core/steam_cdn_client.h"
 #include "../../core/steam_cm_client.h"
 #include "../../core/steam_crypto.h"
+#include "../../core/steam_deflate.h"
 #include "../../core/steam_depot_transport.h"
 #include "../../core/steam_manifest_parser.h"
 #include "../../core/steam_protobuf.h"
@@ -1115,6 +1116,18 @@ bool test_test_steamcmclient_unwraps_a_gzip_compressed_multi_message()
 	ASSERT(SteamCmClient::DecodeMulti(message.data(), message.size(), messages, &error));
 	ASSERT_EQ(messages.size(), 1u);
 	ASSERT_EQ(messages[0].msgType, EMsg::kClientLogOnResponse);
+	END_TEST();
+}
+
+bool test_test_deflate_decompresses_real_dynamic_huffman_gzip()
+{
+	#include "steam_deflate_fixture.h"
+
+	std::vector<std::uint8_t> output;
+	std::string error;
+	ASSERT(Deflate::Gunzip(kGzipFixture, kGzipFixtureSize, kGzipRawSize, output, &error));
+	ASSERT_EQ(output.size(), kGzipRawSize);
+	ASSERT(std::equal(output.begin(), output.end(), kGzipRaw));
 	END_TEST();
 }
 
@@ -2722,7 +2735,8 @@ int main()
 	test_test_steamcmclient_rejects_a_truncated_envelope();
 	test_test_steamcmclient_unwraps_a_multi_message();
 	test_test_steamcmclient_unwraps_a_gzip_compressed_multi_message();
-	test_test_steamcmclient_parses_text_vdf_app_info();
+	test_test_deflate_decompresses_real_dynamic_huffman_gzip();
+test_test_steamcmclient_parses_text_vdf_app_info();
 	test_test_steamcdnclient_builds_the_manifest_and_chunk_urls();
 	test_test_steamcdnclient_downloads_a_manifest_and_a_chunk_through_the_mock();
 	test_test_steamcdnclient_reports_an_http_failure();
