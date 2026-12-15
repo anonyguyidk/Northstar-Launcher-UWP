@@ -171,6 +171,38 @@ namespace NS::Steam
 			std::array<std::uint8_t, 16> m_hmacSecret {};
 		};
 
+	std::vector<std::uint8_t> DecodeBase64Url(std::string_view input)
+	{
+		std::vector<std::uint8_t> output;
+		std::uint32_t value = 0;
+		int bits = -8;
+		auto decode = [](char character) -> int
+		{
+			if (character >= 'A' && character <= 'Z') return character - 'A';
+			if (character >= 'a' && character <= 'z') return character - 'a' + 26;
+			if (character >= '0' && character <= '9') return character - '0' + 52;
+			if (character == '-' || character == '+') return 62;
+			if (character == '_' || character == '/') return 63;
+			return -1;
+		};
+		for (const char character : input)
+		{
+			if (character == '=')
+				break;
+			const int digit = decode(character);
+			if (digit < 0)
+				return {};
+			value = (value << 6U) | static_cast<std::uint32_t>(digit);
+			bits += 6;
+			if (bits >= 0)
+			{
+				output.push_back(static_cast<std::uint8_t>((value >> bits) & 0xffU));
+				bits -= 8;
+			}
+		}
+		return output;
+	}
+
 	} // namespace
 
 	// ----------------------------------------------------------------------
@@ -427,11 +459,48 @@ namespace NS::Steam
 		m_heartbeatIntervalMs = 0;
 	}
 
+	std::uint64_t SteamCmClient::SteamIdFromRefreshToken(const std::string& refreshToken)
+	{
+		const std::size_t firstDot = refreshToken.find('.');
+		const std::size_t secondDot = firstDot == std::string::npos ? std::string::npos : refreshToken.find('.', firstDot + 1);
+		if (firstDot == std::string::npos || secondDot == std::string::npos)
+			return 0;
+		const std::vector<std::uint8_t> payloadBytes =
+			DecodeBase64Url(std::string_view(refreshToken).substr(firstDot + 1, secondDot - firstDot - 1));
+		const std::string payload(payloadBytes.begin(), payloadBytes.end());
+		const std::size_t key = payload.find("\"sub\"");
+		if (key == std::string::npos)
+			return 0;
+		const std::size_t colon = payload.find(':', key + 5);
+		if (colon == std::string::npos)
+			return 0;
+		const std::size_t firstQuote = payload.find('"', colon + 1);
+		const std::size_t secondQuote = firstQuote == std::string::npos ? std::string::npos : payload.find('"', firstQuote + 1);
+		if (firstQuote == std::string::npos || secondQuote == std::string::npos)
+			return 0;
+		const std::string id = payload.substr(firstQuote + 1, secondQuote - firstQuote - 1);
+		if (id.empty() || id.size() > 20 || !std::all_of(id.begin(), id.end(), [](unsigned char ch) { return std::isdigit(ch) != 0; }))
+			return 0;
+		try
+		{
+			return std::stoull(id);
+		}
+		catch (...)
+		{
+			return 0;
+		}
+	}
+
 	bool SteamCmClient::Connect(const CmClientConfig& config, std::string* error)
 	{
 		Disconnect();
 		m_impl->config = config;
-		m_impl->m_steamId = config.steamId != 0 ? config.steamId : kAnonSteamId;
+		const std::uint64_t tokenSteamId = SteamIdFromRefreshToken(config.refreshToken);
+		m_impl->m_steamId = config.steamId != 0 ? config.steamId : (tokenSteamId != 0 ? tokenSteamId : kAnonSteamId);
+		if (m_impl->config.log)
+			m_impl->config.log(
+				"CM: initial accountType=" + std::to_string((m_impl->m_steamId >> 52U) & 0x0fU) +
+				" tokenSteamId=" + (tokenSteamId != 0 ? "present" : "absent"));
 		m_impl->m_clientSessionId = 0;
 		m_impl->m_routingAppId = 0;
 
@@ -661,6 +730,12 @@ namespace NS::Steam
 		m_cellId = cellId;
 		m_heartbeatIntervalMs = heartbeat * 1000;
 		m_impl->m_heartbeatIntervalMs = heartbeat * 1000;
+		if (!m_impl->config.refreshToken.empty() && ((steamId >> 52U) & 0x0fU) != 1)
+		{
+			if (error)
+				*error = "Steam token logon produced an anonymous session (accountType=10); configure a Steam refresh token (JWT with your user SteamID), not an auth ticket";
+			return false;
+		}
 		m_impl->loggedOn = true;
 		return true;
 	}

@@ -1131,6 +1131,17 @@ bool test_test_deflate_decompresses_real_dynamic_huffman_gzip()
 	END_TEST();
 }
 
+bool test_test_steamcmclient_extracts_steamid_from_refresh_token()
+{
+	const std::string token =
+		"eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9."
+		"eyJzdWIiOiI3NjU2MTE5ODAwMDAwMDAwMCJ9.signature";
+	ASSERT_EQ(SteamCmClient::SteamIdFromRefreshToken(token), 76561198000000000ull);
+	ASSERT_EQ(SteamCmClient::SteamIdFromRefreshToken("not-a-jwt"), 0ull);
+	ASSERT_EQ(SteamCmClient::SteamIdFromRefreshToken("a.b.c"), 0ull);
+	END_TEST();
+}
+
 bool test_test_steamcmclient_parses_text_vdf_app_info()
 {
 	const std::string vdf = R"(
@@ -2738,6 +2749,7 @@ int main()
 	test_test_steamcmclient_unwraps_a_multi_message();
 	test_test_steamcmclient_unwraps_a_gzip_compressed_multi_message();
 	test_test_deflate_decompresses_real_dynamic_huffman_gzip();
+	test_test_steamcmclient_extracts_steamid_from_refresh_token();
 	test_test_steamcmclient_parses_text_vdf_app_info();
 	test_test_steamcdnclient_builds_the_manifest_and_chunk_urls();
 	test_test_steamcdnclient_downloads_a_manifest_and_a_chunk_through_the_mock();

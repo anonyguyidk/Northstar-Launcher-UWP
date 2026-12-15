@@ -121,6 +121,10 @@ namespace NS::Steam
 		// The cell id reported by the CM.
 		std::uint32_t CellId() const { return m_cellId; }
 
+		// Extracts the individual user SteamID from a Steam refresh-token JWT
+		// (`sub` claim). Returns 0 for malformed/non-JWT input. Never logs it.
+		static std::uint64_t SteamIdFromRefreshToken(const std::string& refreshToken);
+
 		// Exposed for unit testing: decodes a raw CM frame payload into a
 		// message envelope (handles the protobuf header and Multi unwrapping).
 		static bool DecodeEnvelope(const std::uint8_t* data, std::size_t size, SteamEnvelope& envelope, std::string* error);
