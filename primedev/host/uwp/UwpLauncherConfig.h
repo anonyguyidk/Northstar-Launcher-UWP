@@ -32,7 +32,8 @@ namespace northstar::uwp
 			return SteamReadiness::Missing;
 		constexpr std::size_t kMaxSteamFieldLength = 4096;
 		if (credentials.authTicket.empty() || credentials.authTicket.size() > kMaxSteamFieldLength ||
-			credentials.depotKey.size() > kMaxSteamFieldLength || contains_unsafe_character(credentials.authTicket) ||
+			credentials.depotKey.size() > kMaxSteamFieldLength || credentials.accountName.empty() ||
+			contains_unsafe_character(credentials.authTicket) ||
 			contains_unsafe_character(credentials.depotKey))
 			return SteamReadiness::Invalid;
 		return SteamReadiness::Ready;

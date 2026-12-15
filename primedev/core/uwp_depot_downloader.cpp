@@ -620,6 +620,15 @@ namespace NS::Depot
 			m_progress.totalChunks = ComputeChunkCount(kMinDepotSizeBytes, kDefaultChunkSize);
 		}
 
+		~UwpDepotDownloader() override
+		{
+			m_cancelRequested.store(true);
+			if (m_transport)
+				m_transport->Cancel();
+			if (m_workerThread.joinable())
+				m_workerThread.join();
+		}
+
 		std::optional<std::string> Initialize(
 			uint32_t appId,
 			uint32_t depotId,
@@ -1134,6 +1143,15 @@ namespace NS::Depot
 			, m_completionCb(completionCb)
 		{
 			m_progress.state = AcquisitionState::Idle;
+		}
+
+		~UwpDepotDownloader() override
+		{
+			m_cancelRequested.store(true);
+			if (m_transport)
+				m_transport->Cancel();
+			if (m_workerThread.joinable())
+				m_workerThread.join();
 		}
 
 		std::optional<std::string> Initialize(
