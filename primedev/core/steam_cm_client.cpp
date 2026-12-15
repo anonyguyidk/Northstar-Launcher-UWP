@@ -28,6 +28,7 @@ namespace NS::Steam
 		inline constexpr std::uint32_t kUniversePublic = 1u;
 		inline constexpr std::uint32_t kClientOsTypeWindows = 20u; // k_EClientOSTypeWindows
 		inline constexpr std::uint32_t kMaxFrameSize = 16u * 1024u * 1024u;
+		inline constexpr std::uint64_t kAnonSteamId = (1ull << 56) | (10ull << 52); // AnonUser/Public universe
 
 		// Steam's public RSA key (universe 1) in SubjectPublicKeyInfo DER form.
 		// This is the well-known Steam network key used for the CM channel
@@ -417,7 +418,7 @@ namespace NS::Steam
 	{
 		Disconnect();
 		m_impl->config = config;
-		m_impl->m_steamId = 0;
+		m_impl->m_steamId = config.steamId != 0 ? config.steamId : kAnonSteamId;
 		m_impl->m_clientSessionId = 0;
 		m_impl->m_routingAppId = 0;
 
@@ -570,13 +571,14 @@ namespace NS::Steam
 		if (!m_impl->config.refreshToken.empty())
 			writer.WriteString(108, m_impl->config.refreshToken);
 
-		const std::uint64_t jobId = m_impl->nextJobId++;
-		const std::vector<std::uint8_t> message = m_impl->BuildMessage(EMsg::kClientLogon, body, jobId);
+		// Match greenhouse: logon does NOT include a jobId in the header.
+		// The CM responds with ClientLogOnResponse without echoing a jobIdTarget.
+		const std::vector<std::uint8_t> message = m_impl->BuildMessage(EMsg::kClientLogon, body);
 		if (!m_impl->WriteFrame(message, error))
 			return false;
 
 		SteamEnvelope response;
-		if (!m_impl->WaitForMessage(EMsg::kClientLogOnResponse, jobId, true, response, error))
+		if (!m_impl->WaitForMessage(EMsg::kClientLogOnResponse, 0, false, response, error))
 			return false;
 
 		m_impl->m_steamId = response.steamId;
