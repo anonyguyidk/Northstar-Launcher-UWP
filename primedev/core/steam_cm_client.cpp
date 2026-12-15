@@ -565,7 +565,14 @@ namespace NS::Steam
 
 		// Generate a session key and encrypt (key || challenge) with the
 		// Steam RSA public key using OAEP-SHA1.
-		const std::vector<std::uint8_t> sessionKey = Crypto::RandomBytes(32);
+		const std::vector<std::uint8_t> sessionKey =
+			m_impl->config.sessionKeyForTesting.empty() ? Crypto::RandomBytes(32) : m_impl->config.sessionKeyForTesting;
+		if (sessionKey.size() != 32)
+		{
+			if (error)
+				*error = "The test session key must be 32 bytes";
+			return false;
+		}
 		std::vector<std::uint8_t> blob;
 		blob.reserve(sessionKey.size() + challenge.size());
 		blob.insert(blob.end(), sessionKey.begin(), sessionKey.end());
@@ -1016,12 +1023,12 @@ namespace NS::Steam
 		std::uint32_t appId, std::uint32_t depotId, std::uint64_t manifestId, std::uint64_t& requestCode, std::string* error)
 	{
 		// CContentServerDirectory_GetManifestRequestCode_Request:
-		// 1 = depot_id, 2 = app_id, 3 = manifest_id, 4 = app_branch,
+		// 1 = app_id, 2 = depot_id, 3 = manifest_id, 4 = app_branch,
 		// 5 = branch_password_hash.
 		std::vector<std::uint8_t> requestBody;
 		Protobuf::Writer requestWriter(requestBody);
-		requestWriter.WriteVarint(1, depotId);
-		requestWriter.WriteVarint(2, appId);
+		requestWriter.WriteVarint(1, appId);
+		requestWriter.WriteVarint(2, depotId);
 		requestWriter.WriteVarint(3, manifestId);
 
 		std::vector<std::uint8_t> responseBody;
@@ -1029,12 +1036,11 @@ namespace NS::Steam
 			return false;
 
 		// CContentServerDirectory_GetManifestRequestCode_Response:
-		// 1 = manifest_request_code, 2 = eresult.
+		// 1 = manifest_request_code. EResult is carried by the protobuf header.
 		Protobuf::Reader reader(responseBody.data(), responseBody.size());
 		std::uint32_t field = 0;
 		Protobuf::WireType wireType = Protobuf::WireType::Varint;
 		requestCode = 0;
-		std::int32_t eresult = 0;
 		while (reader.ReadField(field, wireType))
 		{
 			if (field == 1 && wireType == Protobuf::WireType::Varint)
@@ -1043,22 +1049,10 @@ namespace NS::Steam
 				reader.ReadVarint(value);
 				requestCode = value;
 			}
-			else if (field == 2 && wireType == Protobuf::WireType::Varint)
-			{
-				std::uint64_t value = 0;
-				reader.ReadVarint(value);
-				eresult = static_cast<std::int32_t>(value);
-			}
 			else if (!reader.SkipField(wireType))
 				break;
 		}
 
-		if (eresult != EResult::kOK && eresult != 0)
-		{
-			if (error)
-				*error = "GetManifestRequestCode failed (EResult " + std::to_string(eresult) + ")";
-			return false;
-		}
 		if (requestCode == 0)
 		{
 			if (error)
@@ -1122,6 +1116,30 @@ namespace NS::Steam
 		return m_impl->WriteFrame(message, &error);
 	}
 
+	std::vector<std::uint8_t> SteamCmClient::BuildUnifiedMessage(
+		const std::string& methodName,
+		const std::vector<std::uint8_t>& requestBody,
+		std::uint64_t jobIdSource,
+		std::uint64_t steamId,
+		std::uint32_t clientSessionId)
+	{
+		std::vector<std::uint8_t> header;
+		Protobuf::Writer headerWriter(header);
+		if (steamId != 0)
+			headerWriter.WriteFixed64(1, steamId);
+		if (clientSessionId != 0)
+			headerWriter.WriteVarint(2, clientSessionId);
+		headerWriter.WriteFixed64(10, jobIdSource);
+		headerWriter.WriteString(12, methodName);
+
+		std::vector<std::uint8_t> message;
+		AppendUint32(message, EMsg::kServiceMethodCallFromClient | 0x80000000u);
+		AppendUint32(message, static_cast<std::uint32_t>(header.size()));
+		message.insert(message.end(), header.begin(), header.end());
+		message.insert(message.end(), requestBody.begin(), requestBody.end());
+		return message;
+	}
+
 	bool SteamCmClient::CallServiceMethod(
 		const std::string& service,
 		const std::string& method,
@@ -1136,19 +1154,13 @@ namespace NS::Steam
 			return false;
 		}
 
-		// CMsgClientServiceMethodCall: 1 = target job id, 2 = service name,
-		// 3 = method name, 4 = version, 5 = request body, 6 = service class.
-		std::vector<std::uint8_t> body;
-		Protobuf::Writer writer(body);
-		writer.WriteVarint(1, 0);
-		writer.WriteString(2, service);
-		writer.WriteString(3, method);
-		writer.WriteVarint(4, 1);
-		writer.WriteMessage(5, requestBody);
-		writer.WriteString(6, "");
-
+		// Unified messages carry Service.Method#version in target_job_name
+		// (header field 12). The body is the request protobuf itself, not a
+		// CMsgClientServiceMethodCall wrapper.
+		const std::string methodName = service + "." + method + "#1";
 		const std::uint64_t jobId = m_impl->nextJobId++;
-		const std::vector<std::uint8_t> message = m_impl->BuildMessage(EMsg::kServiceMethodCallFromClient, body, jobId);
+		const std::vector<std::uint8_t> message =
+			BuildUnifiedMessage(methodName, requestBody, jobId, m_steamId, m_clientSessionId);
 		if (!m_impl->WriteFrame(message, error))
 			return false;
 
@@ -1156,52 +1168,24 @@ namespace NS::Steam
 		if (!m_impl->WaitForMessage(EMsg::kServiceMethodResponse, jobId, true, response, error))
 			return false;
 
-		// CMsgClientServiceMethodResponse: 1 = eresult, 2 = error message,
-		// 3 = response body.
-		Protobuf::Reader reader(response.body.data(), response.body.size());
-		std::uint32_t field = 0;
-		Protobuf::WireType wireType = Protobuf::WireType::Varint;
-		std::int32_t eresult = 0;
-		std::string errorMessage;
-		responseBody.clear();
-		while (reader.ReadField(field, wireType))
+		if (response.eResult != EResult::kOK)
 		{
-			if (field == 1 && wireType == Protobuf::WireType::Varint)
+			if (error)
 			{
-				std::uint64_t value = 0;
-				reader.ReadVarint(value);
-				eresult = static_cast<std::int32_t>(value);
+				*error = "Steam service call " + methodName + " failed (EResult " + std::to_string(response.eResult) + ")";
+				if (!response.errorMessage.empty())
+					*error += ": " + response.errorMessage;
 			}
-			else if (field == 2 && wireType == Protobuf::WireType::LengthDelimited)
-			{
-				std::string text;
-				if (!reader.ReadString(text))
-					break;
-				errorMessage = std::move(text);
-			}
-			else if (field == 3 && wireType == Protobuf::WireType::LengthDelimited)
-			{
-				std::vector<std::uint8_t> bytes;
-				if (!reader.ReadBytes(bytes))
-					break;
-				responseBody = std::move(bytes);
-			}
-			else if (!reader.SkipField(wireType))
-				break;
+			return false;
+		}
+		if (response.body.empty())
+		{
+			if (error)
+				*error = "Steam service call " + methodName + " returned an empty body";
+			return false;
 		}
 
-		if (eresult != EResult::kOK)
-		{
-			if (error)
-				*error = "Steam service call " + service + "." + method + " failed (EResult " + std::to_string(eresult) + ")";
-			return false;
-		}
-		if (responseBody.empty())
-		{
-			if (error)
-				*error = "Steam service call " + service + "." + method + " returned an empty body";
-			return false;
-		}
+		responseBody = std::move(response.body);
 		return true;
 	}
 

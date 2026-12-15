@@ -233,6 +233,7 @@ namespace NS::Steam
 		cmConfig.accountName = config.accountName;
 		cmConfig.refreshToken = config.refreshToken;
 		cmConfig.streamFactory = config.streamFactory;
+		cmConfig.sessionKeyForTesting = config.sessionKeyForTesting;
 		cmConfig.log = m_impl->logCallback;
 
 		SteamCmClient cm;
@@ -386,17 +387,15 @@ namespace NS::Steam
 		std::uint64_t manifestRequestCode = 0;
 		if (!cm.GetManifestRequestCode(config.appId, config.depotId, selectedDepot->manifestId, manifestRequestCode, &cmError))
 		{
-			m_impl->Log("No manifest request code was granted, continuing without one");
+			if (error)
+				*error = "Failed to obtain the depot manifest request code: " + cmError;
+			return false;
 		}
 
 		CdnAuth auth;
 		if (!cm.GetCdnAuthToken(config.appId, config.depotId, cdnHost, auth, &cmError))
 		{
 			m_impl->Log("No CDN auth token was issued, continuing without one");
-		}
-		else if (auth.manifestRequestCode != 0)
-		{
-			manifestRequestCode = auth.manifestRequestCode;
 		}
 
 		// ------------------------------------------------------------------

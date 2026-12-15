@@ -9,21 +9,21 @@ namespace NS::Steam
 	struct SteamCdnClient::Impl
 	{
 		std::unique_ptr<IHttpClient> httpClient;
-
-		std::vector<std::pair<std::string, std::string>> BuildHeaders() const
-		{
-			std::vector<std::pair<std::string, std::string>> headers;
-			if (!m_authToken.empty())
-			{
-				headers.emplace_back("Steam-Authorization", m_authToken);
-				// The same token is also sent as a query parameter by some
-				// CDN front ends; the header is the canonical form.
-			}
-			return headers;
-		}
-
-		std::string m_authToken;
 	};
+
+	namespace
+	{
+		std::string AppendAuthToken(std::string url, const std::string& token)
+		{
+			// SteamKit passes the CDN-issued token as the raw URL query string.
+			if (!token.empty())
+			{
+				url += "?";
+				url += token;
+			}
+			return url;
+		}
+	}
 
 	SteamCdnClient::SteamCdnClient()
 		: m_impl(std::make_unique<Impl>())
@@ -44,7 +44,6 @@ namespace NS::Steam
 			return false;
 		}
 
-		m_impl->m_authToken = m_config.authToken;
 		if (m_config.httpClientFactory)
 		{
 			m_impl->httpClient = m_config.httpClientFactory();
@@ -64,29 +63,18 @@ namespace NS::Steam
 
 	std::string SteamCdnClient::BuildManifestUrl(std::uint64_t manifestGid) const
 	{
-		char buffer[128];
-		std::snprintf(
-			buffer,
-			sizeof(buffer),
-			"https://%s/depot/%u/manifest/%llu/5/%llu",
-			m_config.vhost.c_str(),
-			m_config.depotId,
-			static_cast<unsigned long long>(manifestGid),
-			static_cast<unsigned long long>(m_config.manifestRequestCode));
-		return std::string(buffer);
+		std::string url = "https://" + m_config.vhost + "/depot/" + std::to_string(m_config.depotId) + "/manifest/" +
+			std::to_string(manifestGid) + "/5";
+		if (m_config.manifestRequestCode != 0)
+			url += "/" + std::to_string(m_config.manifestRequestCode);
+		return AppendAuthToken(std::move(url), m_config.authToken);
 	}
 
 	std::string SteamCdnClient::BuildChunkUrl(const std::uint8_t* sha, std::size_t size) const
 	{
-		char buffer[128];
-		std::snprintf(
-			buffer,
-			sizeof(buffer),
-			"https://%s/depot/%u/chunk/%s",
-			m_config.vhost.c_str(),
-			m_config.depotId,
-			ManifestParser::ChunkShaToHex(sha, size).c_str());
-		return std::string(buffer);
+		std::string url = "https://" + m_config.vhost + "/depot/" + std::to_string(m_config.depotId) + "/chunk/" +
+			ManifestParser::ChunkShaToHex(sha, size);
+		return AppendAuthToken(std::move(url), m_config.authToken);
 	}
 
 	bool SteamCdnClient::DownloadManifest(std::uint64_t manifestGid, std::vector<std::uint8_t>& manifest, std::string* error)
@@ -99,7 +87,7 @@ namespace NS::Steam
 		}
 
 		const std::string url = BuildManifestUrl(manifestGid);
-		const IHttpClient::Response response = m_impl->httpClient->Get(url, m_impl->BuildHeaders());
+		const IHttpClient::Response response = m_impl->httpClient->Get(url, {});
 		if (!response.success)
 		{
 			if (error)
@@ -133,7 +121,7 @@ namespace NS::Steam
 		}
 
 		const std::string url = BuildChunkUrl(sha, size);
-		const IHttpClient::Response response = m_impl->httpClient->Get(url, m_impl->BuildHeaders());
+		const IHttpClient::Response response = m_impl->httpClient->Get(url, {});
 		if (!response.success)
 		{
 			if (error)

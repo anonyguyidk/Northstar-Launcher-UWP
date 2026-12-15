@@ -95,15 +95,14 @@ namespace NS::Steam
 		std::string vhost;
 		std::uint32_t cellId = 0;
 		std::uint32_t load = 0;
-		std::uint32_t weightedLoad = 0;
+		float weightedLoad = 0.0F;
 		std::string type;
 		bool httpsSupport = true;
 	};
 
-	// The manifest request code + auth token needed to fetch CDN content.
+	// A CDN auth token returned by ContentServerDirectory.GetCDNAuthToken.
 	struct CdnAuth
 	{
-		std::uint64_t manifestRequestCode = 0;
 		std::string token;
 	};
 

@@ -36,6 +36,9 @@ namespace NS::Steam
 		std::uint32_t maxWorkers = 4;
 		// Overrides the CM byte stream (unit tests).
 		ByteStreamFactory streamFactory;
+		// Optional fixed session key shared with an encrypted mock CM.
+		// Production callers must leave this empty.
+		std::vector<std::uint8_t> sessionKeyForTesting;
 		// Overrides the CDN HTTP client (unit tests).
 		HttpClientFactory httpClientFactory;
 	};

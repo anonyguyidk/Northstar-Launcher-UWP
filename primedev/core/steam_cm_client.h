@@ -63,6 +63,9 @@ namespace NS::Steam
 		std::uint32_t timeoutMs = 30000;
 		// Overrides the default StreamSocket factory (used by tests).
 		ByteStreamFactory streamFactory;
+		// Optional 32-byte session key for encrypted mock-server tests.
+		// Production callers must leave this empty to generate a random key.
+		std::vector<std::uint8_t> sessionKeyForTesting;
 		// Optional protocol diagnostics. Receives message types/sizes only;
 		// callers must never attach tokens or payload contents.
 		std::function<void(const std::string&)> log;
@@ -103,7 +106,7 @@ namespace NS::Steam
 		bool GetManifestRequestCode(
 			std::uint32_t appId, std::uint32_t depotId, std::uint64_t manifestId, std::uint64_t& requestCode, std::string* error);
 
-		// Calls ContentServerDirectory::GetCDNAuthToken.
+		// Calls ContentServerDirectory.GetCDNAuthToken#1.
 		bool GetCdnAuthToken(std::uint32_t appId, std::uint32_t depotId, const std::string& hostName, CdnAuth& auth, std::string* error);
 
 		// Sends a heartbeat (used by the background keep-alive thread).
@@ -124,6 +127,15 @@ namespace NS::Steam
 		// Extracts the individual user SteamID from a Steam refresh-token JWT
 		// (`sub` claim). Returns 0 for malformed/non-JWT input. Never logs it.
 		static std::uint64_t SteamIdFromRefreshToken(const std::string& refreshToken);
+
+		// Exposed for unit testing: builds the canonical unified-message wire
+		// format (target_job_name in the header, raw request protobuf body).
+		static std::vector<std::uint8_t> BuildUnifiedMessage(
+			const std::string& methodName,
+			const std::vector<std::uint8_t>& requestBody,
+			std::uint64_t jobIdSource,
+			std::uint64_t steamId = 0,
+			std::uint32_t clientSessionId = 0);
 
 		// Exposed for unit testing: decodes a raw CM frame payload into a
 		// message envelope (handles the protobuf header and Multi unwrapping).

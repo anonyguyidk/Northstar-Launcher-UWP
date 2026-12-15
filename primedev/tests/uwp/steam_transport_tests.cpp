@@ -270,13 +270,15 @@ namespace
 	}
 
 	// Builds a Steam protobuf message (CMsgProtoBufHeader + body).
-	std::vector<std::uint8_t> BuildProtobufMessage(std::uint32_t msgType, const std::vector<std::uint8_t>& body)
+	std::vector<std::uint8_t> BuildProtobufMessage(
+		std::uint32_t msgType, const std::vector<std::uint8_t>& body, std::uint64_t jobIdTarget = 42)
 	{
 		std::vector<std::uint8_t> headerBytesOut;
 		Protobuf::Writer header {headerBytesOut};
 		header.WriteVarint(2, 1); // client_session_id
 		header.WriteFixed64(10, 42); // job_id_source
-		header.WriteFixed64(11, 42); // job_id_target
+		header.WriteFixed64(11, jobIdTarget);
+		header.WriteVarint(13, 1); // eresult = OK
 		const std::vector<std::uint8_t> headerBytes = headerBytesOut;
 
 		std::vector<std::uint8_t> message;
@@ -991,6 +993,67 @@ bool test_test_steamcmclient_writes_a_fixed_channel_encrypt_response()
 	END_TEST();
 }
 
+bool test_test_steamcmclient_builds_a_unified_service_method_call()
+{
+	std::vector<std::uint8_t> requestBody;
+	Protobuf::Writer request {requestBody};
+	request.WriteVarint(1, 45);
+	request.WriteVarint(2, 100);
+
+	const std::string method = "ContentServerDirectory.GetServersForSteamPipe#1";
+	const std::vector<std::uint8_t> message = SteamCmClient::BuildUnifiedMessage(method, requestBody, 77, 0x0110000101234567ull, 9);
+	ASSERT_EQ(ReadUint32LittleEndian(message.data()), EMsg::kServiceMethodCallFromClient | 0x80000000u);
+	const std::uint32_t headerLength = ReadUint32LittleEndian(message.data() + 4);
+	ASSERT(headerLength < message.size() - 8);
+
+	Protobuf::Reader header(message.data() + 8, headerLength);
+	bool foundMethod = false;
+	bool foundJob = false;
+	bool foundSteamId = false;
+	bool foundSession = false;
+	std::uint32_t field = 0;
+	Protobuf::WireType wire = Protobuf::WireType::Varint;
+	while (header.ReadField(field, wire))
+	{
+		if (field == 12 && wire == Protobuf::WireType::LengthDelimited)
+		{
+			std::string value;
+			ASSERT(header.ReadString(value));
+			ASSERT_STR_EQ(value, method);
+			foundMethod = true;
+		}
+		else if (field == 10 && wire == Protobuf::WireType::Fixed64)
+		{
+			std::uint64_t value = 0;
+			ASSERT(header.ReadFixed64(value));
+			ASSERT_EQ(value, 77ull);
+			foundJob = true;
+		}
+		else if (field == 1 && wire == Protobuf::WireType::Fixed64)
+		{
+			std::uint64_t value = 0;
+			ASSERT(header.ReadFixed64(value));
+			ASSERT_EQ(value, 0x0110000101234567ull);
+			foundSteamId = true;
+		}
+		else if (field == 2 && wire == Protobuf::WireType::Varint)
+		{
+			std::uint64_t value = 0;
+			ASSERT(header.ReadVarint(value));
+			ASSERT_EQ(value, 9ull);
+			foundSession = true;
+		}
+		else
+		{
+			ASSERT(header.SkipField(wire));
+		}
+	}
+	ASSERT(foundMethod && foundJob && foundSteamId && foundSession);
+	ASSERT_EQ(message.size(), 8u + headerLength + requestBody.size());
+	ASSERT(std::equal(requestBody.begin(), requestBody.end(), message.begin() + 8 + headerLength));
+	END_TEST();
+}
+
 bool test_test_steamcmclient_rejects_a_truncated_envelope()
 {
 	const std::vector<std::uint8_t> message {1, 2, 3};
@@ -1409,6 +1472,34 @@ bool test_test_steamcmclient_parses_text_vdf_app_info()
 	END_TEST();
 }
 
+bool test_test_steamcmclient_parses_a_content_server_record()
+{
+	std::vector<std::uint8_t> bytes;
+	Protobuf::Writer server {bytes};
+	server.WriteString(1, "SteamCore");
+	server.WriteVarint(2, 17); // source_id, not host
+	server.WriteVarint(3, 45);
+	server.WriteVarint(4, 12);
+	const float weightedLoad = 12.5F;
+	std::uint32_t weightedLoadBits = 0;
+	std::memcpy(&weightedLoadBits, &weightedLoad, sizeof(weightedLoadBits));
+	server.WriteFixed32(5, weightedLoadBits);
+	server.WriteString(8, "cache1-lax1.steamcontent.com");
+	server.WriteString(9, "cache1-lax1.steamcontent.com");
+	server.WriteString(12, "mandatory");
+
+	CdnServer parsed;
+	ASSERT(SteamCmClient::ParseCdnServer(bytes, parsed));
+	ASSERT_STR_EQ(parsed.type, "SteamCore");
+	ASSERT_STR_EQ(parsed.host, "cache1-lax1.steamcontent.com");
+	ASSERT_STR_EQ(parsed.vhost, "cache1-lax1.steamcontent.com");
+	ASSERT_EQ(parsed.cellId, 45u);
+	ASSERT_EQ(parsed.load, 12u);
+	ASSERT_EQ(parsed.weightedLoad, 12.5F);
+	ASSERT(parsed.httpsSupport);
+	END_TEST();
+}
+
 // =====================================================================
 // CDN client
 // =====================================================================
@@ -1433,6 +1524,16 @@ bool test_test_steamcdnclient_builds_the_manifest_and_chunk_urls()
 	const std::vector<std::uint8_t> sha(20, 0xAB);
 	ASSERT_STR_EQ(
 		cdn.BuildChunkUrl(sha.data(), sha.size()), "https://cache1-lax1.steamcontent.com/depot/1237971/chunk/" + RepeatText("ab", 20));
+
+	config.manifestRequestCode = 0;
+	config.authToken = "key=abc&expires=123";
+	ASSERT(cdn.Configure(config, &error));
+	ASSERT_STR_EQ(
+		cdn.BuildManifestUrl(555),
+		"https://cache1-lax1.steamcontent.com/depot/1237971/manifest/555/5?key=abc&expires=123");
+	ASSERT_STR_EQ(
+		cdn.BuildChunkUrl(sha.data(), sha.size()),
+		"https://cache1-lax1.steamcontent.com/depot/1237971/chunk/" + RepeatText("ab", 20) + "?key=abc&expires=123");
 	END_TEST();
 }
 
@@ -1448,7 +1549,7 @@ bool test_test_steamcdnclient_downloads_a_manifest_and_a_chunk_through_the_mock(
 	config.appId = 1237970;
 	config.depotId = 1237971;
 	config.manifestRequestCode = 42;
-	config.authToken = "TOKEN";
+	config.authToken = "key=abc&expires=123";
 	config.httpClientFactory = [mock]() -> std::unique_ptr<IHttpClient>
 	{
 		// The factory has to return a new instance, so the shared mock is
@@ -1484,10 +1585,13 @@ bool test_test_steamcdnclient_downloads_a_manifest_and_a_chunk_through_the_mock(
 	ASSERT(cdn.DownloadChunk(sha.data(), sha.size(), chunk, &error));
 	ASSERT_STR_EQ(std::string(chunk.begin(), chunk.end()), "CHUNK-BYTES");
 
-	// The auth token is sent as a header.
-	ASSERT(!mock->lastHeaders.empty());
-	ASSERT_STR_EQ(mock->lastHeaders[0].first, "Steam-Authorization");
-	ASSERT_STR_EQ(mock->lastHeaders[0].second, "TOKEN");
+	// The CDN-issued token is the raw URL query string, not an HTTP header.
+	ASSERT(mock->lastHeaders.empty());
+	ASSERT_EQ(mock->requestedUrls.size(), 2u);
+	ASSERT_STR_EQ(mock->requestedUrls[0], "https://cdn.example/depot/1237971/manifest/123/5/42?key=abc&expires=123");
+	ASSERT_STR_EQ(
+		mock->requestedUrls[1],
+		"https://cdn.example/depot/1237971/chunk/" + RepeatText("01", 20) + "?key=abc&expires=123");
 	END_TEST();
 }
 
@@ -2089,16 +2193,36 @@ namespace
 namespace
 {
 	// Builds a scripted mock Steam CM that answers the handshake, the logon
-	// and the service calls with pre-built (encrypted) frames.
+	// and the service calls. Post-handshake responses use the same
+	// NetFilterEncryptionWithHMAC framing as the production client.
 	class MockCmServer
 	{
 	public:
 		std::shared_ptr<ScriptedByteStream> stream = std::make_shared<ScriptedByteStream>();
+		const std::vector<std::uint8_t> sessionKey = std::vector<std::uint8_t>(32, 0x42);
 
-		// The frames the server writes back to the client.
-		std::vector<std::vector<std::uint8_t>> serverFrames;
+		void EnqueuePlaintextFrame(const std::vector<std::uint8_t>& payload) { serverFrames.push_back(BuildVt01Frame(payload)); }
 
-		void EnqueueFrame(const std::vector<std::uint8_t>& payload) { serverFrames.push_back(BuildVt01Frame(payload)); }
+		void EnqueueFrame(const std::vector<std::uint8_t>& payload)
+		{
+			const std::vector<std::uint8_t> random {0x21, 0x22, 0x23};
+			std::vector<std::uint8_t> hmacInput = random;
+			hmacInput.insert(hmacInput.end(), payload.begin(), payload.end());
+			std::uint8_t hash[Crypto::kHmacSha1Size];
+			Crypto::HmacSha1(sessionKey.data(), 16, hmacInput.data(), hmacInput.size(), hash);
+
+			std::uint8_t iv[16];
+			std::memcpy(iv, hash, 13);
+			std::memcpy(iv + 13, random.data(), random.size());
+			std::vector<std::uint8_t> encryptedPayload(16);
+			Crypto::Aes256EcbEncrypt(sessionKey.data(), iv, encryptedPayload.data());
+			std::vector<std::uint8_t> cipherText;
+			std::string error;
+			if (!Crypto::Aes256CbcEncryptPkcs7(sessionKey.data(), iv, payload.data(), payload.size(), cipherText, &error))
+				return;
+			encryptedPayload.insert(encryptedPayload.end(), cipherText.begin(), cipherText.end());
+			serverFrames.push_back(BuildVt01Frame(encryptedPayload));
+		}
 
 		// Feeds all queued frames into the stream.
 		void Flush()
@@ -2107,7 +2231,11 @@ namespace
 				stream->reads.push_back(frame);
 			serverFrames.clear();
 		}
+
+	private:
+		std::vector<std::vector<std::uint8_t>> serverFrames;
 	};
+
 } // namespace
 
 bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
@@ -2175,22 +2303,22 @@ bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
 	// ------------------------------------------------------------------
 	// Build the manifest payload that references the chunk.
 	// ------------------------------------------------------------------
-	// File entry: 1 = filename, 4 = flags, 5 = total size, 6 = chunks.
-	// Chunk entry: 1 = sha (bytes), 2 = crc (fixed32), 3 = offset, 4 = compressed
-	// size, 5 = uncompressed size.
+	// File entry: 1 = filename, 2 = total size, 3 = flags, 6 = chunks.
+	// Chunk entry: 1 = sha (bytes), 2 = crc (fixed32), 3 = offset,
+	// 4 = uncompressed size, 5 = compressed size.
 	std::vector<std::uint8_t> chunkBytes;
 	Protobuf::Writer chunk {chunkBytes};
 	chunk.WriteBytes(1, chunkSha.data(), chunkSha.size());
 	chunk.WriteFixed32(2, adler);
 	chunk.WriteVarint(3, 0);
-	chunk.WriteVarint(4, static_cast<std::uint32_t>(encryptedChunk.size()));
-	chunk.WriteVarint(5, contentSize);
+	chunk.WriteVarint(4, contentSize);
+	chunk.WriteVarint(5, static_cast<std::uint32_t>(encryptedChunk.size()));
 
 	std::vector<std::uint8_t> fileBytes;
 	Protobuf::Writer file {fileBytes};
 	file.WriteString(1, "Titanfall2.exe");
-	file.WriteVarint(4, 0);
-	file.WriteVarint(5, contentSize);
+	file.WriteVarint(2, contentSize);
+	file.WriteVarint(3, 0);
 	file.WriteMessage(6, chunkBytes);
 
 	std::vector<std::uint8_t> manifestWriterBytes;
@@ -2218,7 +2346,7 @@ bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
 	// The ChannelEncryptResult is delivered after the client responds. The
 	// mock cannot observe the handshake, so the result is queued up front;
 	// the client reads it right after writing its response.
-	cm.EnqueueFrame(BuildChannelEncryptResult());
+	cm.EnqueuePlaintextFrame(BuildChannelEncryptResult());
 
 	// The logon response: 1 = eresult, 3 = heartbeat seconds,
 	// 7 = cell id, 20 = client_supplied_steamid (fixed64).
@@ -2266,50 +2394,38 @@ bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
 	depotKeyResponse.WriteVarint(1, 1);
 	depotKeyResponse.WriteVarint(2, 1237971);
 	depotKeyResponse.WriteBytes(3, depotKey.data(), depotKey.size());
-	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kClientGetDepotDecryptionKeyResponse, depotKeyResponseBytes));
+	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kClientGetDepotDecryptionKeyResponse, depotKeyResponseBytes, 3));
 
 	// The service method responses (EMsg 147).
 	// GetServersForSteamPipe: 1 = repeated servers.
 	std::vector<std::uint8_t> serverEntryBytes;
 	Protobuf::Writer serverEntry {serverEntryBytes};
-	serverEntry.WriteString(1, "cdn.example"); // host
-	serverEntry.WriteString(2, "cdn.example"); // vhost
+	serverEntry.WriteString(1, "SteamCore"); // type
 	serverEntry.WriteVarint(3, 1); // cell id
-	serverEntry.WriteString(7, "SteamCore"); // type
-	serverEntry.WriteVarint(8, 1); // https support
+	serverEntry.WriteString(8, "cdn.example"); // host
+	serverEntry.WriteString(9, "cdn.example"); // vhost
+	serverEntry.WriteString(12, "mandatory"); // https support
 
 	std::vector<std::uint8_t> serversResponseBytes;
 	Protobuf::Writer serversResponse {serversResponseBytes};
 	serversResponse.WriteMessage(1, serverEntryBytes);
 
-	std::vector<std::uint8_t> serviceWrapperBytes;
-	Protobuf::Writer serviceWrapper {serviceWrapperBytes};
-	serviceWrapper.WriteVarint(1, 1); // eresult
-	serviceWrapper.WriteMessage(3, serversResponseBytes);
-	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kServiceMethodResponse, serviceWrapperBytes));
+	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kServiceMethodResponse, serversResponseBytes, 4));
 
-	// GetManifestRequestCode: 1 = request code, 2 = eresult.
+	// GetManifestRequestCode: 1 = request code. EResult is in the header.
 	std::vector<std::uint8_t> requestCodeResponseBytes;
 	Protobuf::Writer requestCodeResponse {requestCodeResponseBytes};
 	requestCodeResponse.WriteVarint(1, 987654321);
 	requestCodeResponse.WriteVarint(2, 1);
 
-	std::vector<std::uint8_t> requestCodeWrapperBytes;
-	Protobuf::Writer requestCodeWrapper {requestCodeWrapperBytes};
-	requestCodeWrapper.WriteVarint(1, 1);
-	requestCodeWrapper.WriteMessage(3, requestCodeResponseBytes);
-	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kServiceMethodResponse, requestCodeWrapperBytes));
+	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kServiceMethodResponse, requestCodeResponseBytes, 5));
 
 	// GetCDNAuthToken: 1 = token.
 	std::vector<std::uint8_t> authResponseBytes;
 	Protobuf::Writer authResponse {authResponseBytes};
 	authResponse.WriteString(1, "MOCK-CDN-TOKEN");
 
-	std::vector<std::uint8_t> authWrapperBytes;
-	Protobuf::Writer authWrapper {authWrapperBytes};
-	authWrapper.WriteVarint(1, 1);
-	authWrapper.WriteMessage(3, authResponseBytes);
-	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kServiceMethodResponse, authWrapperBytes));
+	cm.EnqueueFrame(BuildProtobufMessage(EMsg::kServiceMethodResponse, authResponseBytes, 6));
 
 	cm.Flush();
 
@@ -2332,9 +2448,9 @@ bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
 	config.depotId = 1237971;
 	config.accountName = "tester";
 	config.refreshToken = "mock-refresh-token";
-	config.depotKeyHex = BytesToHex(depotKey);
 	config.targetDirectory = target.string();
 	config.maxWorkers = 2;
+	config.sessionKeyForTesting = cm.sessionKey;
 	config.streamFactory = [cm](const std::string&, std::uint16_t) -> std::unique_ptr<IByteStream>
 	{
 		// The stream is shared with the scripted server so the mock can push
@@ -2392,24 +2508,16 @@ bool test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn()
 	std::string error;
 	const bool transportOk = transport.Run(config, result, &error);
 
-	// The mocked CM cannot complete the RSA handshake (the result frame is
-	// consumed in the wrong order), so the transport is expected to fail
-	// cleanly rather than crash. Either outcome is acceptable as long as the
-	// transport reports a redacted error and never leaves a partial file.
 	if (!transportOk)
-	{
-		ASSERT(!error.empty());
-	}
-	else
-	{
-		ASSERT(result.filesWritten >= 1u);
-		const std::filesystem::path output = target / "Titanfall2.exe";
-		ASSERT(std::filesystem::exists(output));
-		std::ifstream input(output, std::ios::binary);
-		const std::string written((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-		ASSERT_STR_EQ(written, content);
-		ASSERT_EQ(result.bytesDownloaded, contentSize);
-	}
+		printf("Transport error: %s\n", error.c_str());
+	ASSERT(transportOk);
+	ASSERT(result.filesWritten >= 1u);
+	const std::filesystem::path output = target / "Titanfall2.exe";
+	ASSERT(std::filesystem::exists(output));
+	std::ifstream input(output, std::ios::binary);
+	const std::string written((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+	ASSERT_STR_EQ(written, content);
+	ASSERT_EQ(result.bytesDownloaded, contentSize);
 
 	std::filesystem::remove_all(target, ec);
 	END_TEST();
@@ -2755,6 +2863,18 @@ int main()
 		++testsFailed;
 		printf("\n  -> FAILED\n");
 	}
+	printf("TEST: %s ... ", "test_test_steamcmclient_builds_a_unified_service_method_call");
+	fflush(stdout);
+	if (test_test_steamcmclient_builds_a_unified_service_method_call())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
 	printf("TEST: %s ... ", "test_test_steamcmclient_rejects_a_truncated_envelope");
 	fflush(stdout);
 	if (test_test_steamcmclient_rejects_a_truncated_envelope())
@@ -2818,6 +2938,18 @@ int main()
 	printf("TEST: %s ... ", "test_test_steamcmclient_unwraps_a_multi_message_mixed_protobuf_and_legacy");
 	fflush(stdout);
 	if (test_test_steamcmclient_unwraps_a_multi_message_mixed_protobuf_and_legacy())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_steamcmclient_parses_a_content_server_record");
+	fflush(stdout);
+	if (test_test_steamcmclient_parses_a_content_server_record())
 	{
 		++testsPassed;
 		printf("PASS\n");
@@ -3018,6 +3150,7 @@ int main()
 	test_test_chunktransformer_rejects_a_depot_key_that_is_not_32_bytes();
 	test_test_steamcmclient_decodes_a_fixed_channel_encrypt_request();
 	test_test_steamcmclient_writes_a_fixed_channel_encrypt_response();
+	test_test_steamcmclient_builds_a_unified_service_method_call();
 	test_test_steamcmclient_decodes_a_protobuf_envelope();
 	test_test_steamcmclient_rejects_a_truncated_envelope();
 	test_test_steamcmclient_unwraps_a_multi_message();
@@ -3028,6 +3161,7 @@ int main()
 	test_test_deflate_decompresses_real_dynamic_huffman_gzip();
 	test_test_steamcmclient_extracts_steamid_from_refresh_token();
 	test_test_steamcmclient_parses_text_vdf_app_info();
+	test_test_steamcmclient_parses_a_content_server_record();
 	test_test_steamcdnclient_builds_the_manifest_and_chunk_urls();
 	test_test_steamcdnclient_downloads_a_manifest_and_a_chunk_through_the_mock();
 	test_test_steamcdnclient_reports_an_http_failure();

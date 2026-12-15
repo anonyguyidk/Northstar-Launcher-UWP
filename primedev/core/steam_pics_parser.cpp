@@ -378,94 +378,51 @@ namespace NS::Steam
 
 	bool SteamCmClient::ParseCdnServer(const std::vector<std::uint8_t>& data, CdnServer& server)
 	{
-		// CContentServerDirectory_Server:
-		//   1 = type, 2 = host, 3 = vhost, 4 = load, 5 = weighted_load,
-		//   6 = cell_id, 7 = https_support, 8 = num_entries_in_client_list.
+		// CContentServerDirectory_ServerInfo:
+		//   1 = type, 3 = cell_id, 4 = load, 5 = weighted_load (float),
+		//   8 = host, 9 = vhost, 12 = https_support.
+		server = CdnServer {};
 		Protobuf::Reader reader(data.data(), data.size());
 		std::uint32_t field = 0;
 		Protobuf::WireType wireType = Protobuf::WireType::Varint;
 		while (reader.ReadField(field, wireType))
 		{
-			switch (field)
+			if (wireType == Protobuf::WireType::LengthDelimited &&
+				(field == 1 || field == 8 || field == 9 || field == 12))
 			{
-			case 1:
-				if (wireType == Protobuf::WireType::LengthDelimited)
-				{
-					std::string type;
-					if (!reader.ReadString(type))
-						return false;
-					server.type = std::move(type);
-				}
-				else if (!reader.SkipField(wireType))
+				std::string value;
+				if (!reader.ReadString(value))
 					return false;
-				break;
-			case 2:
-				if (wireType == Protobuf::WireType::LengthDelimited)
-				{
-					std::string host;
-					if (!reader.ReadString(host))
-						return false;
-					server.host = std::move(host);
-				}
-				else if (!reader.SkipField(wireType))
+				if (field == 1)
+					server.type = std::move(value);
+				else if (field == 8)
+					server.host = std::move(value);
+				else if (field == 9)
+					server.vhost = std::move(value);
+				else
+					server.httpsSupport = (value == "mandatory");
+			}
+			else if (wireType == Protobuf::WireType::Varint && (field == 3 || field == 4))
+			{
+				std::uint64_t value = 0;
+				if (!reader.ReadVarint(value))
 					return false;
-				break;
-			case 3:
-				if (wireType == Protobuf::WireType::LengthDelimited)
-				{
-					std::string vhost;
-					if (!reader.ReadString(vhost))
-						return false;
-					server.vhost = std::move(vhost);
-				}
-				else if (!reader.SkipField(wireType))
-					return false;
-				break;
-			case 4:
-				if (wireType == Protobuf::WireType::Varint)
-				{
-					std::uint64_t value = 0;
-					reader.ReadVarint(value);
-					server.load = static_cast<std::uint32_t>(value);
-				}
-				else if (!reader.SkipField(wireType))
-					return false;
-				break;
-			case 5:
-				if (wireType == Protobuf::WireType::Varint)
-				{
-					std::uint64_t value = 0;
-					reader.ReadVarint(value);
-					server.weightedLoad = static_cast<std::uint32_t>(value);
-				}
-				else if (!reader.SkipField(wireType))
-					return false;
-				break;
-			case 6:
-				if (wireType == Protobuf::WireType::Varint)
-				{
-					std::uint64_t value = 0;
-					reader.ReadVarint(value);
+				if (field == 3)
 					server.cellId = static_cast<std::uint32_t>(value);
-				}
-				else if (!reader.SkipField(wireType))
+				else
+					server.load = static_cast<std::uint32_t>(value);
+			}
+			else if (field == 5 && wireType == Protobuf::WireType::Fixed32)
+			{
+				std::uint32_t bits = 0;
+				if (!reader.ReadFixed32(bits))
 					return false;
-				break;
-			case 7:
-				if (wireType == Protobuf::WireType::LengthDelimited)
-				{
-					std::string support;
-					if (!reader.ReadString(support))
-						return false;
-					server.httpsSupport = (support != "none" && support != "optional");
-				}
-				else if (!reader.SkipField(wireType))
-					return false;
-				break;
-			default:
-				if (!reader.SkipField(wireType))
-					return false;
-				break;
+				static_assert(sizeof(bits) == sizeof(server.weightedLoad));
+				std::memcpy(&server.weightedLoad, &bits, sizeof(bits));
+			}
+			else if (!reader.SkipField(wireType))
+			{
+				return false;
 			}
 		}
 
