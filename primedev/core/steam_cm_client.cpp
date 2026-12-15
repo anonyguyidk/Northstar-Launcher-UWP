@@ -554,14 +554,9 @@ namespace NS::Steam
 		Protobuf::Writer writer(body);
 		writer.WriteVarint(1, kProtoVersion);
 		writer.WriteVarint(5, 1561159470);                    // client_package_version
-		if (m_impl->config.cellId != 0)
-			writer.WriteVarint(3, m_impl->config.cellId);
-		writer.WriteString(6, "english");
 		writer.WriteVarint(7, kClientOsTypeWindows);
 		writer.WriteVarint(8, 1); // should_remember_password
 		writer.WriteVarint(102, 1); // supports_rate_limit_response
-		if (m_impl->config.steamId != 0)
-			writer.WriteFixed64(22, m_impl->config.steamId);
 		// account_name (field 50) is REQUIRED for a full USER session; without it the CM
 		// auths a degraded session and Player.* service calls return InvalidSteamID.
 		if (!m_impl->config.accountName.empty())
