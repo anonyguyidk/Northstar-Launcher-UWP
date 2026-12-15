@@ -659,12 +659,12 @@ namespace NS::Steam
 		std::vector<std::uint8_t> appInfo;
 		Protobuf::Writer appWriter(appInfo);
 		appWriter.WriteVarint(1, appId);
-		appWriter.WriteVarint(2, 0); // no access token
-		appWriter.WriteVarint(3, 1); // only_if_changed
+		// Match greenhouse: no access_token for public apps, no only_if_changed
 
 		std::vector<std::uint8_t> body;
 		Protobuf::Writer writer(body);
 		writer.WriteMessage(2, appInfo);
+		writer.WriteVarint(3, 0); // meta_data_only = false (match greenhouse)
 
 		const std::uint64_t jobId = m_impl->nextJobId++;
 		const std::vector<std::uint8_t> message = m_impl->BuildMessage(EMsg::kClientPICSProductInfoRequest, body, jobId);
