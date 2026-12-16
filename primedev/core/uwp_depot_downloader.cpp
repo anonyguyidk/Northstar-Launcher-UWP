@@ -850,6 +850,8 @@ namespace NS::Depot
 		// held in memory only; they are never logged and never persisted.
 		std::string m_refreshToken;
 		std::string m_depotKeyHex;
+		std::vector<std::uint8_t> m_machineId;
+		std::string m_machineName;
 		uint32_t m_maxWorkers = kMaxConcurrentWorkers;
 		uint64_t m_chunkSize = kDefaultChunkSize;
 
