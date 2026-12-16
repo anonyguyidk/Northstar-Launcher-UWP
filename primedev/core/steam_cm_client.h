@@ -63,6 +63,11 @@ namespace NS::Steam
 		std::uint32_t timeoutMs = 30000;
 		// Overrides the default StreamSocket factory (used by tests).
 		ByteStreamFactory streamFactory;
+		// Optional machine identifier (persistent, opaque bytes). If empty, a
+		// deterministic fallback is derived from the account name.
+		std::vector<std::uint8_t> machineId;
+		// Optional human-readable machine name.
+		std::string machineName;
 		// Optional 32-byte session key for encrypted mock-server tests.
 		// Production callers must leave this empty to generate a random key.
 		std::vector<std::uint8_t> sessionKeyForTesting;

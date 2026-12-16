@@ -234,6 +234,8 @@ namespace NS::Steam
 		cmConfig.refreshToken = config.refreshToken;
 		cmConfig.streamFactory = config.streamFactory;
 		cmConfig.sessionKeyForTesting = config.sessionKeyForTesting;
+		cmConfig.machineId = config.machineId;
+		cmConfig.machineName = config.machineName;
 		cmConfig.log = m_impl->logCallback;
 
 		SteamCmClient cm;

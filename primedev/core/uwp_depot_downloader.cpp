@@ -878,6 +878,8 @@ namespace NS::Depot
 			config.depotKeyHex = m_depotKeyHex;
 			config.targetDirectory = m_storageRoot.string();
 			config.maxWorkers = m_maxWorkers;
+			config.machineId = m_machineId;
+			config.machineName = m_machineName;
 
 			// Copy the callbacks so the worker does not touch the member
 			// variables without a lock.
@@ -1343,6 +1345,8 @@ namespace NS::Depot
 		std::string m_steamAccountName;
 		std::string m_refreshToken;
 		std::string m_depotKeyHex;
+		std::vector<std::uint8_t> m_machineId;
+		std::string m_machineName;
 		uint32_t m_maxWorkers = kMaxConcurrentWorkers;
 		uint64_t m_chunkSize = kDefaultChunkSize;
 

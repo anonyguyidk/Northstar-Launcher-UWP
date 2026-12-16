@@ -39,6 +39,10 @@ namespace NS::Steam
 		// Optional fixed session key shared with an encrypted mock CM.
 		// Production callers must leave this empty.
 		std::vector<std::uint8_t> sessionKeyForTesting;
+		// Optional machine identifier (persistent, opaque bytes).
+		std::vector<std::uint8_t> machineId;
+		// Optional human-readable machine name.
+		std::string machineName;
 		// Overrides the CDN HTTP client (unit tests).
 		HttpClientFactory httpClientFactory;
 	};

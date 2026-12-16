@@ -653,6 +653,11 @@ namespace NS::Steam
 		writer.WriteVarint(7, kClientOsTypeWindows);
 		writer.WriteVarint(8, 1); // should_remember_password
 		writer.WriteVarint(102, 1); // supports_rate_limit_response
+		// client_language (field 6) - default to english
+		writer.WriteString(6, "english");
+		// cell_id (field 3) - from config (0 = server picks)
+		if (m_impl->config.cellId != 0)
+			writer.WriteVarint(3, m_impl->config.cellId);
 		// account_name (field 50) is REQUIRED for a full USER session; without it the CM
 		// auths a degraded session and Player.* service calls return InvalidSteamID.
 		if (!m_impl->config.accountName.empty())
@@ -665,6 +670,29 @@ namespace NS::Steam
 		}
 		if (!m_impl->config.refreshToken.empty())
 			writer.WriteString(108, m_impl->config.refreshToken);
+		// client_supplied_steam_id (field 22) - the token SteamID we're logging in as
+		if (m_impl->m_steamId != 0)
+			writer.WriteFixed64(22, m_impl->m_steamId);
+		// machine_id (field 30) - from config or derived from account name
+		std::vector<std::uint8_t> machineId = m_impl->config.machineId;
+		if (machineId.empty() && !m_impl->config.accountName.empty())
+		{
+			// Deterministic fallback: SHA-1 of account name + fixed salt
+			std::string seed = "northstar-machine-id:" + m_impl->config.accountName;
+			std::vector<std::uint8_t> hash(20);
+			Crypto::Sha1(reinterpret_cast<const std::uint8_t*>(seed.data()), seed.size(), hash.data());
+			machineId = std::move(hash);
+		}
+		if (!machineId.empty())
+			writer.WriteBytes(30, machineId.data(), machineId.size());
+		// machine_name (field 96) - from config or default
+		std::string machineName = m_impl->config.machineName;
+		if (machineName.empty())
+			machineName = "NorthstarLauncher";
+		writer.WriteString(96, machineName);
+		// obfuscated_private_ip (field 11) and deprecated_obfustucated_private_ip (field 2)
+		// are omitted (0) as we cannot reliably determine the local IP in AppContainer.
+		// The server will use the connection's source IP.
 
 		// Match greenhouse: logon does NOT include a jobId in the header.
 		// The CM responds with ClientLogOnResponse without echoing a jobIdTarget.
