@@ -2,6 +2,7 @@
 #include "depot_acquisition_policy.h"
 #include "config/profile.h"
 
+#include "steam_crypto.h"
 #include "steam_depot_transport.h"
 
 #include <algorithm>

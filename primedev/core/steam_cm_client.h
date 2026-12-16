@@ -76,6 +76,23 @@ namespace NS::Steam
 		std::function<void(const std::string&)> log;
 	};
 
+	// Result of a CM client session (used by RunCmClient).
+	struct CmClientResult
+	{
+		// The selected CDN server host:port.
+		std::string cdnHost;
+		// The depot key (raw 32 bytes).
+		std::vector<std::uint8_t> depotKey;
+		// The encrypted session key for CDN authentication.
+		std::vector<std::uint8_t> sessionKey;
+		// The Steam ID assigned by the CM.
+		std::uint64_t steamId = 0;
+		// The HMAC secret for CDN requests.
+		std::vector<std::uint8_t> hmacSecret;
+		// Server-provided cell ID.
+		std::uint32_t cellId = 0;
+	}; // struct CmClientResult
+
 	// Native Steam Content Manager client.
 	class SteamCmClient
 	{
@@ -172,4 +189,12 @@ namespace NS::Steam
 		std::uint32_t m_clientSessionId = 0;
 		std::uint32_t m_cellId = 0;
 	};
+
+	// Runs the full CM handshake and depot key acquisition.
+	// Returns true on success; on failure, `error` contains a description.
+	bool RunCmClient(IByteStream& stream,
+	                 const CmClientConfig& config,
+	                 CmClientResult& result,
+	                 std::string* error);
+
 } // namespace NS::Steam
