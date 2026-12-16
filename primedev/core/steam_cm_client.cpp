@@ -673,23 +673,15 @@ namespace NS::Steam
 		// client_supplied_steam_id (field 22) - the token SteamID we're logging in as
 		if (m_impl->m_steamId != 0)
 			writer.WriteFixed64(22, m_impl->m_steamId);
-		// machine_id (field 30) - from config or derived from account name
-		std::vector<std::uint8_t> machineId = m_impl->config.machineId;
-		if (machineId.empty() && !m_impl->config.accountName.empty())
-		{
-			// Deterministic fallback: SHA-1 of account name + fixed salt
-			std::string seed = "northstar-machine-id:" + m_impl->config.accountName;
-			std::vector<std::uint8_t> hash(20);
-			Crypto::Sha1(reinterpret_cast<const std::uint8_t*>(seed.data()), seed.size(), hash.data());
-			machineId = std::move(hash);
-		}
-		if (!machineId.empty())
-			writer.WriteBytes(30, machineId.data(), machineId.size());
-		// machine_name (field 96) - from config or default
-		std::string machineName = m_impl->config.machineName;
-		if (machineName.empty())
-			machineName = "NorthstarLauncher";
-		writer.WriteString(96, machineName);
+		// machine_id (field 30) - only send if explicitly provided in config (no fallback).
+		// The sentry file hash (sha_sentryfile) is required for a valid machine_id;
+		// generating a deterministic fallback from the account name is invalid and
+		// causes the CM to reject the logon (EResult 20). Greenhouse reference omits it.
+		if (!m_impl->config.machineId.empty())
+			writer.WriteBytes(30, m_impl->config.machineId.data(), m_impl->config.machineId.size());
+		// machine_name (field 96) - only send if explicitly provided in config.
+		if (!m_impl->config.machineName.empty())
+			writer.WriteString(96, m_impl->config.machineName);
 		// obfuscated_private_ip (field 11) and deprecated_obfustucated_private_ip (field 2)
 		// are omitted (0) as we cannot reliably determine the local IP in AppContainer.
 		// The server will use the connection's source IP.
