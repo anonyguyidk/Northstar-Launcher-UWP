@@ -23,7 +23,7 @@
 
 #include "UwpStartupTrace.h"
 #include "UwpFramePresenter.h"
-#include "UwpCredentialStore.h"
+#include "UwpCredentialStoreDpapi.h"
 #include "UwpStorageScanner.h"
 #include "UwpLanTokenPortal.h"
 #include "LogUploader.h"
@@ -482,11 +482,13 @@ namespace
 			m_ui.SetStatus("RUNTIME STOPPED SAFELY. LAUNCHER DIAGNOSTICS REMAIN AVAILABLE.");
 		}
 
-		void LoadLauncherConfiguration()
-		{
-			m_localStatePath = m_credentialStore.LocalStatePath();
-			m_logUploadSettings = m_credentialStore.LoadLogUploadSettings();
-			const auto diagnostics = m_credentialStore.LoadDiagnosticsSelection();
+			void LoadLauncherConfiguration()
+	{
+		m_localStatePath = m_credentialStore.LocalStatePath();
+		// One-time migration from PasswordVault to DPAPI LocalState
+		m_credentialStore.MigrateFromPasswordVault();
+		m_logUploadSettings = m_credentialStore.LoadLogUploadSettings();
+		const auto diagnostics = m_credentialStore.LoadDiagnosticsSelection();
 			ApplyDiagnosticsSelection(diagnostics.value_or(northstar::uwp::DiagnosticsSelection {}), false);
 			NS::MemoryGuard::InitialiseMemoryGuard();
 			RefreshMemoryGuard();
@@ -1497,7 +1499,7 @@ namespace
 		MouseDevice m_mouseDevice {nullptr};
 		northstar::uwp::MouseInput m_mouseInput;
 		northstar::uwp::LauncherUiModel m_ui;
-		northstar::uwp::CredentialStore m_credentialStore;
+		northstar::uwp::DpapiCredentialStore m_credentialStore;
 		northstar::uwp::Credential m_eaCredential;
 		northstar::uwp::Credential m_editEaCredential;
 		northstar::uwp::SteamCredentials m_steamCredentials;

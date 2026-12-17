@@ -204,6 +204,12 @@ namespace northstar::uwp
 			std::string logsBearerToken;
 			bool hasLogsBearerToken = false;
 			std::string webhookUrl;
+			// QR sign-in state
+			std::string qrChallengeUrl;
+			std::string qrStatus;           // "idle" | "waiting" | "scanned" | "approved" | "error"
+			std::string qrError;
+			SteamCmClient::QrSession qrSession;
+			bool qrActive = false;
 			StreamSocketListener listener = nullptr;
 			std::shared_ptr<AsyncSignal> bindSignal;
 			std::vector<std::shared_ptr<PortalWorker>> workers;
@@ -308,6 +314,9 @@ namespace northstar::uwp
 			std::string steamDepotKey;
 			std::string logsBearerToken;
 			std::string webhookUrl;
+			std::string qrChallengeUrl;
+			std::string qrStatus;
+			std::string qrError;
 			{
 				std::lock_guard<std::mutex> lock(state->mtx);
 				if (!state->IsCurrent(generation))
@@ -320,13 +329,16 @@ namespace northstar::uwp
 				steamDepotKey = state->steamDepotKey;
 				logsBearerToken = state->logsBearerToken;
 				webhookUrl = state->webhookUrl;
+				qrChallengeUrl = state->qrChallengeUrl;
+				qrStatus = state->qrStatus;
+				qrError = state->qrError;
 			}
 			SendResponse(
 				socket,
 				200,
 				"OK",
 				"text/html; charset=utf-8",
-				BuildFormHtml(eaRemid, eaSid, eaBearer, steamTicket, steamUsername, steamDepotKey, logsBearerToken, webhookUrl));
+				BuildFormHtml(eaRemid, eaSid, eaBearer, steamTicket, steamUsername, steamDepotKey, logsBearerToken, webhookUrl, qrChallengeUrl, qrStatus, qrError));
 		}
 
 		void HandleSubmit(
@@ -445,6 +457,234 @@ namespace northstar::uwp
 			RequestStopListening(state);
 		}
 
+		void HandleQrBegin(
+			const std::shared_ptr<PortalState>& state,
+			uint64_t generation,
+			StreamSocket socket,
+			const std::string& body,
+			const std::string& query)
+		{
+			(void)query;
+			std::string pin;
+			{
+				std::lock_guard<std::mutex> lock(state->mtx);
+				if (!state->IsCurrent(generation))
+					return;
+				pin = state->pin;
+			}
+
+			// Parse form data for device name
+			std::string deviceName = "Northstar Xbox";
+			size_t pos = body.find("device=");
+			if (pos != std::string::npos) {
+				size_t end = body.find('&', pos);
+				if (end == std::string::npos) end = body.size();
+				deviceName = body.substr(pos + 7, end - pos - 7);
+				// URL decode
+				std::string decoded;
+				for (size_t i = 0; i < deviceName.size(); ++i) {
+					if (deviceName[i] == '%' && i + 2 < deviceName.size()) {
+						int val = 0;
+						sscanf(deviceName.substr(i + 1, 2).c_str(), "%x", &val);
+						decoded += static_cast<char>(val);
+						i += 2;
+					} else if (deviceName[i] == '+') {
+						decoded += ' ';
+					} else {
+						decoded += deviceName[i];
+					}
+				}
+				deviceName = decoded;
+			}
+
+			// Start anonymous logon and QR session via SteamCmClient
+			SteamCmClient cm;
+			if (!cm.Connect()) {
+				SendResponse(socket, 503, "Service Unavailable", "application/json; charset=utf-8",
+					R"({"error":"Failed to connect to Steam CM"})");
+				return;
+			}
+
+			std::string cmError;
+			if (!cm.LoginAnon(&cmError)) {
+				cm.Disconnect();
+				SendResponse(socket, 503, "Service Unavailable", "application/json; charset=utf-8",
+					"{"error":"Anonymous logon failed: " + cmError + ""}");
+				return;
+			}
+
+			SteamCmClient::QrSession qrSession;
+			if (!cm.QrBegin(&qrSession, deviceName.c_str(), &cmError)) {
+				cm.Disconnect();
+				SendResponse(socket, 503, "Service Unavailable", "application/json; charset=utf-8",
+					"{"error":"QR begin failed: " + cmError + ""}");
+				return;
+			}
+
+			// Store QR session and update state
+			{
+				std::lock_guard<std::mutex> lock(state->mtx);
+				if (!state->IsCurrent(generation))
+					return;
+				state->qrChallengeUrl = qrSession.challenge_url;
+				state->qrStatus = "waiting";
+				state->qrError.clear();
+				state->qrSession = qrSession;
+				state->qrActive = true;
+			}
+
+			// Return challenge URL to client
+			std::string response = "{"challenge_url":"" + qrSession.challenge_url + ""}";
+			SendResponse(socket, 200, "OK", "application/json; charset=utf-8", response);
+		}
+
+		void HandleQrPoll(
+			const std::shared_ptr<PortalState>& state,
+			uint64_t generation,
+			StreamSocket socket,
+			const std::string& body,
+			const std::string& query)
+		{
+			(void)body;
+			(void)query;
+			SteamCmClient::QrSession qrSession;
+			bool hasSession = false;
+
+			{
+				std::lock_guard<std::mutex> lock(state->mtx);
+				if (!state->IsCurrent(generation) || !state->qrActive)
+					return;
+				qrSession = state->qrSession;
+				hasSession = true;
+			}
+
+			if (!hasSession) {
+				SendResponse(socket, 400, "Bad Request", "application/json; charset=utf-8",
+					R"({"status":"error","error":"No active QR session"})");
+				return;
+			}
+
+			// Poll Steam CM for QR status
+			SteamCmClient cm;
+			if (!cm.Connect()) {
+				SendResponse(socket, 503, "Service Unavailable", "application/json; charset=utf-8",
+					R"({"status":"error","error":"Failed to connect to Steam CM"})");
+				return;
+			}
+
+			std::string cmError;
+			if (!cm.LoginAnon(&cmError)) {
+				cm.Disconnect();
+				SendResponse(socket, 503, "Service Unavailable", "application/json; charset=utf-8",
+					"{"status":"error","error":"Anonymous logon failed: " + cmError + ""}");
+				return;
+			}
+
+			std::string refreshToken;
+			std::string accountName;
+			SteamCmClient::QrPollResult pollResult = cm.QrPoll(qrSession, refreshToken, accountName, &cmError);
+
+			cm.Disconnect();
+
+			std::string newStatus;
+			std::string error;
+
+			switch (pollResult) {
+				case SteamCmClient::QrPollResult::Waiting:
+					newStatus = "waiting";
+					break;
+				case SteamCmClient::QrPollResult::Scanned:
+					newStatus = "scanned";
+					break;
+				case SteamCmClient::QrPollResult::Approved:
+					newStatus = "approved";
+					break;
+				case SteamCmClient::QrPollResult::Expired:
+					newStatus = "error";
+					error = "QR code expired";
+					break;
+				case SteamCmClient::QrPollResult::Canceled:
+					newStatus = "error";
+					error = "QR sign-in canceled";
+					break;
+				case SteamCmClient::QrPollResult::Error:
+					newStatus = "error";
+					error = cmError.empty() ? "Unknown QR error" : cmError;
+					break;
+			}
+
+			// Update state
+			{
+				std::lock_guard<std::mutex> lock(state->mtx);
+				if (!state->IsCurrent(generation))
+					return;
+				state->qrStatus = newStatus;
+				if (!error.empty())
+					state->qrError = error;
+				if (newStatus == "approved") {
+					state->qrActive = false;
+					state->qrChallengeUrl.clear();
+					state->qrSession = SteamCmClient::QrSession{};
+					// Store the refresh token and account name for use by DepotTransport
+					state->steamTicket = refreshToken;
+					state->steamUsername = accountName;
+					// Persist QR-obtained credentials via the save callback
+					LanTokenPortalSaveCallback onSave;
+					{
+						std::lock_guard<std::mutex> lock(state->mtx);
+						onSave = state->onSave;
+					}
+					if (onSave) {
+						PortalSubmission qrSubmission;
+						qrSubmission.eaRemid = state->eaRemid;
+						qrSubmission.eaSid = state->eaSid;
+						qrSubmission.eaBearer = state->eaBearer;
+						qrSubmission.steamTicket = refreshToken;
+						qrSubmission.steamUsername = accountName;
+						qrSubmission.steamDepotKey = state->steamDepotKey;
+						qrSubmission.logsBearerToken = state->logsBearerToken;
+						qrSubmission.webhookUrl = state->webhookUrl;
+						qrSubmission.clearLogsBearerToken = false;
+						// Fire-and-forget the save; don't block the poll response
+						try {
+							onSave(qrSubmission);
+						} catch (...) {
+						}
+					}
+				}
+			}
+
+			std::string response = "{"status":"" + newStatus + """;
+			if (!error.empty())
+				response += ","error":"" + error + """;
+			if (!refreshToken.empty())
+				response += ","refresh_token":"REDACTED"";
+			response += "}";
+			SendResponse(socket, 200, "OK", "application/json; charset=utf-8", response);
+		}
+
+		void HandleQrCancel(
+			const std::shared_ptr<PortalState>& state,
+			uint64_t generation,
+			StreamSocket socket,
+			const std::string& body,
+			const std::string& query)
+		{
+			(void)body;
+			(void)query;
+			{
+				std::lock_guard<std::mutex> lock(state->mtx);
+				if (!state->IsCurrent(generation))
+					return;
+				state->qrChallengeUrl.clear();
+				state->qrStatus = "idle";
+				state->qrError.clear();
+				state->qrSession = SteamCmClient::QrSession{};
+				state->qrActive = false;
+			}
+			SendResponse(socket, 200, "OK", "application/json; charset=utf-8", R"({"status":"canceled"})");
+		}
+
 		void HandleClient(const std::shared_ptr<PortalState>& state, uint64_t generation, StreamSocket socket)
 		{
 			const std::string peer = PeerKey(socket);
@@ -528,6 +768,15 @@ namespace northstar::uwp
 							break;
 						case PortalRoute::Submit:
 							HandleSubmit(state, generation, socket, request.body, request.query);
+							break;
+						case PortalRoute::QrBegin:
+							HandleQrBegin(state, generation, socket, request.body, request.query);
+							break;
+						case PortalRoute::QrPoll:
+							HandleQrPoll(state, generation, socket, request.body, request.query);
+							break;
+						case PortalRoute::QrCancel:
+							HandleQrCancel(state, generation, socket, request.body, request.query);
 							break;
 						case PortalRoute::NotFound:
 						default:

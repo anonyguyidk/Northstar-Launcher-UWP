@@ -741,7 +741,7 @@ int main()
 		// The PIN is only shown on the launcher screen. Embedding it in the
 		// served page would let any host on the LAN read it with GET / and
 		// defeat the PIN gate.
-		const std::string html = BuildFormHtml("", "", "", "", "", "", "", "");
+		const std::string html = BuildFormHtml("", "", "", "", "", "", "", "", "", "", "");
 		ASSERT(html.find("123456") == std::string::npos);
 		ASSERT(html.find("PIN: <strong>") == std::string::npos);
 		// The page still asks for the PIN in the form.
@@ -753,7 +753,7 @@ int main()
 	TEST("BuildFormHtml never echoes a credential value")
 	{
 		const std::string html =
-			BuildFormHtml("SECRET_REMID", "SECRET_SID", "QV0SECRET_BEARER", "eyJSECRET_TICKET", "SECRET_USER", "SECRET_DEPOT", "", "");
+			BuildFormHtml("SECRET_REMID", "SECRET_SID", "QV0SECRET_BEARER", "eyJSECRET_TICKET", "SECRET_USER", "SECRET_DEPOT", "", "", "", "", "");
 		ASSERT(html.find("SECRET_REMID") == std::string::npos);
 		ASSERT(html.find("SECRET_SID") == std::string::npos);
 		ASSERT(html.find("QV0SECRET_BEARER") == std::string::npos);
@@ -767,7 +767,7 @@ int main()
 
 	TEST("BuildFormHtml reports an unset field without leaking anything")
 	{
-		const std::string html = BuildFormHtml("", "", "", "", "", "", "", "");
+		const std::string html = BuildFormHtml("", "", "", "", "", "", "", "", "", "", "");
 		ASSERT(html.find("Not set") != std::string::npos);
 		ASSERT(html.find("Configured") == std::string::npos);
 	}
@@ -775,14 +775,14 @@ int main()
 
 	TEST("BuildFormHtml posts to the submit route")
 	{
-		const std::string html = BuildFormHtml("", "", "", "", "", "", "", "");
+		const std::string html = BuildFormHtml("", "", "", "", "", "", "", "", "", "", "");
 		ASSERT(html.find("method=\"POST\" action=\"/submit\"") != std::string::npos);
 	}
 	END_TEST();
 
 	TEST("BuildFormHtml includes logs bearer token field and clear checkbox")
 	{
-		const std::string html = BuildFormHtml("", "", "", "", "", "", "EXISTING_TOKEN", "https://hooks.example.com/hooks/agent");
+		const std::string html = BuildFormHtml("", "", "", "", "", "", "EXISTING_TOKEN", "https://hooks.example.com/hooks/agent", "", "", "");
 		ASSERT(html.find("Logs Bearer Token") != std::string::npos);
 		ASSERT(html.find("name=\"logs_bearer_token\"") != std::string::npos);
 		ASSERT(html.find("name=\"logs_bearer_clear\"") != std::string::npos);
@@ -794,7 +794,7 @@ int main()
 
 	TEST("BuildFormHtml shows Not set when logs bearer token is empty")
 	{
-		const std::string html = BuildFormHtml("", "", "", "", "", "", "", "https://hooks.example.com/hooks/agent");
+		const std::string html = BuildFormHtml("", "", "", "", "", "", "", "https://hooks.example.com/hooks/agent", "", "", "");
 		ASSERT(html.find("Not set") != std::string::npos);
 		ASSERT(html.find("Configured") == std::string::npos);
 	}
@@ -802,7 +802,7 @@ int main()
 
 	TEST("BuildFormHtml includes webhook URL as an editable field")
 	{
-		const std::string html = BuildFormHtml("", "", "", "", "", "", "", "https://hooks.example.com/hooks/agent");
+		const std::string html = BuildFormHtml("", "", "", "", "", "", "", "https://hooks.example.com/hooks/agent", "", "", "");
 		ASSERT(html.find("https://hooks.example.com/hooks/agent") != std::string::npos);
 		ASSERT(html.find("name=\"webhook_url\"") != std::string::npos);
 		ASSERT(html.find("readonly") == std::string::npos);

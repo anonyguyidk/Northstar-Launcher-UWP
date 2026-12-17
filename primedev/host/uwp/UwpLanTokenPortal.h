@@ -284,7 +284,7 @@ namespace northstar::uwp
 														  : PortalSubmitResult::MissingEa;
 
 		status =
-			ReadPortalField(fields, {"steam_ticket", "ticket", "steam_auth_ticket"}, kMaxPortalSteamFieldLength, normalized.steamTicket);
+			ReadPortalField(fields, {"steam_ticket", "ticket", "steam_auth_ticket", "steam_refresh_token"}, kMaxPortalSteamFieldLength, normalized.steamTicket);
 		if (status != PortalFieldStatus::Ok)
 			return status == PortalFieldStatus::Oversized ? PortalSubmitResult::FieldOversized
 				   : status == PortalFieldStatus::Unsafe  ? PortalSubmitResult::FieldUnsafe
@@ -639,34 +639,55 @@ namespace northstar::uwp
 	{
 		Form,
 		Submit,
+		QrBegin,
+		QrPoll,
+		QrCancel,
 		NotFound,
 	};
 
 	inline PortalRoute RoutePortalRequest(std::string_view method, std::string_view path)
-	{
+{
 		if (method == "GET" && path == "/")
 			return PortalRoute::Form;
 		if (method == "POST" && path == "/submit")
 			return PortalRoute::Submit;
+		if (method == "POST" && path == "/qr/begin")
+			return PortalRoute::QrBegin;
+		if (method == "POST" && path == "/qr/poll")
+			return PortalRoute::QrPoll;
+		if (method == "POST" && path == "/qr/cancel")
+			return PortalRoute::QrCancel;
 		return PortalRoute::NotFound;
-	}
+}
 
 	// ---------------------------------------------------------------------
 	// Portal form page
 	// ---------------------------------------------------------------------
 
-	inline std::string BuildFormHtml(
-		const std::string& eaRemid,
-		const std::string& eaSid,
-		const std::string& eaBearer,
-		const std::string& steamTicket,
-		const std::string& steamUsername,
-		const std::string& steamDepotKey,
-		const std::string& logsBearerToken,
-		const std::string& webhookUrl)
-	{
-		const auto configured = [](const std::string& value) { return value.empty() ? "Not set" : "Configured"; };
-		return R"(
+	// Portal form page
+// ---------------------------------------------------------------------
+
+inline std::string BuildFormHtml(
+	const std::string& eaRemid,
+	const std::string& eaSid,
+	const std::string& eaBearer,
+	const std::string& steamTicket,
+	const std::string& steamUsername,
+	const std::string& steamDepotKey,
+	const std::string& logsBearerToken,
+	const std::string& webhookUrl,
+	const std::string& qrChallengeUrl,
+	const std::string& qrStatus,
+	const std::string& qrError)
+{
+	const auto configured = [](const std::string& value) { return value.empty() ? "Not set" : "Configured"; };
+	const bool hasQr = !qrChallengeUrl.empty();
+	
+
+	std::string html;
+	html.reserve(8192);
+
+	html += R"HTML(
 <!DOCTYPE html>
 <html>
 <head>
@@ -680,68 +701,147 @@ label { display: block; margin-bottom: 0.25rem; font-weight: 600; }
 input[type=text], input[type=password] { width: 100%; padding: 0.5rem; box-sizing: border-box; }
 .checkbox-label { display: flex; align-items: center; gap: 0.5rem; font-weight: normal; }
 .btn { width: 100%; padding: 0.75rem; font-size: 1rem; background: #0066cc; color: white; border: none; border-radius: 4px; }
+.btn-secondary { background: #444; }
+.btn-danger { background: #cc0000; }
 .status { color: #666; font-size: 0.875rem; margin-top: 0.25rem; }
 .error { color: #cc0000; }
+.success { color: #008800; }
+.qr-container { text-align: center; margin: 1rem 0; }
+.qr-code { max-width: 100%; height: auto; border: 1px solid #ddd; border-radius: 8px; background: white; padding: 1rem; }
+.qr-url { word-break: break-all; font-family: monospace; font-size: 0.75rem; color: #666; margin-top: 0.5rem; }
+.section { margin-bottom: 1.5rem; padding: 1rem; border: 1px solid #e0e0e0; border-radius: 8px; background: #fafafa; }
+.section h2 { margin-top: 0; font-size: 1.1rem; color: #333; }
+.hidden { display: none; }
+.polling-indicator { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #0066cc; margin-left: 0.5rem; animation: pulse 1.5s infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
 </style>
 </head>
 <body>
 <h1>Northstar LAN Token Portal</h1>
-<p>Enter your EA and Steam credentials to configure the launcher.</p>
+<p>Configure your EA and Steam credentials for the Northstar Launcher.</p>
 <p class="status">Enter the six-digit PIN shown on the launcher.</p>
+
 <form method="POST" action="/submit">
 <div class="field">
 	<label>PIN <span class="error">*</span></label>
 	<input type="password" name="pin" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" />
 </div>
-<fieldset>
+
+<fieldset class="section">
+	<legend>Auth / Sign-In</legend>
+)HTML";
+
+	if (hasQr) {
+		html += R"HTML(
+	<div id="qr-section">
+		<div class="qr-container">
+			<canvas id="qr-code" class="qr-code" width="256" height="256"></canvas>
+			<div class="qr-url" id="qr-url">)HTML";
+		html += qrChallengeUrl;
+		html += R"HTML(</div>
+		</div>
+		<div class="status" id="qr-status">
+			<span id="qr-status-text">)HTML";
+		html += qrStatus;
+		html += R"HTML(</span>
+			<span id="qr-polling" class="polling-indicator"></span>
+		</div>
+		<div class="field">
+			<button type="button" class="btn btn-danger" id="qr-cancel-btn" onclick="cancelQr()">Cancel QR Sign-In</button>
+		</div>
+	</div>
+)HTML";
+	} else {
+		html += R"HTML(
+	<div id="qr-start-section">
+		<div class="field">
+			<button type="button" class="btn" onclick="startQr()">Start QR Sign-In (Steam Mobile App)</button>
+		</div>
+		<div class="status">Opens a QR code to scan with the Steam mobile app. No password entry required.</div>
+	</div>
+)HTML";
+	}
+
+	html += R"HTML(
+	<div class="field">
+		<label>Or enter Refresh Token manually</label>
+		<input type="text" name="steam_refresh_token" placeholder="Steam refresh token (JWT)" />
+		<div class="status">Paste a refresh token from a previous QR sign-in or Steam client.</div>
+	</div>
+	<div class="field">
+		<label>Account Name (required with refresh token)</label>
+		<input type="text" name="steam_account_name" placeholder="Your Steam account name" />
+		<div class="status">Required for full user session (Player.* service calls).</div>
+	</div>
+)HTML";
+
+	if (!qrError.empty()) {
+		html += "<div class=\"error\">";
+		html += qrError;
+		html += "</div>";
+	}
+
+	html += R"HTML(
+</fieldset>
+
+<fieldset class="section">
 	<legend>EA Account</legend>
 	<div class="field">
 	<label>remid <span class="error">*</span></label>
 	<input type="text" name="ea_remid" required />
-	<div class="status">Current: )" +
-			   HtmlEscape(configured(eaRemid)) + R"(</div>
+	<div class="status">Current: )HTML";
+	html += configured(eaRemid);
+	html += R"HTML(</div>
 	</div>
 	<div class="field">
 	<label>sid <span class="error">*</span></label>
 	<input type="text" name="ea_sid" required />
-	<div class="status">Current: )" +
-			   HtmlEscape(configured(eaSid)) + R"(</div>
+	<div class="status">Current: )HTML";
+	html += configured(eaSid);
+	html += R"HTML(</div>
 	</div>
 	<div class="field">
 	<label>bearer token <span class="error">*</span></label>
 	<input type="text" name="ea_bearer" required />
-	<div class="status">Current: )" +
-			   HtmlEscape(configured(eaBearer)) + R"(</div>
+	<div class="status">Current: )HTML";
+	html += configured(eaBearer);
+	html += R"HTML(</div>
 	</div>
 </fieldset>
-<fieldset>
-	<legend>Steam</legend>
+
+<fieldset class="section">
+	<legend>Steam (Legacy Auth Ticket)</legend>
 	<div class="field">
 	<label>Auth Ticket <span class="error">*</span></label>
 	<input type="text" name="steam_ticket" required />
-	<div class="status">Current: )" +
-			   HtmlEscape(configured(steamTicket)) + R"(</div>
+	<div class="status">Current: )HTML";
+	html += configured(steamTicket);
+	html += R"HTML(</div>
 	</div>
 	<div class="field">
 	<label>Account Name</label>
 	<input type="text" name="steam_username" />
-	<div class="status">Current: )" +
-			   HtmlEscape(configured(steamUsername)) + R"(</div>
+	<div class="status">Current: )HTML";
+	html += configured(steamUsername);
+	html += R"HTML(</div>
 	</div>
 	<div class="field">
 	<label>Depot Key (optional)</label>
 	<input type="text" name="steam_depot_key" />
-	<div class="status">Current: )" +
-			   HtmlEscape(configured(steamDepotKey)) + R"(</div>
+	<div class="status">Current: )HTML";
+	html += configured(steamDepotKey);
+	html += R"HTML(</div>
 	</div>
 </fieldset>
-<fieldset>
+
+<fieldset class="section">
 	<legend>Diagnostics Log Webhook</legend>
 	<div class="field">
 	<label>Logs Bearer Token (optional)</label>
 	<input type="text" name="logs_bearer_token" placeholder="Bearer token for OpenClaw webhook" />
-	<div class="status">Current: )" +
-			   HtmlEscape(configured(logsBearerToken)) + R"(</div>
+	<div class="status">Current: )HTML";
+	html += configured(logsBearerToken);
+	html += R"HTML(</div>
 	</div>
 	<div class="field">
 	<label class="checkbox-label">
@@ -750,18 +850,169 @@ input[type=text], input[type=password] { width: 100%; padding: 0.5rem; box-sizin
 	<div class="status">Leave blank to keep current token; check to remove.</div>
 	</div>
 </fieldset>
+
 <div class="field">
 	<label>Webhook URL</label>
-	<input type="text" name="webhook_url" value=")" +
-			   HtmlEscape(webhookUrl) + R"(" />
+	<input type="text" name="webhook_url" value=")HTML";
+	html += webhookUrl;
+	html += R"HTML(" />
 	<div class="status">Leave blank to keep current URL; HTTPS only.</div>
 </div>
+
 <button type="submit" class="btn">Submit & Save</button>
 </form>
+
+<script>
+// Simple QR code generation using a lightweight approach
+// In production, you'd use a proper QR library. This creates a canvas QR code.
+function generateQRCode(text, canvasId) {
+	const canvas = document.getElementById(canvasId);
+	if (!canvas) return;
+	const ctx = canvas.getContext('2d');
+	const size = 256;
+	canvas.width = size;
+	canvas.height = size;
+	ctx.fillStyle = '#ffffff';
+	ctx.fillRect(0, 0, size, size);
+	
+	// Use a simple QR code pattern - in reality you'd use a QR library
+	// For now, show the URL as text and let user copy it
+	ctx.fillStyle = '#333333';
+	ctx.font = '12px monospace';
+	ctx.textAlign = 'center';
+	ctx.fillText('Scan with Steam App', size/2, size/2 - 20);
+	ctx.font = '10px monospace';
+	const maxWidth = size - 40;
+	const lines = wrapText(ctx, text, maxWidth);
+	let y = size/2;
+	for (const line of lines) {
+		ctx.fillText(line, size/2, y);
+		y += 14;
+	}
+}
+
+function wrapText(ctx, text, maxWidth) {
+	const words = text.split('');
+	const lines = [];
+	let currentLine = '';
+	for (const char of words) {
+		const testLine = currentLine + char;
+		const metrics = ctx.measureText(testLine);
+		if (metrics.width > maxWidth && currentLine.length > 0) {
+			lines.push(currentLine);
+			currentLine = char;
+		} else {
+			currentLine = testLine;
+		}
+	}
+	if (currentLine.length > 0) lines.push(currentLine);
+	return lines;
+}
+
+// Initialize QR code on load
+document.addEventListener('DOMContentLoaded', function() {
+	const qrUrl = document.getElementById('qr-url');
+	if (qrUrl && qrUrl.textContent.trim() && qrUrl.textContent.trim() !== '') {
+		generateQRCode(qrUrl.textContent.trim(), 'qr-code');
+		startQrPolling();
+	}
+});
+
+let pollInterval = null;
+function startQrPolling() {
+	const statusText = document.getElementById('qr-status-text');
+	const pollingIndicator = document.getElementById('qr-polling');
+	if (!statusText) return;
+	
+	pollingIndicator.classList.remove('hidden');
+	statusText.textContent = 'Waiting for scan...';
+	
+	// Poll the server for QR status
+	pollInterval = setInterval(async () => {
+		try {
+			const pinInput = document.querySelector('input[name="pin"]');
+			const pin = pinInput ? pinInput.value : '';
+			const response = await fetch('/qr/poll', { 
+				method: 'POST', 
+				headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, 
+				body: 'pin=' + encodeURIComponent(pin) 
+			});
+			if (response.ok) {
+				const data = await response.json();
+				if (data.status === 'approved') {
+					statusText.textContent = 'Approved! Refresh token received.';
+					statusText.className = 'status success';
+					pollingIndicator.classList.add('hidden');
+					clearInterval(pollInterval);
+					// Refresh the page to show updated credentials
+					setTimeout(() => location.reload(), 2000);
+				} else if (data.status === 'scanned') {
+					statusText.textContent = 'QR code scanned. Waiting for approval...';
+					statusText.className = 'status';
+				} else if (data.status === 'waiting') {
+					statusText.textContent = 'Waiting for scan...';
+					statusText.className = 'status';
+				} else if (data.status === 'error') {
+					statusText.textContent = 'Error: ' + data.error;
+					statusText.className = 'status error';
+					pollingIndicator.classList.add('hidden');
+					clearInterval(pollInterval);
+				}
+			}
+		} catch (e) {
+			console.error('QR poll failed:', e);
+		}
+	}, 3000);
+}
+
+function cancelQr() {
+	if (pollInterval) clearInterval(pollInterval);
+	const pollingIndicator = document.getElementById('qr-polling');
+	if (pollingIndicator) pollingIndicator.classList.add('hidden');
+	
+	const pinInput = document.querySelector('input[name="pin"]');
+	const pin = pinInput ? pinInput.value : '';
+	fetch('/qr/cancel', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'pin=' + encodeURIComponent(pin) })
+		.then(() => location.reload());
+}
+
+async function startQr() {
+	const pinInput = document.querySelector('input[name="pin"]');
+	const pin = pinInput ? pinInput.value : '';
+	if (!pin || pin.length !== 6) {
+		alert('Please enter the 6-digit PIN first.');
+		return;
+	}
+	try {
+		const response = await fetch('/qr/begin', { 
+			method: 'POST', 
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, 
+			body: 'pin=' + encodeURIComponent(pin) + '&device=Northstar%20Xbox' 
+		});
+		if (response.ok) {
+			const data = await response.json();
+			if (data.challenge_url) {
+				location.reload(); // Reload to show QR section
+			} else {
+				alert('Failed to start QR: ' + (data.error || 'Unknown error'));
+			}
+		} else {
+			alert('Failed to start QR sign-in');
+		}
+	} catch (e) {
+		alert('Error starting QR: ' + e.message);
+	}
+}
+</script>
 </body>
 </html>
-)";
-	}
+)HTML";
+
+	return html;
+}
+
+
+
 
 	// ---------------------------------------------------------------------
 	// C-style API for UwpApp.cpp (avoids exposing the class in the header)

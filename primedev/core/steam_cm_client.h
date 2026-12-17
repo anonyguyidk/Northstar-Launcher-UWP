@@ -107,6 +107,14 @@ namespace NS::Steam
 		// handshake. Must succeed before any other call.
 		bool Connect(const CmClientConfig& config, std::string* error);
 
+		// Convenience overload with default configuration for anonymous/QR auth flow.
+		// Uses the default CM endpoint (ext1-sea1.steamserver.net:27017) and no credentials.
+		bool Connect(std::string* error = nullptr)
+		{
+			CmClientConfig config;
+			return Connect(config, error);
+		}
+
 		// Closes the connection and releases all session state.
 		void Disconnect();
 
@@ -149,6 +157,41 @@ namespace NS::Steam
 		// Extracts the individual user SteamID from a Steam refresh-token JWT
 		// (`sub` claim). Returns 0 for malformed/non-JWT input. Never logs it.
 		static std::uint64_t SteamIdFromRefreshToken(const std::string& refreshToken);
+
+		// QR Device Authentication (Steam mobile app sign-in)
+		// Result of a QR poll operation.
+		enum class QrPollResult : int32_t
+		{
+			Waiting = 0,      // User has not scanned yet (EResult 2/pending)
+			Scanned = 1,      // User scanned but not approved yet
+			Approved = 2,     // User approved; refresh_token and account_name available
+			Expired = 3,      // QR code expired (EResult 26/Timeout)
+			Canceled = 4,     // User canceled or session invalidated
+			Error = 5         // Other error (EResult != 1,2,26)
+		};
+
+		// Initiates a QR sign-in session. Returns a QrSession with challenge URL and poll interval.
+		// Caller must render the URL as a QR code and poll with QrPoll.
+		struct QrSession
+		{
+			std::uint64_t clientId = 0;
+			std::vector<std::uint8_t> requestId;
+			std::string challengeUrl;
+			float pollIntervalSeconds = 5.0f;
+		};
+
+		// Begins a QR authentication session. Requires anonymous logon first (LoginAnon).
+		// Returns true on success; populates session with challenge URL, client ID, request ID, and poll interval.
+		bool QrBegin(const std::string& deviceFriendlyName, QrSession& session, std::string* error);
+
+		// Polls the QR authentication session for completion.
+		// Returns QrPollResult indicating the current state.
+		// On Approved, populates refreshToken and accountName.
+		// On challenge rotation, updates session.clientId, session.challengeUrl and returns Waiting.
+		QrPollResult QrPoll(QrSession& session, std::string& refreshToken, std::string& accountName, std::string* error);
+
+		// Logs on anonymously (required before QR auth).
+		bool LoginAnon(std::string* error);
 
 		// Exposed for unit testing: builds the canonical unified-message wire
 		// format (target_job_name in the header, raw request protobuf body).

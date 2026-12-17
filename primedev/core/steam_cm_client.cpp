@@ -774,6 +774,262 @@ namespace NS::Steam
 		return true;
 	}
 
+
+// ============================================================================
+// QR Device Authentication (Steam mobile app sign-in)
+// ============================================================================
+
+bool SteamCmClient::LoginAnon(std::string* error)
+{
+	if (!IsConnected())
+	{
+		if (error)
+			*error = "Steam CM connection is not open";
+		return false;
+	}
+
+	// Anonymous logon: protocol_version=65580, client_package_version=1561159470
+	std::vector<std::uint8_t> body;
+	Protobuf::Writer writer(body);
+	writer.WriteVarint(1, kProtoVersion);
+	writer.WriteVarint(5, 1561159470);
+
+	const std::vector<std::uint8_t> message = m_impl->BuildMessage(EMsg::kClientLogon, body);
+	if (!m_impl->WriteFrame(message, error))
+		return false;
+
+	SteamEnvelope response;
+	if (!m_impl->WaitForMessage(EMsg::kClientLogOnResponse, 0, false, response, error))
+		return false;
+
+	// Parse eresult
+	Protobuf::Reader reader(response.body.data(), response.body.size());
+	std::uint32_t field = 0;
+	Protobuf::WireType wireType = Protobuf::WireType::Varint;
+	std::int32_t eresult = 0;
+	while (reader.ReadField(field, wireType))
+	{
+		if (field == 1 && wireType == Protobuf::WireType::Varint)
+		{
+			std::uint64_t value = 0;
+			reader.ReadVarint(value);
+			eresult = static_cast<std::int32_t>(value);
+		}
+		else if (!reader.SkipField(wireType))
+			break;
+	}
+
+	if (eresult != EResult::kOK)
+	{
+		if (error)
+			*error = "Anonymous logon failed (EResult " + std::to_string(eresult) + ")";
+		return false;
+	}
+
+	// Store session ID from anonymous logon for subsequent QR calls
+	m_impl->m_clientSessionId = response.clientSessionId;
+	m_clientSessionId = response.clientSessionId;
+
+	if (m_impl->config.log)
+		m_impl->config.log("CM: anon logon eresult=" + std::to_string(eresult));
+
+	return true;
+}
+
+bool SteamCmClient::QrBegin(const std::string& deviceFriendlyName, QrSession& session, std::string* error)
+{
+	if (!IsConnected())
+	{
+		if (error)
+			*error = "Steam CM connection is not open";
+		return false;
+	}
+
+	// Build Authentication.BeginAuthSessionViaQR#1 request
+	// device_friendly_name (field 1), platform_type (field 2 = 1 for SteamClient),
+	// device_details (field 3), website_id (field 4 = "Client")
+	std::vector<std::uint8_t> deviceDetails;
+	Protobuf::Writer ddWriter(deviceDetails);
+	ddWriter.WriteString(1, deviceFriendlyName);
+	ddWriter.WriteVarint(2, 1); // platform_type: k_ESteamClientPlatformType_SteamClient = 1
+
+	std::vector<std::uint8_t> body;
+	Protobuf::Writer writer(body);
+	writer.WriteString(1, deviceFriendlyName);        // device_friendly_name
+	writer.WriteVarint(2, 1);                          // platform_type
+	writer.WriteBytes(3, deviceDetails.data(), deviceDetails.size()); // device_details
+	writer.WriteString(4, "Client");                   // website_id
+
+	std::vector<std::uint8_t> responseBody;
+	if (!CallServiceMethod("Authentication", "BeginAuthSessionViaQR#1", body, responseBody, error))
+		return false;
+
+	// Parse response: client_id (field 1), challenge_url (field 2), request_id (field 3), interval (field 4)
+	Protobuf::Reader reader(responseBody.data(), responseBody.size());
+	std::uint32_t field = 0;
+	Protobuf::WireType wireType = Protobuf::WireType::Varint;
+	while (reader.ReadField(field, wireType))
+	{
+		if (field == 1 && wireType == Protobuf::WireType::Varint)
+		{
+			std::uint64_t value = 0;
+			reader.ReadVarint(value);
+			session.clientId = value;
+		}
+		else if (field == 2 && wireType == Protobuf::WireType::LengthDelimited)
+		{
+			std::vector<std::uint8_t> bytes;
+			reader.ReadBytes(bytes);
+			session.challengeUrl.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+		}
+		else if (field == 3 && wireType == Protobuf::WireType::LengthDelimited)
+		{
+			std::vector<std::uint8_t> bytes;
+			reader.ReadBytes(bytes);
+			session.requestId = std::move(bytes);
+		}
+		else if (field == 4 && wireType == Protobuf::WireType::Fixed32)
+		{
+			std::uint32_t value = 0;
+			reader.ReadFixed32(value);
+			session.pollIntervalSeconds = static_cast<float>(value);
+		}
+		else if (!reader.SkipField(wireType))
+			break;
+	}
+
+	if (session.clientId == 0 || session.challengeUrl.empty() || session.requestId.empty())
+	{
+		if (error)
+			*error = "QR begin response missing required fields";
+		return false;
+	}
+
+	if (m_impl->config.log)
+		m_impl->config.log("CM: QR begin clientId=" + std::to_string(session.clientId) +
+		                   " interval=" + std::to_string(session.pollIntervalSeconds));
+
+	return true;
+}
+
+SteamCmClient::QrPollResult SteamCmClient::QrPoll(QrSession& session, std::string& refreshToken, std::string& accountName, std::string* error)
+{
+	if (!IsConnected())
+	{
+		if (error)
+			*error = "Steam CM connection is not open";
+		return QrPollResult::Error;
+	}
+
+	// Build Authentication.PollAuthSessionStatus#1 request
+	// client_id (field 1), request_id (field 2)
+	std::vector<std::uint8_t> body;
+	Protobuf::Writer writer(body);
+	writer.WriteVarint(1, session.clientId);
+	writer.WriteBytes(2, session.requestId.data(), session.requestId.size());
+
+	std::vector<std::uint8_t> responseBody;
+	int32_t cmError = 2;
+	if (!CallServiceMethod("Authentication", "PollAuthSessionStatus#1", body, responseBody, error))
+		return QrPollResult::Error;
+
+	// Parse response:
+	// client_id (field 1) - may rotate
+	// challenge_url (field 2) - may rotate
+	// refresh_token (field 3) - set on success
+	// account_name (field 6) - set on success
+	// remote_allowed (field 5) - bool
+	Protobuf::Reader reader(responseBody.data(), responseBody.size());
+	std::uint32_t field = 0;
+	Protobuf::WireType wireType = Protobuf::WireType::Varint;
+	bool hasRefreshToken = false;
+	bool hasAccountName = false;
+	bool clientIdRotated = false;
+	bool urlRotated = false;
+
+	while (reader.ReadField(field, wireType))
+	{
+		if (field == 1 && wireType == Protobuf::WireType::Varint)
+		{
+			std::uint64_t value = 0;
+			reader.ReadVarint(value);
+			if (value != 0 && value != session.clientId)
+			{
+				session.clientId = value;
+				clientIdRotated = true;
+			}
+		}
+		else if (field == 2 && wireType == Protobuf::WireType::LengthDelimited)
+		{
+			std::vector<std::uint8_t> bytes;
+			reader.ReadBytes(bytes);
+			if (!bytes.empty())
+			{
+				std::string newUrl(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+				if (newUrl != session.challengeUrl)
+				{
+					session.challengeUrl = std::move(newUrl);
+					urlRotated = true;
+				}
+			}
+		}
+		else if (field == 3 && wireType == Protobuf::WireType::LengthDelimited)
+		{
+			std::vector<std::uint8_t> bytes;
+			reader.ReadBytes(bytes);
+			refreshToken.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+			hasRefreshToken = true;
+		}
+		else if (field == 6 && wireType == Protobuf::WireType::LengthDelimited)
+		{
+			std::vector<std::uint8_t> bytes;
+			reader.ReadBytes(bytes);
+			accountName.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+			hasAccountName = true;
+		}
+		else if (field == 5 && wireType == Protobuf::WireType::Varint)
+		{
+			std::uint64_t value = 0;
+			reader.ReadVarint(value);
+			// remote_allowed = (value != 0)
+		}
+		else if (!reader.SkipField(wireType))
+			break;
+	}
+
+	if (m_impl->config.log)
+		m_impl->config.log("CM: QR poll eresult=" + std::to_string(cmError) +
+		                   " rotated=" + (clientIdRotated || urlRotated ? "true" : "false") +
+		                   " hasToken=" + (hasRefreshToken ? "true" : "false"));
+
+	// Map EResult to QrPollResult
+	// Steam protocol values for Authentication.PollAuthSessionStatus:
+	// 1 = OK (success, refresh_token + account_name present)
+	// 2 = Pending (waiting for user scan/approval, or challenge rotated)
+	// 26 = Timeout (expired)
+	// 9 = InvalidParam (canceled/invalid)
+	// other = error
+	// Note: EResult::kInvalid = 2 is "pending" in this context, not a failure
+	// EResult::kTimeout = 69 is network timeout; QR expired uses 26 (different from kTimeout)
+	switch (cmError)
+	{
+		case EResult::kOK: // 1
+			if (hasRefreshToken && hasAccountName)
+				return QrPollResult::Approved;
+			return QrPollResult::Error;
+		case 2: // EResult::kInvalid = 2 means "pending" for QR auth
+			if (clientIdRotated || urlRotated)
+				return QrPollResult::Waiting; // Challenge rotated
+			return QrPollResult::Scanned;
+		case 26: // Timeout/expired (different from EResult::kTimeout=69)
+			return QrPollResult::Expired;
+		case 9: // InvalidParam = canceled
+			return QrPollResult::Canceled;
+		default:
+			return QrPollResult::Error;
+	}
+}
+
 	bool SteamCmClient::GetProductInfo(std::uint32_t appId, ProductInfo& productInfo, std::string* error)
 	{
 		if (!IsConnected() || !m_impl->loggedOn)
