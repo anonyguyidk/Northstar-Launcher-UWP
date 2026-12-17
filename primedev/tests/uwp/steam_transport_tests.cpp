@@ -2555,6 +2555,165 @@ bool test_test_depottransport_cancellation_is_observable()
 	END_TEST();
 }
 
+// Test: depot transport preserves the original server logon error across reconnect/retry
+// Verifies that EResult 20 from the first attempt is not clobbered by subsequent
+// connection write failures on retry attempts 2 and 3.
+bool test_test_depottransport_reconnect_preserves_server_error()
+{
+	// Mock CM that returns EResult 20 on first logon, then fails the socket write
+	// on the first reconnect attempt (attempt 2), then fails to connect on
+	// attempt 3. The original EResult 20 must survive to the final error string.
+	class TrackingMockCmServer
+	{
+	public:
+		std::shared_ptr<ScriptedByteStream> stream = std::make_shared<ScriptedByteStream>();
+		const std::vector<std::uint8_t> sessionKey = std::vector<std::uint8_t>(32, 0x42);
+		std::vector<std::vector<std::uint8_t>> serverFrames;
+
+		void EnqueuePlaintextFrame(const std::vector<std::uint8_t>& payload) { serverFrames.push_back(BuildVt01Frame(payload)); }
+
+		void EnqueueFrame(const std::vector<std::uint8_t>& payload)
+		{
+			const std::vector<std::uint8_t> random {0x21, 0x22, 0x23};
+			std::vector<std::uint8_t> hmacInput = random;
+			hmacInput.insert(hmacInput.end(), payload.begin(), payload.end());
+			std::uint8_t hash[Crypto::kHmacSha1Size];
+			Crypto::HmacSha1(sessionKey.data(), 16, hmacInput.data(), hmacInput.size(), hash);
+
+			std::uint8_t iv[16];
+			std::memcpy(iv, hash, 13);
+			std::memcpy(iv + 13, random.data(), random.size());
+			std::vector<std::uint8_t> encryptedPayload(16);
+			Crypto::Aes256EcbEncrypt(sessionKey.data(), iv, encryptedPayload.data());
+			std::vector<std::uint8_t> cipherText;
+			std::string error;
+			if (!Crypto::Aes256CbcEncryptPkcs7(sessionKey.data(), iv, payload.data(), payload.size(), cipherText, &error))
+				return;
+			encryptedPayload.insert(encryptedPayload.end(), cipherText.begin(), cipherText.end());
+			serverFrames.push_back(BuildVt01Frame(encryptedPayload));
+		}
+
+		void Flush()
+		{
+			for (const auto& frame : serverFrames)
+				stream->reads.push_back(frame);
+			serverFrames.clear();
+		}
+
+		// Build logon response with given EResult
+		std::vector<std::uint8_t> BuildLogonResponse(std::uint32_t eresult)
+		{
+			std::vector<std::uint8_t> logonResponseBytes;
+			Protobuf::Writer logonResponse {logonResponseBytes};
+			logonResponse.WriteVarint(1, eresult);
+			logonResponse.WriteVarint(3, 30);
+			logonResponse.WriteVarint(7, 1);
+			logonResponse.WriteFixed64(20, 0x0110000101234567ull);
+			return BuildProtobufMessage(EMsg::kClientLogOnResponse, logonResponseBytes);
+		}
+	};
+
+	TrackingMockCmServer cm;
+
+	// Initial handshake frames for first connection
+	cm.stream->reads.push_back(BuildVt01Frame(BuildChannelEncryptRequest()));
+	cm.EnqueuePlaintextFrame(BuildChannelEncryptResult());
+
+	// First logon attempt: EResult 20 (ServiceUnavailable)
+	cm.EnqueueFrame(cm.BuildLogonResponse(20));
+
+	cm.Flush();
+
+	auto mockHttp = std::make_shared<MockHttpClient>();
+
+	const std::filesystem::path target = std::filesystem::temp_directory_path() / ("northstar-depot-test-reconnect-" + std::to_string(::getpid()));
+	std::error_code ec;
+	std::filesystem::remove_all(target, ec);
+
+	DepotTransportConfig config;
+	config.appId = 1237970;
+	config.depotId = 1237971;
+	config.accountName = "tester";
+	config.refreshToken = "mock-refresh-token";
+	config.targetDirectory = target.string();
+	config.maxWorkers = 2;
+	config.sessionKeyForTesting = cm.sessionKey;
+
+	// Track which connection attempt we're on to fail the second handshake's write
+	std::uint32_t connectionAttempt = 0;
+	std::uint32_t writeCallInConnection = 0;
+	std::shared_ptr<ScriptedByteStream> sharedStream = cm.stream;
+	config.streamFactory = [sharedStream, &connectionAttempt, &writeCallInConnection](const std::string&, std::uint16_t) -> std::unique_ptr<IByteStream>
+	{
+		class TrackingStream final : public IByteStream
+		{
+		public:
+			explicit TrackingStream(std::shared_ptr<ScriptedByteStream> target,
+			                        std::uint32_t& connAttempt, std::uint32_t& writeInConn)
+				: m_target(std::move(target)), m_connAttempt(connAttempt), m_writeInConn(writeInConn)
+			{
+			}
+			std::size_t Read(std::uint8_t* buffer, std::size_t size, std::uint32_t timeoutMs) override
+			{
+				return m_target->Read(buffer, size, timeoutMs);
+			}
+			bool Write(const std::uint8_t* buffer, std::size_t size) override
+			{
+				++m_writeInConn;
+				// Fail the write on the SECOND connection's handshake (write #1 or #2 of that connection)
+				// Connection attempt 1: handshake write (ChannelEncryptResponse) + LogOn request write = 2 writes
+				// Connection attempt 2: handshake write should fail
+				if (m_connAttempt >= 2 && m_writeInConn <= 2)
+					return false;
+				return m_target->Write(buffer, size);
+			}
+			void Close() override
+			{
+				m_target->closed = true;
+				// On close, we're moving to the next connection attempt
+				++m_connAttempt;
+				m_writeInConn = 0;
+			}
+
+		private:
+			std::shared_ptr<ScriptedByteStream> m_target;
+			std::uint32_t& m_connAttempt;
+			std::uint32_t& m_writeInConn;
+		};
+		return std::make_unique<TrackingStream>(sharedStream, connectionAttempt, writeCallInConnection);
+	};
+
+	config.httpClientFactory = [mockHttp]() -> std::unique_ptr<IHttpClient>
+	{
+		class ForwardingClient final : public IHttpClient
+		{
+		public:
+			explicit ForwardingClient(std::shared_ptr<MockHttpClient> target) : m_target(std::move(target)) {}
+			Response Get(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers) override
+			{
+				return m_target->Get(url, headers);
+			}
+		private:
+			std::shared_ptr<MockHttpClient> m_target;
+		};
+		return std::make_unique<ForwardingClient>(mockHttp);
+	};
+
+	DepotTransport transport;
+	DepotTransportResult result;
+	std::string error;
+
+	// Should fail, and the error must contain "EResult 20"
+	const bool transportOk = transport.Run(config, result, &error);
+
+	ASSERT(!transportOk);
+	ASSERT(error.find("EResult 20") != std::string::npos);
+	ASSERT(error.find("Steam logon failed") != std::string::npos);
+
+	std::filesystem::remove_all(target, ec);
+	END_TEST();
+}
+
 int main()
 {
 	printf("\n=== Steam depot transport unit tests ===\n\n");
@@ -3021,7 +3180,28 @@ int main()
 	}
 	printf("TEST: %s ... ", "test_test_depottransport_cancellation_is_observable");
 	fflush(stdout);
-
+	if (test_test_depottransport_cancellation_is_observable())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
+	printf("TEST: %s ... ", "test_test_depottransport_reconnect_preserves_server_error");
+	fflush(stdout);
+	if (test_test_depottransport_reconnect_preserves_server_error())
+	{
+		++testsPassed;
+		printf("PASS\n");
+	}
+	else
+	{
+		++testsFailed;
+		printf("\n  -> FAILED\n");
+	}
 	printf("TEST: %s ... ", "test_test_depotdownloader_pause_resume_cycle");
 	fflush(stdout);
 	if (test_test_depotdownloader_pause_resume_cycle())
@@ -3168,6 +3348,7 @@ int main()
 	test_test_depottransport_end_to_end_with_a_mocked_cm_and_cdn();
 	test_test_depottransport_rejects_an_invalid_configuration();
 	test_test_depottransport_cancellation_is_observable();
+	test_test_depottransport_reconnect_preserves_server_error();
 	test_test_depotdownloader_pause_resume_cycle();
 	test_test_depotdownloader_suspend_persistence();
 	test_test_progress_formatters();

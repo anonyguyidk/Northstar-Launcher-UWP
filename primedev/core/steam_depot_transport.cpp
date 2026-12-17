@@ -250,14 +250,42 @@ namespace NS::Steam
 
 		m_impl->Log("Logging on to Steam");
 		bool logOnSucceeded = false;
+		std::string firstAttemptError;
+		std::string firstServerError;
+		const auto rememberAttemptError = [&](const std::string& attemptError)
+		{
+			if (firstAttemptError.empty())
+				firstAttemptError = attemptError;
+			if (firstServerError.empty() && attemptError.find("EResult ") != std::string::npos)
+				firstServerError = attemptError;
+		};
 		for (std::uint32_t attempt = 1; attempt <= 3; ++attempt)
 		{
+			if (attempt > 1)
+			{
+				// A rejected logon can close the CM connection. Retry only after a
+				// fresh connection and channel-encryption handshake.
+				cm.Disconnect();
+				cmError.clear();
+				m_impl->Log("Reconnecting to the Steam content manager before logon attempt " + std::to_string(attempt));
+				if (!cm.Connect(cmConfig, &cmError))
+				{
+					rememberAttemptError(cmError);
+					m_impl->Log("Steam CM reconnect before logon attempt " + std::to_string(attempt) + " failed: " + cmError);
+					if (attempt < 3)
+						std::this_thread::sleep_for(std::chrono::milliseconds(500 * (attempt - 1)));
+					continue;
+				}
+			}
+
+			cmError.clear();
 			if (cm.LogOn(&cmError))
 			{
 				logOnSucceeded = true;
 				break;
 			}
 
+			rememberAttemptError(cmError);
 			m_impl->Log("Steam logon attempt " + std::to_string(attempt) + " failed: " + cmError);
 			if (attempt < 3)
 				std::this_thread::sleep_for(std::chrono::milliseconds(500 * attempt));
@@ -265,8 +293,11 @@ namespace NS::Steam
 		if (!logOnSucceeded)
 		{
 			cm.Disconnect();
+			const std::string preservedError =
+				!firstServerError.empty() ? firstServerError : (!firstAttemptError.empty() ? firstAttemptError : cmError);
+			m_impl->Log("Steam logon failed; original error: " + preservedError);
 			if (error)
-				*error = "Steam logon failed: " + cmError;
+				*error = "Steam logon failed: " + preservedError;
 			return false;
 		}
 
