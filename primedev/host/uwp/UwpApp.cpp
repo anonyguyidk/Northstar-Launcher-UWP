@@ -23,6 +23,7 @@
 
 #include "UwpStartupTrace.h"
 #include "UwpFramePresenter.h"
+#include "UwpCredentialStore.h"
 #include "UwpCredentialStoreDpapi.h"
 #include "UwpStorageScanner.h"
 #include "UwpLanTokenPortal.h"
@@ -418,7 +419,7 @@ namespace
 			{
 				try
 				{
-					m_credentialStore.SaveDiagnosticsSelection(m_diagnosticsSelection);
+					m_configStore.SaveDiagnosticsSelection(m_diagnosticsSelection);
 				}
 				catch (...)
 				{
@@ -482,19 +483,19 @@ namespace
 			m_ui.SetStatus("RUNTIME STOPPED SAFELY. LAUNCHER DIAGNOSTICS REMAIN AVAILABLE.");
 		}
 
-			void LoadLauncherConfiguration()
-	{
-		m_localStatePath = m_credentialStore.LocalStatePath();
-		// One-time migration from PasswordVault to DPAPI LocalState
-		m_credentialStore.MigrateFromPasswordVault();
-		m_logUploadSettings = m_credentialStore.LoadLogUploadSettings();
-		const auto diagnostics = m_credentialStore.LoadDiagnosticsSelection();
+		void LoadLauncherConfiguration()
+		{
+			m_localStatePath = m_credentialStore.LocalStatePath();
+			// One-time migration from PasswordVault to DPAPI LocalState
+			m_credentialStore.MigrateFromPasswordVault();
+			m_logUploadSettings = m_configStore.LoadLogUploadSettings();
+			const auto diagnostics = m_configStore.LoadDiagnosticsSelection();
 			ApplyDiagnosticsSelection(diagnostics.value_or(northstar::uwp::DiagnosticsSelection {}), false);
 			NS::MemoryGuard::InitialiseMemoryGuard();
 			RefreshMemoryGuard();
 			m_eaCredential = m_credentialStore.LoadEaCredential();
 			m_steamCredentials = m_credentialStore.LoadSteamCredentials();
-			const auto stored = m_credentialStore.LoadStorageSelection();
+			const auto stored = m_configStore.LoadStorageSelection();
 			if (stored)
 				m_storageSelection = *stored;
 
@@ -564,7 +565,7 @@ namespace
 			m_storageSelection = {std::move(path), std::move(accessToken), std::move(source)};
 			try
 			{
-				m_credentialStore.SaveStorageSelection(m_storageSelection);
+				m_configStore.SaveStorageSelection(m_storageSelection);
 			}
 			catch (...)
 			{
@@ -839,7 +840,7 @@ namespace
 							}
 							auto logSettings = m_logUploadSettings;
 							logSettings.webhookUrl = webhookUrl;
-							m_credentialStore.SaveLogUploadSettings(logSettings);
+							m_configStore.SaveLogUploadSettings(logSettings);
 							m_logUploadSettings.webhookUrl = webhookUrl;
 						}
 
@@ -1499,6 +1500,7 @@ namespace
 		MouseDevice m_mouseDevice {nullptr};
 		northstar::uwp::MouseInput m_mouseInput;
 		northstar::uwp::LauncherUiModel m_ui;
+		northstar::uwp::CredentialStore m_configStore;
 		northstar::uwp::DpapiCredentialStore m_credentialStore;
 		northstar::uwp::Credential m_eaCredential;
 		northstar::uwp::Credential m_editEaCredential;
