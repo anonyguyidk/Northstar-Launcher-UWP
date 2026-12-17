@@ -510,7 +510,7 @@ namespace northstar::uwp
 			if (!cm.LoginAnon(&cmError)) {
 				cm.Disconnect();
 				SendResponse(socket, 503, "Service Unavailable", "application/json; charset=utf-8",
-					std::string("{\"error\":\"Anonymous logon failed: \") + cmError + "\"}");
+					std::string(R"json({"error":"Anonymous logon failed: ")json") + cmError + ""}");
 				return;
 			}
 
@@ -518,7 +518,7 @@ namespace northstar::uwp
 			if (!cm.QrBegin(deviceName, qrSession, &cmError)) {
 				cm.Disconnect();
 				SendResponse(socket, 503, "Service Unavailable", "application/json; charset=utf-8",
-					std::string("{\"error\":\"QR begin failed: \") + cmError + "\"}");
+					std::string(R"json({"error":"QR begin failed: ")json") + cmError + ""}");
 				return;
 			}
 
@@ -535,7 +535,7 @@ namespace northstar::uwp
 			}
 
 			// Return challenge URL to client
-			std::string response = std::string("{\"challenge_url\":\"") + qrSession.challengeUrl + "\"}";
+			std::string response = std::string(R"json({"challenge_url":"")json") + qrSession.challengeUrl + ""}";
 			SendResponse(socket, 200, "OK", "application/json; charset=utf-8", response);
 		}
 
@@ -577,7 +577,7 @@ namespace northstar::uwp
 			if (!cm.LoginAnon(&cmError)) {
 				cm.Disconnect();
 				SendResponse(socket, 503, "Service Unavailable", "application/json; charset=utf-8",
-					std::string("{\"status\":\"error\",\"error\":\"Anonymous logon failed: \") + cmError + "\"}");
+					std::string(R"json({"status":"error","error":"Anonymous logon failed: ")json") + cmError + ""}");
 				return;
 			}
 
@@ -655,11 +655,11 @@ namespace northstar::uwp
 				}
 			}
 
-			std::string response = "{"status":"" + newStatus + """;
+			std::string response = R"json({"status":")json" + newStatus + R"json(")json";
 			if (!error.empty())
-				response += ","error":"" + error + """;
+				response += R"json(,"error":")json" + error + R"json(")json";
 			if (!refreshToken.empty())
-				response += ","refresh_token":"REDACTED"";
+				response += R"json(,"refresh_token":"REDACTED")json";
 			response += "}";
 			SendResponse(socket, 200, "OK", "application/json; charset=utf-8", response);
 		}
