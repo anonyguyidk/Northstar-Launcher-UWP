@@ -115,9 +115,9 @@ namespace northstar::uwp
 				winrt::to_hstring(plaintext), winrt::Windows::Security::Cryptography::BinaryStringEncoding::Utf8);
 			winrt::Windows::Storage::Streams::IBuffer protectedBuffer = provider.ProtectAsync(input).get();
 
-			std::vector<uint8_t> result(protectedBuffer.Length());
-			CryptographicBuffer::CopyToByteArray(protectedBuffer, winrt::array_view<uint8_t>(result));
-			return result;
+			winrt::com_array<uint8_t> result(protectedBuffer.Length());
+			CryptographicBuffer::CopyToByteArray(protectedBuffer, result);
+			return std::vector<uint8_t>(result.begin(), result.end());
 		}
 		catch (...)
 		{
@@ -154,9 +154,9 @@ namespace northstar::uwp
 
 			const auto storageFile = file.as<StorageFile>();
 			winrt::Windows::Storage::Streams::IBuffer buffer = FileIO::ReadBufferAsync(storageFile).get();
-			std::vector<uint8_t> result(buffer.Length());
-			CryptographicBuffer::CopyToByteArray(buffer, winrt::array_view<uint8_t>(result));
-			return result;
+			winrt::com_array<uint8_t> result(buffer.Length());
+			CryptographicBuffer::CopyToByteArray(buffer, result);
+			return std::vector<uint8_t>(result.begin(), result.end());
 		}
 		catch (...)
 		{
