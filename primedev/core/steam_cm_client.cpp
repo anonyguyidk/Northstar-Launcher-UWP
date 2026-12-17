@@ -28,6 +28,7 @@ namespace NS::Steam
 		inline constexpr std::uint32_t kUniversePublic = 1u;
 		inline constexpr std::uint32_t kClientOsTypeWindows = 20u; // k_EClientOSTypeWindows
 		inline constexpr std::uint32_t kMaxFrameSize = 16u * 1024u * 1024u;
+		inline constexpr std::size_t kMaxMultiUncompressedBytes = 64U * 1024U * 1024U;
 		inline constexpr std::uint64_t kAnonSteamId = (1ull << 56) | (10ull << 52); // AnonUser/Public universe
 
 		// Steam's public RSA key (universe 1) in SubjectPublicKeyInfo DER form.
@@ -1447,6 +1448,15 @@ namespace NS::Steam
 		// `message_body` holds the gzip compressed stream of length prefixed
 		// sub-messages. When size_unzipped is zero the payload is not
 		// compressed and holds the sub-messages directly.
+		const std::size_t compressedSize = payloads.size();
+		if (sizeUnzipped > kMaxMultiUncompressedBytes)
+		{
+			if (error)
+				*error = "Steam Multi uncompressed size exceeds the limit: sizeUnzipped=" + std::to_string(sizeUnzipped) +
+						 ", compressedSize=" + std::to_string(compressedSize);
+			return false;
+		}
+
 		std::vector<std::uint8_t> body = std::move(payloads);
 		if (sizeUnzipped > 0)
 		{
@@ -1459,31 +1469,58 @@ namespace NS::Steam
 				return false;
 			}
 			body = std::move(decompressed);
+			if (body.size() != static_cast<std::size_t>(sizeUnzipped))
+			{
+				if (error)
+					*error = "Steam Multi uncompressed size mismatch: expected=" + std::to_string(sizeUnzipped) +
+							 ", actual=" + std::to_string(body.size());
+				return false;
+			}
 		}
 
 		// The (possibly decompressed) body is a sequence of length-prefixed
 		// sub-messages.
 		std::size_t offset = 0;
+		std::size_t subIndex = 0;
 		while (offset + 4 <= body.size())
 		{
 			const std::uint32_t subSize = ReadUint32(body.data() + offset);
-			offset += 4;
-			if (subSize == 0 || offset + subSize > body.size())
+			const std::size_t payloadOffset = offset + 4;
+			if (subSize == 0 || subSize > body.size() - payloadOffset)
 			{
 				if (error)
-					*error = "Corrupt Steam Multi sub-message";
+					*error = "Corrupt Steam Multi sub-message: subIndex=" + std::to_string(subIndex) +
+							 ", offset=" + std::to_string(offset) + ", payloadOffset=" + std::to_string(payloadOffset) +
+							 ", subSize=" + std::to_string(subSize) + ", sizeUnzipped=" + std::to_string(sizeUnzipped) +
+							 ", compressedSize=" + std::to_string(compressedSize) + ", bodySize=" + std::to_string(body.size());
 				return false;
 			}
 			SteamEnvelope envelope;
 			std::string decodeError;
-			if (!DecodeEnvelope(body.data() + offset, subSize, envelope, &decodeError))
+			if (!DecodeEnvelope(body.data() + payloadOffset, subSize, envelope, &decodeError))
 			{
 				if (error)
-					*error = "Failed to decode a Steam Multi sub-message: " + decodeError;
+				{
+					*error = "Failed to decode a Steam Multi sub-message: subIndex=" + std::to_string(subIndex) +
+							 ", offset=" + std::to_string(offset) + ", payloadOffset=" + std::to_string(payloadOffset) +
+							 ", subSize=" + std::to_string(subSize) + ", sizeUnzipped=" + std::to_string(sizeUnzipped) +
+							 ", compressedSize=" + std::to_string(compressedSize) + ", bodySize=" + std::to_string(body.size());
+					if (!decodeError.empty())
+						*error += ": " + decodeError;
+				}
 				return false;
 			}
 			messages.push_back(std::move(envelope));
-			offset += subSize;
+			offset = payloadOffset + subSize;
+			++subIndex;
+		}
+
+		if (offset != body.size())
+		{
+			if (error)
+				*error = "Steam Multi message has trailing bytes: trailingBytes=" + std::to_string(body.size() - offset) +
+						 ", bodySize=" + std::to_string(body.size());
+			return false;
 		}
 
 		return true;

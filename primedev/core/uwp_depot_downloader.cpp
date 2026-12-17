@@ -467,7 +467,9 @@ namespace NS::Depot
 		std::optional<std::string> Start() override
 		{
 			std::lock_guard<std::mutex> lock(m_mutex);
-			if (m_progress.state == AcquisitionState::Downloading)
+			// Prevent overlapping runs: reject if already downloading or fetching manifest.
+			if (m_progress.state == AcquisitionState::Downloading ||
+			    m_progress.state == AcquisitionState::FetchingManifest)
 			{
 				return std::nullopt; // Already running
 			}
@@ -482,8 +484,13 @@ namespace NS::Depot
 			}
 			m_progress.state = AcquisitionState::Downloading;
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
-			if (m_progressCb)
-				m_progressCb(m_progress);
+			const ProgressCallback progressCbSnapshot = m_progressCb;
+
+			// Release lock before invoking callback (no worker thread to start in test)
+			lock.~lock_guard();
+
+			if (progressCbSnapshot)
+				progressCbSnapshot(m_progress);
 			return std::nullopt;
 		}
 
@@ -496,8 +503,13 @@ namespace NS::Depot
 			}
 			m_progress.state = AcquisitionState::Paused;
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
-			if (m_progressCb)
-				m_progressCb(m_progress);
+			const ProgressCallback progressCbSnapshot = m_progressCb;
+
+			// Release lock before invoking callback
+			lock.~lock_guard();
+
+			if (progressCbSnapshot)
+				progressCbSnapshot(m_progress);
 			return std::nullopt;
 		}
 
@@ -512,10 +524,16 @@ namespace NS::Depot
 			m_progress.etaSeconds = UINT64_MAX;
 			m_progress.currentError.clear();
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
-			if (m_progressCb)
-				m_progressCb(m_progress);
-			if (m_completionCb)
-				m_completionCb(AcquisitionState::Cancelled, "Download cancelled");
+			const ProgressCallback progressCbSnapshot = m_progressCb;
+			const CompletionCallback completionCbSnapshot = m_completionCb;
+
+			// Release lock before invoking callbacks
+			lock.~lock_guard();
+
+			if (progressCbSnapshot)
+				progressCbSnapshot(m_progress);
+			if (completionCbSnapshot)
+				completionCbSnapshot(AcquisitionState::Cancelled, "Download cancelled");
 			return std::nullopt;
 		}
 
@@ -551,10 +569,16 @@ namespace NS::Depot
 			}
 			m_progress.state = AcquisitionState::Complete;
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
-			if (m_progressCb)
-				m_progressCb(m_progress);
-			if (m_completionCb)
-				m_completionCb(AcquisitionState::Complete, "");
+			const ProgressCallback progressCbSnapshot = m_progressCb;
+			const CompletionCallback completionCbSnapshot = m_completionCb;
+
+			// Release lock before invoking callbacks
+			lock.~lock_guard();
+
+			if (progressCbSnapshot)
+				progressCbSnapshot(m_progress);
+			if (completionCbSnapshot)
+				completionCbSnapshot(AcquisitionState::Complete, "");
 			return std::nullopt;
 		}
 
@@ -688,14 +712,8 @@ namespace NS::Depot
 					return "Insufficient external depot storage";
 				}
 				// Try to load resume manifest
-				if (LoadManifest())
-				{
-					m_progress.state = AcquisitionState::FetchingManifest;
-				}
-				else
-				{
-					m_progress.state = AcquisitionState::FetchingManifest;
-				}
+				(void)LoadManifest();
+				m_progress.state = AcquisitionState::FetchingManifest;
 			}
 			if (!IsValidTransition(m_progress.state, AcquisitionState::Downloading))
 				return "Invalid state transition to Downloading";
@@ -704,7 +722,6 @@ namespace NS::Depot
 			// UI thread stays responsive. The transport performs the CM
 			// handshake, the logon, PICS, the depot key lookup, the manifest
 			// download and the chunk transfers.
-			m_progress.state = AcquisitionState::FetchingManifest;
 			m_progress.currentError.clear();
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
 			if (m_progressCb)
@@ -726,8 +743,13 @@ namespace NS::Depot
 				m_transport->Pause();
 			m_progress.state = AcquisitionState::Paused;
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
-			if (m_progressCb)
-				m_progressCb(m_progress);
+			const ProgressCallback progressCbSnapshot = m_progressCb;
+
+			// Release lock before invoking callback
+			lock.~lock_guard();
+
+			if (progressCbSnapshot)
+				progressCbSnapshot(m_progress);
 			return SaveManifest();
 		}
 
@@ -745,10 +767,16 @@ namespace NS::Depot
 			m_progress.etaSeconds = UINT64_MAX;
 			m_progress.currentError.clear();
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
-			if (m_progressCb)
-				m_progressCb(m_progress);
-			if (m_completionCb)
-				m_completionCb(AcquisitionState::Cancelled, "Download cancelled");
+			const ProgressCallback progressCbSnapshot = m_progressCb;
+			const CompletionCallback completionCbSnapshot = m_completionCb;
+
+			// Release lock before invoking callbacks
+			lock.~lock_guard();
+
+			if (progressCbSnapshot)
+				progressCbSnapshot(m_progress);
+			if (completionCbSnapshot)
+				completionCbSnapshot(AcquisitionState::Cancelled, "Download cancelled");
 			// Clear manifest on cancel and surface any stale-resume failure.
 			return ClearManifestFile();
 		}
@@ -793,10 +821,16 @@ namespace NS::Depot
 			// For now, simulate success
 			m_progress.state = AcquisitionState::Complete;
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
-			if (m_progressCb)
-				m_progressCb(m_progress);
-			if (m_completionCb)
-				m_completionCb(AcquisitionState::Complete, "");
+			const ProgressCallback progressCbSnapshot = m_progressCb;
+			const CompletionCallback completionCbSnapshot = m_completionCb;
+
+			// Release lock before invoking callbacks
+			lock.~lock_guard();
+
+			if (progressCbSnapshot)
+				progressCbSnapshot(m_progress);
+			if (completionCbSnapshot)
+				completionCbSnapshot(AcquisitionState::Complete, "");
 			return std::nullopt;
 		}
 
@@ -904,29 +938,33 @@ namespace NS::Depot
 			m_transport->SetProgressCallback(
 				[this, progressCb](const NS::Steam::DepotTransportProgress& transportProgress)
 				{
-					std::lock_guard<std::mutex> lock(m_mutex);
-					m_progress.bytesDownloaded = transportProgress.bytesDownloaded;
-					m_progress.totalBytes = transportProgress.totalBytes;
-					m_progress.currentChunkIndex = transportProgress.chunksCompleted;
-					m_progress.totalChunks = transportProgress.totalChunks;
-					m_progress.activeWorkers = transportProgress.activeWorkers;
-					m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
-					if (m_progress.state == AcquisitionState::FetchingManifest && transportProgress.totalChunks > 0)
-						m_progress.state = AcquisitionState::Downloading;
-
-					// Calculate smoothed ETA
-					uint64_t eta = m_etaCalculator.Update(m_progress.bytesDownloaded, m_progress.totalBytes);
-					m_progress.etaSeconds = eta;
-
-					// Approximate current speed from ETA
-					if (eta != UINT64_MAX && eta != 0 && m_progress.bytesDownloaded < m_progress.totalBytes)
+					DownloadProgress progressSnapshot;
 					{
-						uint64_t remaining = m_progress.totalBytes - m_progress.bytesDownloaded;
-						m_progress.currentSpeedBps = remaining / eta;
-					}
+						std::lock_guard<std::mutex> lock(m_mutex);
+						m_progress.bytesDownloaded = transportProgress.bytesDownloaded;
+						m_progress.totalBytes = transportProgress.totalBytes;
+						m_progress.currentChunkIndex = transportProgress.chunksCompleted;
+						m_progress.totalChunks = transportProgress.totalChunks;
+						m_progress.activeWorkers = transportProgress.activeWorkers;
+						m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+						if (m_progress.state == AcquisitionState::FetchingManifest && transportProgress.totalChunks > 0)
+							m_progress.state = AcquisitionState::Downloading;
 
+						// Calculate smoothed ETA
+						uint64_t eta = m_etaCalculator.Update(m_progress.bytesDownloaded, m_progress.totalBytes);
+						m_progress.etaSeconds = eta;
+
+						// Approximate current speed from ETA
+						if (eta != UINT64_MAX && eta != 0 && m_progress.bytesDownloaded < m_progress.totalBytes)
+						{
+							uint64_t remaining = m_progress.totalBytes - m_progress.bytesDownloaded;
+							m_progress.currentSpeedBps = remaining / eta;
+						}
+
+						progressSnapshot = m_progress;
+					}
 					if (progressCb)
-						progressCb(m_progress);
+						progressCb(progressSnapshot);
 				});
 
 			// If resuming from pause, tell the transport to resume
@@ -951,47 +989,56 @@ namespace NS::Depot
 									error = sehError.str();
 								}
 				
-								std::lock_guard<std::mutex> lock(m_mutex);
-					m_progress.activeWorkers = 0;
-					m_progress.currentSpeedBps = 0;
-					m_progress.etaSeconds = 0;
-					m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+					// Snapshot state and callbacks under lock, then release before invoking
+					AcquisitionState finalState;
+					std::string finalError;
+					DownloadProgress progressSnapshot;
+					ProgressCallback progressCbSnapshot;
+					CompletionCallback completionCbSnapshot;
 
-					if (m_cancelRequested.load())
 					{
-						m_progress.state = AcquisitionState::Cancelled;
-						m_progress.currentError.clear();
-						if (progressCb)
-							progressCb(m_progress);
-						if (completionCb)
-							completionCb(AcquisitionState::Cancelled, "Download cancelled");
-						return;
+						std::lock_guard<std::mutex> lock(m_mutex);
+						m_progress.activeWorkers = 0;
+						m_progress.currentSpeedBps = 0;
+						m_progress.etaSeconds = 0;
+						m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+
+						if (m_cancelRequested.load())
+						{
+							m_progress.state = AcquisitionState::Cancelled;
+							m_progress.currentError.clear();
+							finalState = AcquisitionState::Cancelled;
+							finalError = "Download cancelled";
+						}
+						else if (!ok)
+						{
+							m_progress.state = AcquisitionState::Failed;
+							m_progress.currentError = RedactForLog(error);
+							finalState = AcquisitionState::Failed;
+							finalError = m_progress.currentError;
+						}
+						else
+						{
+							m_progress.state = AcquisitionState::VerifyingIntegrity;
+							m_progress.bytesDownloaded = result.bytesDownloaded;
+							m_progress.totalBytes = result.bytesDownloaded;
+							m_progress.currentChunkIndex = result.chunksDownloaded;
+
+							m_progress.state = AcquisitionState::Complete;
+							m_progress.currentError.clear();
+							finalState = AcquisitionState::Complete;
+							finalError.clear();
+						}
+
+						progressSnapshot = m_progress;
+						progressCbSnapshot = progressCb;
+						completionCbSnapshot = completionCb;
 					}
 
-					if (!ok)
-					{
-						m_progress.state = AcquisitionState::Failed;
-						m_progress.currentError = RedactForLog(error);
-						if (progressCb)
-							progressCb(m_progress);
-						if (completionCb)
-							completionCb(AcquisitionState::Failed, m_progress.currentError);
-						return;
-					}
-
-					m_progress.state = AcquisitionState::VerifyingIntegrity;
-					m_progress.bytesDownloaded = result.bytesDownloaded;
-					m_progress.totalBytes = result.bytesDownloaded;
-					m_progress.currentChunkIndex = result.chunksDownloaded;
-					if (progressCb)
-						progressCb(m_progress);
-
-					m_progress.state = AcquisitionState::Complete;
-					m_progress.currentError.clear();
-					if (progressCb)
-						progressCb(m_progress);
-					if (completionCb)
-						completionCb(AcquisitionState::Complete, "");
+					if (progressCbSnapshot)
+						progressCbSnapshot(progressSnapshot);
+					if (completionCbSnapshot)
+						completionCbSnapshot(finalState, finalError);
 				});
 		}
 
@@ -1247,8 +1294,13 @@ namespace NS::Depot
 				m_transport->Pause();
 			m_progress.state = AcquisitionState::Paused;
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
-			if (m_progressCb)
-				m_progressCb(m_progress);
+			const ProgressCallback progressCbSnapshot = m_progressCb;
+
+			// Release lock before invoking callback
+			lock.~lock_guard();
+
+			if (progressCbSnapshot)
+				progressCbSnapshot(m_progress);
 			return std::nullopt;
 		}
 
@@ -1266,10 +1318,16 @@ namespace NS::Depot
 			m_progress.etaSeconds = UINT64_MAX;
 			m_progress.currentError.clear();
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
-			if (m_progressCb)
-				m_progressCb(m_progress);
-			if (m_completionCb)
-				m_completionCb(AcquisitionState::Cancelled, "Download cancelled");
+			const ProgressCallback progressCbSnapshot = m_progressCb;
+			const CompletionCallback completionCbSnapshot = m_completionCb;
+
+			// Release lock before invoking callbacks
+			lock.~lock_guard();
+
+			if (progressCbSnapshot)
+				progressCbSnapshot(m_progress);
+			if (completionCbSnapshot)
+				completionCbSnapshot(AcquisitionState::Cancelled, "Download cancelled");
 			return std::nullopt;
 		}
 
@@ -1307,10 +1365,16 @@ namespace NS::Depot
 				m_progressCb(m_progress);
 			m_progress.state = AcquisitionState::Complete;
 			m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
-			if (m_progressCb)
-				m_progressCb(m_progress);
-			if (m_completionCb)
-				m_completionCb(AcquisitionState::Complete, "");
+			const ProgressCallback progressCbSnapshot = m_progressCb;
+			const CompletionCallback completionCbSnapshot = m_completionCb;
+
+			// Release lock before invoking callbacks
+			lock.~lock_guard();
+
+			if (progressCbSnapshot)
+				progressCbSnapshot(m_progress);
+			if (completionCbSnapshot)
+				completionCbSnapshot(AcquisitionState::Complete, "");
 			return std::nullopt;
 		}
 
@@ -1382,27 +1446,31 @@ namespace NS::Depot
 			m_transport->SetProgressCallback(
 				[this, progressCb](const NS::Steam::DepotTransportProgress& transportProgress)
 				{
-					std::lock_guard<std::mutex> lock(m_mutex);
-					m_progress.bytesDownloaded = transportProgress.bytesDownloaded;
-					m_progress.totalBytes = transportProgress.totalBytes;
-					m_progress.currentChunkIndex = transportProgress.chunksCompleted;
-					m_progress.totalChunks = transportProgress.totalChunks;
-					m_progress.activeWorkers = transportProgress.activeWorkers;
-					m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
-					if (m_progress.state == AcquisitionState::FetchingManifest && transportProgress.totalChunks > 0)
-						m_progress.state = AcquisitionState::Downloading;
-
-					uint64_t eta = m_etaCalculator.Update(m_progress.bytesDownloaded, m_progress.totalBytes);
-					m_progress.etaSeconds = eta;
-
-					if (eta != UINT64_MAX && eta != 0 && m_progress.bytesDownloaded < m_progress.totalBytes)
+					DownloadProgress progressSnapshot;
 					{
-						uint64_t remaining = m_progress.totalBytes - m_progress.bytesDownloaded;
-						m_progress.currentSpeedBps = remaining / eta;
-					}
+						std::lock_guard<std::mutex> lock(m_mutex);
+						m_progress.bytesDownloaded = transportProgress.bytesDownloaded;
+						m_progress.totalBytes = transportProgress.totalBytes;
+						m_progress.currentChunkIndex = transportProgress.chunksCompleted;
+						m_progress.totalChunks = transportProgress.totalChunks;
+						m_progress.activeWorkers = transportProgress.activeWorkers;
+						m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+						if (m_progress.state == AcquisitionState::FetchingManifest && transportProgress.totalChunks > 0)
+							m_progress.state = AcquisitionState::Downloading;
 
+						uint64_t eta = m_etaCalculator.Update(m_progress.bytesDownloaded, m_progress.totalBytes);
+						m_progress.etaSeconds = eta;
+
+						if (eta != UINT64_MAX && eta != 0 && m_progress.bytesDownloaded < m_progress.totalBytes)
+						{
+							uint64_t remaining = m_progress.totalBytes - m_progress.bytesDownloaded;
+							m_progress.currentSpeedBps = remaining / eta;
+						}
+
+						progressSnapshot = m_progress;
+					}
 					if (progressCb)
-						progressCb(m_progress);
+						progressCb(progressSnapshot);
 				});
 
 			// If resuming from pause, tell the transport to resume
@@ -1427,47 +1495,56 @@ namespace NS::Depot
 									error = sehError.str();
 								}
 				
-								std::lock_guard<std::mutex> lock(m_mutex);
-					m_progress.activeWorkers = 0;
-					m_progress.currentSpeedBps = 0;
-					m_progress.etaSeconds = 0;
-					m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+					// Snapshot state and callbacks under lock, then release before invoking
+					AcquisitionState finalState;
+					std::string finalError;
+					DownloadProgress progressSnapshot;
+					ProgressCallback progressCbSnapshot;
+					CompletionCallback completionCbSnapshot;
 
-					if (m_cancelRequested.load())
 					{
-						m_progress.state = AcquisitionState::Cancelled;
-						m_progress.currentError.clear();
-						if (progressCb)
-							progressCb(m_progress);
-						if (completionCb)
-							completionCb(AcquisitionState::Cancelled, "Download cancelled");
-						return;
+						std::lock_guard<std::mutex> lock(m_mutex);
+						m_progress.activeWorkers = 0;
+						m_progress.currentSpeedBps = 0;
+						m_progress.etaSeconds = 0;
+						m_progress.lastUpdatedIso8601 = GenerateIso8601Timestamp();
+
+						if (m_cancelRequested.load())
+						{
+							m_progress.state = AcquisitionState::Cancelled;
+							m_progress.currentError.clear();
+							finalState = AcquisitionState::Cancelled;
+							finalError = "Download cancelled";
+						}
+						else if (!ok)
+						{
+							m_progress.state = AcquisitionState::Failed;
+							m_progress.currentError = RedactForLog(error);
+							finalState = AcquisitionState::Failed;
+							finalError = m_progress.currentError;
+						}
+						else
+						{
+							m_progress.state = AcquisitionState::VerifyingIntegrity;
+							m_progress.bytesDownloaded = result.bytesDownloaded;
+							m_progress.totalBytes = result.bytesDownloaded;
+							m_progress.currentChunkIndex = result.chunksDownloaded;
+
+							m_progress.state = AcquisitionState::Complete;
+							m_progress.currentError.clear();
+							finalState = AcquisitionState::Complete;
+							finalError.clear();
+						}
+
+						progressSnapshot = m_progress;
+						progressCbSnapshot = progressCb;
+						completionCbSnapshot = completionCb;
 					}
 
-					if (!ok)
-					{
-						m_progress.state = AcquisitionState::Failed;
-						m_progress.currentError = RedactForLog(error);
-						if (progressCb)
-							progressCb(m_progress);
-						if (completionCb)
-							completionCb(AcquisitionState::Failed, m_progress.currentError);
-						return;
-					}
-
-					m_progress.state = AcquisitionState::VerifyingIntegrity;
-					m_progress.bytesDownloaded = result.bytesDownloaded;
-					m_progress.totalBytes = result.bytesDownloaded;
-					m_progress.currentChunkIndex = result.chunksDownloaded;
-					if (progressCb)
-						progressCb(m_progress);
-
-					m_progress.state = AcquisitionState::Complete;
-					m_progress.currentError.clear();
-					if (progressCb)
-						progressCb(m_progress);
-					if (completionCb)
-						completionCb(AcquisitionState::Complete, "");
+					if (progressCbSnapshot)
+						progressCbSnapshot(progressSnapshot);
+					if (completionCbSnapshot)
+						completionCbSnapshot(finalState, finalError);
 				});
 		}
 	};

@@ -249,7 +249,20 @@ namespace NS::Steam
 		}
 
 		m_impl->Log("Logging on to Steam");
-		if (!cm.LogOn(&cmError))
+		bool logOnSucceeded = false;
+		for (std::uint32_t attempt = 1; attempt <= 3; ++attempt)
+		{
+			if (cm.LogOn(&cmError))
+			{
+				logOnSucceeded = true;
+				break;
+			}
+
+			m_impl->Log("Steam logon attempt " + std::to_string(attempt) + " failed: " + cmError);
+			if (attempt < 3)
+				std::this_thread::sleep_for(std::chrono::milliseconds(500 * attempt));
+		}
+		if (!logOnSucceeded)
 		{
 			cm.Disconnect();
 			if (error)
