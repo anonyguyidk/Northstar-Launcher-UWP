@@ -49,8 +49,11 @@ namespace NS::Steam
 	// Configuration for a Steam CM connection.
 	struct CmClientConfig
 	{
-		std::string host = "ext1-sea1.steamserver.net";
-		std::uint16_t port = 27017;
+		static constexpr const char* DefaultHost = "ext1-sea1.steamserver.net";
+		static constexpr std::uint16_t DefaultPort = 27017;
+
+		std::string host = DefaultHost;
+		std::uint16_t port = DefaultPort;
 		// Steam account name (used for the logon request).
 		std::string accountName;
 		// The stored refresh token. Never logged.
@@ -108,7 +111,7 @@ namespace NS::Steam
 		bool Connect(const CmClientConfig& config, std::string* error);
 
 		// Convenience overload with default configuration for anonymous/QR auth flow.
-		// Uses the default CM endpoint (ext1-sea1.steamserver.net:27017) and no credentials.
+		// Uses the default CM endpoint and no credentials.
 		bool Connect(std::string* error = nullptr)
 		{
 			CmClientConfig config;

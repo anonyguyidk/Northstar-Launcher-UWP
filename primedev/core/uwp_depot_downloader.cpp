@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <iomanip>
@@ -33,14 +34,15 @@ namespace NS::Depot
 	namespace
 	{
 	// SEH-safe wrapper for DepotTransport::Run - catches access violations
-	// that occur when Steam CM is unreachable on Xbox Dev Mode.
-	// Returns: 0 = success, non-zero = exception code caught
-	// The error string is populated by the caller based on return value
+	// and other hardware exceptions raised by the transport.
+	// Returns: 0 = success, -1 = ordinary transport failure, positive = SEH code.
+	// A 64-bit status keeps the 32-bit exception code positive even when its
+	// high bit is set (for example, 0xC0000005).
 	#if defined(_WIN32)
-	static int RunTransportWithSEH(NS::Steam::DepotTransport* transport,
-	                               const NS::Steam::DepotTransportConfig& config,
-	                               NS::Steam::DepotTransportResult& result,
-	                               std::string* error)
+	static std::int64_t RunTransportWithSEH(NS::Steam::DepotTransport* transport,
+	                                       const NS::Steam::DepotTransportConfig& config,
+	                                       NS::Steam::DepotTransportResult& result,
+	                                       std::string* error)
 	{
 		__try
 		{
@@ -48,15 +50,15 @@ namespace NS::Depot
 		}
 		__except (EXCEPTION_EXECUTE_HANDLER)
 		{
-			return GetExceptionCode();
+			return static_cast<std::int64_t>(static_cast<std::uint32_t>(GetExceptionCode()));
 		}
 	}
 	#else
 	// Non-Windows: direct call, no SEH
-	inline int RunTransportWithSEH(NS::Steam::DepotTransport* transport,
-	                               const NS::Steam::DepotTransportConfig& config,
-	                               NS::Steam::DepotTransportResult& result,
-	                               std::string* error)
+	inline std::int64_t RunTransportWithSEH(NS::Steam::DepotTransport* transport,
+	                                       const NS::Steam::DepotTransportConfig& config,
+	                                       NS::Steam::DepotTransportResult& result,
+	                                       std::string* error)
 	{
 		return transport->Run(config, result, error) ? 0 : -1;
 	}
@@ -979,13 +981,13 @@ namespace NS::Depot
 				{
 								NS::Steam::DepotTransportResult result;
 								std::string error;
-								int sehResult = RunTransportWithSEH(m_transport.get(), config, result, &error);
-								const bool ok = (sehResult == 0);
-								if (sehResult > 0)
+								const std::int64_t runStatus = RunTransportWithSEH(m_transport.get(), config, result, &error);
+								const bool ok = (runStatus == 0);
+								if (runStatus > 0)
 								{
 									std::ostringstream sehError;
-									sehError << "Depot transport crashed (SEH 0x" << std::hex << std::uppercase << sehResult
-											 << "): Steam CM connection failed on this platform";
+									sehError << "Depot transport crashed (SEH 0x" << std::hex << std::uppercase << std::setfill('0')
+											 << std::setw(8) << static_cast<std::uint32_t>(runStatus) << ')';
 									error = sehError.str();
 								}
 				
@@ -1274,6 +1276,7 @@ namespace NS::Depot
 					m_progress.state = AcquisitionState::Failed;
 					return "Depot target directory unavailable";
 				}
+				(void)LoadManifest();
 				m_progress.state = AcquisitionState::FetchingManifest;
 			}
 			if (!IsValidTransition(m_progress.state, AcquisitionState::Downloading) &&
@@ -1400,6 +1403,37 @@ namespace NS::Depot
 		std::optional<std::string> ClearResumeManifest() override { return std::nullopt; }
 
 	private:
+		bool LoadManifest()
+		{
+			const std::filesystem::path manifestPath = GetManifestPath(m_storageRoot);
+			if (!std::filesystem::exists(manifestPath))
+				return false;
+
+			std::ifstream stream(manifestPath, std::ios::binary);
+			if (!stream)
+				return false;
+
+			std::ostringstream contents;
+			contents << stream.rdbuf();
+			auto manifest = DeserializeResumeManifest(contents.str());
+			if (!manifest)
+				return false;
+
+			if (manifest->chunkSize < kMinChunkSize || manifest->chunkSize > kMaxChunkSize)
+				return false;
+
+			uint64_t bytesDownloaded = 0;
+			if (!CheckedMultiply(manifest->chunksCompleted, manifest->chunkSize, bytesDownloaded))
+				return false;
+
+			m_chunkSize = manifest->chunkSize;
+			m_progress.bytesDownloaded = bytesDownloaded;
+			m_progress.currentChunkIndex = manifest->chunksCompleted;
+			m_progress.totalBytes = manifest->totalDepotSize;
+			m_progress.totalChunks = ComputeChunkCount(m_progress.totalBytes, m_chunkSize);
+			return manifest->chunksCompleted <= m_progress.totalChunks;
+		}
+
 		std::filesystem::path m_storageRoot;
 		ProgressCallback m_progressCb;
 		CompletionCallback m_completionCb;
@@ -1485,13 +1519,13 @@ namespace NS::Depot
 				{
 								NS::Steam::DepotTransportResult result;
 								std::string error;
-								int sehResult = RunTransportWithSEH(m_transport.get(), config, result, &error);
-								const bool ok = (sehResult == 0);
-								if (sehResult > 0)
+								const std::int64_t runStatus = RunTransportWithSEH(m_transport.get(), config, result, &error);
+								const bool ok = (runStatus == 0);
+								if (runStatus > 0)
 								{
 									std::ostringstream sehError;
-									sehError << "Depot transport crashed (SEH 0x" << std::hex << std::uppercase << sehResult
-											 << "): Steam CM connection failed on this platform";
+									sehError << "Depot transport crashed (SEH 0x" << std::hex << std::uppercase << std::setfill('0')
+											 << std::setw(8) << static_cast<std::uint32_t>(runStatus) << ')';
 									error = sehError.str();
 								}
 				

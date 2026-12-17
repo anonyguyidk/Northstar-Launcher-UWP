@@ -228,8 +228,8 @@ namespace NS::Steam
 		// Phase 1: connect to the Steam CM and log on.
 		// ------------------------------------------------------------------
 		CmClientConfig cmConfig;
-		cmConfig.host = "ext1-sea1.steamserver.net";
-		cmConfig.port = 27017;
+		cmConfig.host = CmClientConfig::DefaultHost;
+		cmConfig.port = CmClientConfig::DefaultPort;
 		cmConfig.accountName = config.accountName;
 		cmConfig.refreshToken = config.refreshToken;
 		cmConfig.streamFactory = config.streamFactory;

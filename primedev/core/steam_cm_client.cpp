@@ -740,6 +740,11 @@ namespace NS::Steam
 				break;
 		}
 
+		if (m_impl->config.log)
+			m_impl->config.log(
+				"CM: logon header_eresult=" + std::to_string(response.eResult) +
+				" body_eresult=" + std::to_string(eresult) +
+				" header_present=" + std::to_string(response.eResult != 0 ? 1 : 0));
 		if (eresult != EResult::kOK)
 		{
 			if (error)
@@ -1520,7 +1525,12 @@ SteamCmClient::QrPollResult SteamCmClient::QrPoll(QrSession& session, std::strin
 					if (wireType == Protobuf::WireType::Fixed64)
 					{
 						std::uint64_t value = 0;
-						headerReader.ReadFixed64(value);
+						if (!headerReader.ReadFixed64(value))
+						{
+							if (error)
+								*error = "Steam CM: failed to read field 1 (Fixed64)";
+							return false;
+						}
 						envelope.steamId = value;
 					}
 					else if (!headerReader.SkipField(wireType))
@@ -1530,7 +1540,12 @@ SteamCmClient::QrPollResult SteamCmClient::QrPoll(QrSession& session, std::strin
 					if (wireType == Protobuf::WireType::Varint)
 					{
 						std::uint64_t value = 0;
-						headerReader.ReadVarint(value);
+						if (!headerReader.ReadVarint(value))
+						{
+							if (error)
+								*error = "Steam CM: failed to read field 2 (Varint)";
+							return false;
+						}
 						envelope.clientSessionId = static_cast<std::uint32_t>(value);
 					}
 					else if (!headerReader.SkipField(wireType))
@@ -1540,7 +1555,12 @@ SteamCmClient::QrPollResult SteamCmClient::QrPoll(QrSession& session, std::strin
 					if (wireType == Protobuf::WireType::Varint)
 					{
 						std::uint64_t value = 0;
-						headerReader.ReadVarint(value);
+						if (!headerReader.ReadVarint(value))
+						{
+							if (error)
+								*error = "Steam CM: failed to read field 3 (Varint)";
+							return false;
+						}
 						envelope.routingAppId = static_cast<std::uint32_t>(value);
 					}
 					else if (!headerReader.SkipField(wireType))
@@ -1550,7 +1570,12 @@ SteamCmClient::QrPollResult SteamCmClient::QrPoll(QrSession& session, std::strin
 					if (wireType == Protobuf::WireType::Fixed64)
 					{
 						std::uint64_t value = 0;
-						headerReader.ReadFixed64(value);
+						if (!headerReader.ReadFixed64(value))
+						{
+							if (error)
+								*error = "Steam CM: failed to read field 10 (Fixed64)";
+							return false;
+						}
 						envelope.jobIdSource = value;
 					}
 					else if (!headerReader.SkipField(wireType))
@@ -1560,7 +1585,12 @@ SteamCmClient::QrPollResult SteamCmClient::QrPoll(QrSession& session, std::strin
 					if (wireType == Protobuf::WireType::Fixed64)
 					{
 						std::uint64_t value = 0;
-						headerReader.ReadFixed64(value);
+						if (!headerReader.ReadFixed64(value))
+						{
+							if (error)
+								*error = "Steam CM: failed to read field 11 (Fixed64)";
+							return false;
+						}
 						envelope.jobIdTarget = value;
 					}
 					else if (!headerReader.SkipField(wireType))
@@ -1570,7 +1600,12 @@ SteamCmClient::QrPollResult SteamCmClient::QrPoll(QrSession& session, std::strin
 					if (wireType == Protobuf::WireType::Varint)
 					{
 						std::uint64_t value = 0;
-						headerReader.ReadVarint(value);
+						if (!headerReader.ReadVarint(value))
+						{
+							if (error)
+								*error = "Steam CM: failed to read field 13 (Varint)";
+							return false;
+						}
 						envelope.eResult = static_cast<std::int32_t>(value);
 					}
 					else if (!headerReader.SkipField(wireType))
@@ -1581,7 +1616,11 @@ SteamCmClient::QrPollResult SteamCmClient::QrPoll(QrSession& session, std::strin
 					{
 						std::string text;
 						if (!headerReader.ReadString(text))
+						{
+							if (error)
+								*error = "Steam CM: failed to read field 14 (LengthDelimited)";
 							return false;
+						}
 						envelope.errorMessage = std::move(text);
 					}
 					else if (!headerReader.SkipField(wireType))
@@ -1678,13 +1717,21 @@ SteamCmClient::QrPollResult SteamCmClient::QrPoll(QrSession& session, std::strin
 			if (field == 1 && wireType == Protobuf::WireType::Varint)
 			{
 				if (!multiReader.ReadVarint(sizeUnzipped))
-					break;
+				{
+					if (error)
+						*error = "Steam CM: failed to read Multi field 1 (Varint, size_unzipped)";
+					return false;
+				}
 			}
 			else if (field == 2 && wireType == Protobuf::WireType::LengthDelimited)
 			{
 				std::vector<std::uint8_t> payload;
 				if (!multiReader.ReadBytes(payload))
-					break;
+				{
+					if (error)
+						*error = "Steam CM: failed to read Multi field 2 (LengthDelimited, message_body)";
+					return false;
+				}
 				if (!payloads.empty())
 					payloads.insert(payloads.end(), payload.begin(), payload.end());
 				else
