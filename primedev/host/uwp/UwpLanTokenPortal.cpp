@@ -17,6 +17,7 @@
 
 #include "UwpLanTokenPortal.h"
 #include "UwpCredentialStore.h"
+#include "core/steam_cm_client.h"
 #include "UwpStartupTrace.h"
 
 #include <winrt/Windows.Foundation.h>
@@ -208,7 +209,7 @@ namespace northstar::uwp
 			std::string qrChallengeUrl;
 			std::string qrStatus;           // "idle" | "waiting" | "scanned" | "approved" | "error"
 			std::string qrError;
-			SteamCmClient::QrSession qrSession;
+			NS::Steam::SteamCmClient::QrSession qrSession;
 			bool qrActive = false;
 			StreamSocketListener listener = nullptr;
 			std::shared_ptr<AsyncSignal> bindSignal;
@@ -498,7 +499,7 @@ namespace northstar::uwp
 			}
 
 			// Start anonymous logon and QR session via SteamCmClient
-			SteamCmClient cm;
+			NS::Steam::SteamCmClient cm;
 			if (!cm.Connect()) {
 				SendResponse(socket, 503, "Service Unavailable", "application/json; charset=utf-8",
 					R"({"error":"Failed to connect to Steam CM"})");
@@ -513,8 +514,8 @@ namespace northstar::uwp
 				return;
 			}
 
-			SteamCmClient::QrSession qrSession;
-			if (!cm.QrBegin(&qrSession, deviceName.c_str(), &cmError)) {
+			NS::Steam::SteamCmClient::QrSession qrSession;
+			if (!cm.QrBegin(deviceName, qrSession, &cmError)) {
 				cm.Disconnect();
 				SendResponse(socket, 503, "Service Unavailable", "application/json; charset=utf-8",
 					"{"error":"QR begin failed: " + cmError + ""}");
@@ -526,7 +527,7 @@ namespace northstar::uwp
 				std::lock_guard<std::mutex> lock(state->mtx);
 				if (!state->IsCurrent(generation))
 					return;
-				state->qrChallengeUrl = qrSession.challenge_url;
+				state->qrChallengeUrl = qrSession.challengeUrl;
 				state->qrStatus = "waiting";
 				state->qrError.clear();
 				state->qrSession = qrSession;
@@ -534,7 +535,7 @@ namespace northstar::uwp
 			}
 
 			// Return challenge URL to client
-			std::string response = "{"challenge_url":"" + qrSession.challenge_url + ""}";
+			std::string response = "{"challenge_url":"" + qrSession.challengeUrl + ""}";
 			SendResponse(socket, 200, "OK", "application/json; charset=utf-8", response);
 		}
 
@@ -547,7 +548,7 @@ namespace northstar::uwp
 		{
 			(void)body;
 			(void)query;
-			SteamCmClient::QrSession qrSession;
+			NS::Steam::SteamCmClient::QrSession qrSession;
 			bool hasSession = false;
 
 			{
@@ -565,7 +566,7 @@ namespace northstar::uwp
 			}
 
 			// Poll Steam CM for QR status
-			SteamCmClient cm;
+			NS::Steam::SteamCmClient cm;
 			if (!cm.Connect()) {
 				SendResponse(socket, 503, "Service Unavailable", "application/json; charset=utf-8",
 					R"({"status":"error","error":"Failed to connect to Steam CM"})");
@@ -582,7 +583,7 @@ namespace northstar::uwp
 
 			std::string refreshToken;
 			std::string accountName;
-			SteamCmClient::QrPollResult pollResult = cm.QrPoll(qrSession, refreshToken, accountName, &cmError);
+			NS::Steam::SteamCmClient::QrPollResult pollResult = cm.QrPoll(qrSession, refreshToken, accountName, &cmError);
 
 			cm.Disconnect();
 
@@ -590,24 +591,24 @@ namespace northstar::uwp
 			std::string error;
 
 			switch (pollResult) {
-				case SteamCmClient::QrPollResult::Waiting:
+				case NS::Steam::SteamCmClient::QrPollResult::Waiting:
 					newStatus = "waiting";
 					break;
-				case SteamCmClient::QrPollResult::Scanned:
+				case NS::Steam::SteamCmClient::QrPollResult::Scanned:
 					newStatus = "scanned";
 					break;
-				case SteamCmClient::QrPollResult::Approved:
+				case NS::Steam::SteamCmClient::QrPollResult::Approved:
 					newStatus = "approved";
 					break;
-				case SteamCmClient::QrPollResult::Expired:
+				case NS::Steam::SteamCmClient::QrPollResult::Expired:
 					newStatus = "error";
 					error = "QR code expired";
 					break;
-				case SteamCmClient::QrPollResult::Canceled:
+				case NS::Steam::SteamCmClient::QrPollResult::Canceled:
 					newStatus = "error";
 					error = "QR sign-in canceled";
 					break;
-				case SteamCmClient::QrPollResult::Error:
+				case NS::Steam::SteamCmClient::QrPollResult::Error:
 					newStatus = "error";
 					error = cmError.empty() ? "Unknown QR error" : cmError;
 					break;
@@ -624,7 +625,7 @@ namespace northstar::uwp
 				if (newStatus == "approved") {
 					state->qrActive = false;
 					state->qrChallengeUrl.clear();
-					state->qrSession = SteamCmClient::QrSession{};
+					state->qrSession = NS::Steam::SteamCmClient::QrSession{};
 					// Store the refresh token and account name for use by DepotTransport
 					state->steamTicket = refreshToken;
 					state->steamUsername = accountName;
@@ -679,7 +680,7 @@ namespace northstar::uwp
 				state->qrChallengeUrl.clear();
 				state->qrStatus = "idle";
 				state->qrError.clear();
-				state->qrSession = SteamCmClient::QrSession{};
+				state->qrSession = NS::Steam::SteamCmClient::QrSession{};
 				state->qrActive = false;
 			}
 			SendResponse(socket, 200, "OK", "application/json; charset=utf-8", R"({"status":"canceled"})");
