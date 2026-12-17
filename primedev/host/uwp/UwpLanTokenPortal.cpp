@@ -510,7 +510,7 @@ namespace northstar::uwp
 			if (!cm.LoginAnon(&cmError)) {
 				cm.Disconnect();
 				SendResponse(socket, 503, "Service Unavailable", "application/json; charset=utf-8",
-					"{"error":"Anonymous logon failed: " + cmError + ""}");
+					std::string("{\"error\":\"Anonymous logon failed: \") + cmError + "\"}");
 				return;
 			}
 
@@ -518,7 +518,7 @@ namespace northstar::uwp
 			if (!cm.QrBegin(deviceName, qrSession, &cmError)) {
 				cm.Disconnect();
 				SendResponse(socket, 503, "Service Unavailable", "application/json; charset=utf-8",
-					"{"error":"QR begin failed: " + cmError + ""}");
+					std::string("{\"error\":\"QR begin failed: \") + cmError + "\"}");
 				return;
 			}
 
@@ -535,7 +535,7 @@ namespace northstar::uwp
 			}
 
 			// Return challenge URL to client
-			std::string response = "{"challenge_url":"" + qrSession.challengeUrl + ""}";
+			std::string response = std::string("{\"challenge_url\":\"") + qrSession.challengeUrl + "\"}";
 			SendResponse(socket, 200, "OK", "application/json; charset=utf-8", response);
 		}
 
@@ -577,7 +577,7 @@ namespace northstar::uwp
 			if (!cm.LoginAnon(&cmError)) {
 				cm.Disconnect();
 				SendResponse(socket, 503, "Service Unavailable", "application/json; charset=utf-8",
-					"{"status":"error","error":"Anonymous logon failed: " + cmError + ""}");
+					std::string("{\"status\":\"error\",\"error\":\"Anonymous logon failed: \") + cmError + "\"}");
 				return;
 			}
 
