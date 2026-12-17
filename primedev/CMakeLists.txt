@@ -69,6 +69,7 @@ if(NORTHSTAR_UWP)
         "host/uwp/UwpApp.cpp"
         "host/uwp/UwpFramePresenter.cpp"
         "host/uwp/UwpCredentialStore.cpp"
+        "host/uwp/UwpCredentialStoreDpapi.cpp"
         "host/uwp/UwpStorageScanner.cpp"
         "host/uwp/UwpLanTokenPortal.cpp"
         "host/uwp/LogUploader.cpp"
