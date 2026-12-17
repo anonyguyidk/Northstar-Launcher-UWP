@@ -655,9 +655,9 @@ namespace northstar::uwp
 				}
 			}
 
-			std::string response = std::string("{\"status\":\"") + newStatus + "\"}");
+			std::string response = std::string("{\"status\":\"") + newStatus + "\"}";
 			if (!error.empty())
-				response += std::string(",\"error\":\"") + error + "\"");
+				response += std::string(",\"error\":\"") + error + "\"}";
 			if (!refreshToken.empty())
 				response += std::string(",\"refresh_token\":\"REDACTED\"}");
 			response += "}";
