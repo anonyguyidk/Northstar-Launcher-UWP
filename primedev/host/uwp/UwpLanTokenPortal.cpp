@@ -535,7 +535,7 @@ namespace northstar::uwp
 			}
 
 			// Return challenge URL to client
-			std::string response = std::string("{\"challenge_url\":\"") + qrSession.challengeUrl + "\"}");
+			std::string response = std::string("{\"challenge_url\":\"") + qrSession.challengeUrl + "\"}";
 			SendResponse(socket, 200, "OK", "application/json; charset=utf-8", response);
 		}
 
