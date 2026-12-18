@@ -230,6 +230,7 @@ namespace NS::Steam
 		bool WriteFrame(const std::vector<std::uint8_t>& payload, std::string* error)
 		{
 			std::lock_guard<std::mutex> lock(sendMutex);
+			const std::uint32_t msgType = payload.size() >= 4 ? (ReadUint32(payload.data()) & 0x7fffffffu) : 0;
 			if (!stream)
 			{
 				if (error)
@@ -259,11 +260,23 @@ namespace NS::Steam
 
 			if (!stream->Write(wire.data(), wire.size()))
 			{
+				if (config.log)
+					config.log(
+						"CM tx: emsg=" + std::to_string(msgType) + " payload=" + std::to_string(payload.size()) +
+						" wire=" + std::to_string(wire.size()) + " encrypted=" + std::to_string(encrypted ? 1 : 0) + " write=0");
 				if (error)
 					*error = "Failed to write to the Steam CM connection";
 				return false;
 			}
-			return stream->Flush();
+			const bool flushed = stream->Flush();
+			if (config.log)
+				config.log(
+					"CM tx: emsg=" + std::to_string(msgType) + " payload=" + std::to_string(payload.size()) +
+					" wire=" + std::to_string(wire.size()) + " encrypted=" + std::to_string(encrypted ? 1 : 0) +
+					" write=1 flush=" + std::to_string(flushed ? 1 : 0));
+			if (!flushed && error)
+				*error = "Failed to flush the Steam CM connection";
+			return flushed;
 		}
 
 		// Reads a single VT01 frame from the socket.
@@ -318,6 +331,11 @@ namespace NS::Steam
 				const std::size_t read = stream->Read(buffer + offset, size - offset, readTimeoutMs);
 				if (read == 0)
 				{
+					if (config.log)
+						config.log(
+							"CM read: closed_or_timeout requested=" + std::to_string(size) +
+							" received=" + std::to_string(offset) + " remaining=" + std::to_string(size - offset) +
+							" timeoutMs=" + std::to_string(readTimeoutMs));
 					if (error)
 						*error = "Steam CM connection closed or timed out while reading";
 					return false;
@@ -349,6 +367,10 @@ namespace NS::Steam
 
 				if (std::chrono::steady_clock::now() > deadline)
 				{
+					if (config.log)
+						config.log(
+							"CM wait: timeout expectedEmsg=" + std::to_string(expectedMsgType) +
+							" matchJobId=" + std::to_string(matchJobId ? 1 : 0) + " pending=" + std::to_string(pending.size()));
 					if (error)
 						*error = "Timed out waiting for a Steam CM response";
 					return false;
@@ -387,7 +409,11 @@ namespace NS::Steam
 					if (config.log)
 						config.log(
 							"CM rx: emsg=" + std::to_string(message.msgType) + " body=" + std::to_string(message.body.size()) +
-							" jobSource=" + std::to_string(message.jobIdSource) + " jobTarget=" + std::to_string(message.jobIdTarget));
+							" jobSource=" + std::to_string(message.jobIdSource) + " jobTarget=" + std::to_string(message.jobIdTarget) +
+							" header_eresult=" + std::to_string(message.eResult) +
+							" header_error=" + (message.errorMessage.empty() ? "absent" : "present") +
+							" steamId=" + (message.steamId != 0 ? "present" : "absent") +
+							" sessionId=" + (message.clientSessionId != 0 ? "present" : "absent"));
 					if (message.msgType == expectedMsgType && (!matchJobId || message.jobIdTarget == expectedJobId))
 					{
 						result = std::move(message);
@@ -502,6 +528,11 @@ namespace NS::Steam
 	{
 		Disconnect();
 		m_impl->config = config;
+		if (m_impl->config.log)
+			m_impl->config.log(
+				"CM: connect port=" + std::to_string(m_impl->config.port) +
+				" timeoutMs=" + std::to_string(m_impl->config.timeoutMs) +
+				" customStream=" + std::to_string(m_impl->config.streamFactory ? 1 : 0));
 		const std::uint64_t tokenSteamId = SteamIdFromRefreshToken(config.refreshToken);
 		m_impl->m_steamId = config.steamId != 0 ? config.steamId : (tokenSteamId != 0 ? tokenSteamId : kAnonSteamId);
 		if (m_impl->config.log)
@@ -518,15 +549,19 @@ namespace NS::Steam
 		}
 		else
 		{
-			stream = CreatePlatformByteStream(m_impl->config.host, m_impl->config.port, error);
+			stream = CreatePlatformByteStream(m_impl->config.host, m_impl->config.port, error, m_impl->config.log);
 		}
 		if (!stream)
 		{
+			if (m_impl->config.log)
+				m_impl->config.log("CM: socket connect failed");
 			if (error && error->empty())
 				*error = "Failed to open the Steam CM connection";
 			return false;
 		}
 		m_impl->stream = std::move(stream);
+		if (m_impl->config.log)
+			m_impl->config.log("CM: socket connected");
 
 		// The CM immediately sends a ChannelEncryptRequest. Read it, answer
 		// with an RSA-OAEP encrypted session key and wait for the result.
@@ -560,6 +595,10 @@ namespace NS::Steam
 
 		const std::uint32_t protocol = ReadUint32(request.body.data());
 		const std::uint32_t universe = ReadUint32(request.body.data() + 4);
+		if (m_impl->config.log)
+			m_impl->config.log(
+				"CM: encryption request protocol=" + std::to_string(protocol) +
+				" universe=" + std::to_string(universe) + " body=" + std::to_string(request.body.size()));
 		const std::vector<std::uint8_t> challenge(request.body.begin() + 8, request.body.begin() + 24);
 		(void)protocol;
 		(void)universe;
@@ -620,6 +659,8 @@ namespace NS::Steam
 			return false;
 		}
 		const std::uint32_t resultCode = ReadUint32(result.body.data());
+		if (m_impl->config.log)
+			m_impl->config.log("CM: encryption result eresult=" + std::to_string(resultCode));
 		if (resultCode != 1)
 		{
 			if (error)
@@ -633,6 +674,8 @@ namespace NS::Steam
 			return false;
 		}
 		m_impl->encrypted = true;
+		if (m_impl->config.log)
+			m_impl->config.log("CM: channel encrypted=1");
 
 		m_cellId = 0;
 		return true;
@@ -690,6 +733,16 @@ namespace NS::Steam
 		// Match greenhouse: logon does NOT include a jobId in the header.
 		// The CM responds with ClientLogOnResponse without echoing a jobIdTarget.
 		const std::vector<std::uint8_t> message = m_impl->BuildMessage(EMsg::kClientLogon, body);
+		if (m_impl->config.log)
+			m_impl->config.log(
+				std::string("CM: logon request accountName=") + (m_impl->config.accountName.empty() ? "absent" : "present") +
+				" refreshToken=" + (m_impl->config.refreshToken.empty() ? "absent" : "present") +
+				" tokenSteamId=" + (SteamIdFromRefreshToken(m_impl->config.refreshToken) != 0 ? "present" : "absent") +
+				" clientSteamId=" + (m_impl->m_steamId != 0 ? "present" : "absent") +
+				" machineId=" + (m_impl->config.machineId.empty() ? "absent" : "present") +
+				" machineName=" + (m_impl->config.machineName.empty() ? "absent" : "present") +
+				" cellId=" + std::to_string(m_impl->config.cellId) + " body=" + std::to_string(body.size()) +
+				" protocolVersion=" + std::to_string(kProtoVersion));
 		if (!m_impl->WriteFrame(message, error))
 			return false;
 
@@ -707,8 +760,14 @@ namespace NS::Steam
 		std::uint32_t field = 0;
 		Protobuf::WireType wireType = Protobuf::WireType::Varint;
 		std::int32_t eresult = 0;
+		std::int32_t eresultExtended = 0;
+		bool hasEresultExtended = false;
 		std::uint32_t heartbeat = 0;
 		std::uint32_t cellId = 0;
+		std::uint32_t serverTime = 0;
+		std::uint32_t accountFlags = 0;
+		std::uint32_t loginFailuresToMigrate = 0;
+		std::uint32_t disconnectsToMigrate = 0;
 		std::uint64_t steamId = 0;
 		while (reader.ReadField(field, wireType))
 		{
@@ -730,11 +789,42 @@ namespace NS::Steam
 				reader.ReadVarint(value);
 				cellId = static_cast<std::uint32_t>(value);
 			}
+			else if (field == 5 && wireType == Protobuf::WireType::Fixed32)
+			{
+				std::uint32_t value = 0;
+				reader.ReadFixed32(value);
+				serverTime = value;
+			}
+			else if (field == 6 && wireType == Protobuf::WireType::Varint)
+			{
+				std::uint64_t value = 0;
+				reader.ReadVarint(value);
+				accountFlags = static_cast<std::uint32_t>(value);
+			}
+			else if (field == 10 && wireType == Protobuf::WireType::Varint)
+			{
+				std::uint64_t value = 0;
+				reader.ReadVarint(value);
+				eresultExtended = static_cast<std::int32_t>(value);
+				hasEresultExtended = true;
+			}
 			else if (field == 20 && wireType == Protobuf::WireType::Fixed64)
 			{
 				std::uint64_t value = 0;
 				reader.ReadFixed64(value);
 				steamId = value;
+			}
+			else if (field == 24 && wireType == Protobuf::WireType::Varint)
+			{
+				std::uint64_t value = 0;
+				reader.ReadVarint(value);
+				loginFailuresToMigrate = static_cast<std::uint32_t>(value);
+			}
+			else if (field == 25 && wireType == Protobuf::WireType::Varint)
+			{
+				std::uint64_t value = 0;
+				reader.ReadVarint(value);
+				disconnectsToMigrate = static_cast<std::uint32_t>(value);
 			}
 			else if (!reader.SkipField(wireType))
 				break;
@@ -744,11 +834,19 @@ namespace NS::Steam
 			m_impl->config.log(
 				"CM: logon header_eresult=" + std::to_string(response.eResult) +
 				" body_eresult=" + std::to_string(eresult) +
-				" header_present=" + std::to_string(response.eResult != 0 ? 1 : 0));
+				" header_present=" + std::to_string(response.eResult != 0 ? 1 : 0) +
+				" eresult_extended=" + std::to_string(eresultExtended) +
+				" eresult_extended_present=" + std::to_string(hasEresultExtended ? 1 : 0) +
+				" header_error=" + (response.errorMessage.empty() ? "absent" : "present") +
+				" heartbeatSeconds=" + std::to_string(heartbeat) + " cellId=" + std::to_string(cellId) +
+				" serverTime=" + std::to_string(serverTime) + " accountFlags=" + std::to_string(accountFlags) +
+				" loginFailuresToMigrate=" + std::to_string(loginFailuresToMigrate) +
+				" disconnectsToMigrate=" + std::to_string(disconnectsToMigrate));
 		if (eresult != EResult::kOK)
 		{
 			if (error)
-				*error = "Steam logon failed (EResult " + std::to_string(eresult) + ")";
+				*error = "Steam logon failed (EResult " + std::to_string(eresult) +
+					(hasEresultExtended ? ", extended " + std::to_string(eresultExtended) : "") + ")";
 			return false;
 		}
 

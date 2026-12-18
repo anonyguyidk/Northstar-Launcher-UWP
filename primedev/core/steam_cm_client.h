@@ -40,11 +40,13 @@ namespace NS::Steam
 
 	// Factory for the platform byte stream. Returns nullptr on failure.
 	using ByteStreamFactory = std::function<std::unique_ptr<IByteStream>(const std::string& host, std::uint16_t port)>;
+	using CmLogCallback = std::function<void(const std::string& message)>;
 
 	// Creates the platform byte stream. On Windows this uses
 	// Windows.Networking.Sockets.StreamSocket so it is AppContainer safe; on
 	// other platforms it uses a BSD socket (host builds / unit tests only).
-	std::unique_ptr<IByteStream> CreatePlatformByteStream(const std::string& host, std::uint16_t port, std::string* error);
+	std::unique_ptr<IByteStream> CreatePlatformByteStream(
+		const std::string& host, std::uint16_t port, std::string* error, CmLogCallback log = {});
 
 	// Configuration for a Steam CM connection.
 	struct CmClientConfig
@@ -76,7 +78,7 @@ namespace NS::Steam
 		std::vector<std::uint8_t> sessionKeyForTesting;
 		// Optional protocol diagnostics. Receives message types/sizes only;
 		// callers must never attach tokens or payload contents.
-		std::function<void(const std::string&)> log;
+		CmLogCallback log;
 	};
 
 	// Result of a CM client session (used by RunCmClient).

@@ -33,6 +33,16 @@ namespace NS::Steam
 	namespace
 	{
 #if defined(_WIN32)
+		void LogHResult(const CmLogCallback& log, const char* operation, const winrt::hresult_error& error)
+		{
+			if (!log)
+				return;
+			std::ostringstream message;
+			message << "CM socket: " << operation << " hresult=0x" << std::hex << std::uppercase << std::setfill('0')
+					<< std::setw(8) << static_cast<std::uint32_t>(error.code());
+			log(message.str());
+		}
+
 		// StreamSocket-backed byte stream (AppContainer safe).
 		class WinRtByteStream;
 
@@ -43,6 +53,11 @@ namespace NS::Steam
 		class WinRtByteStream final : public IByteStream
 		{
 		public:
+			explicit WinRtByteStream(const CmLogCallback& log)
+				: m_log(log)
+			{
+			}
+
 			bool Connect(const std::string& host, std::uint16_t port, std::string* error)
 			{
 				const std::int64_t sehResult = ConnectWithSEH(this, host, port, error);
@@ -82,6 +97,10 @@ namespace NS::Steam
 						if (loadOp.Status() == winrt::Windows::Foundation::AsyncStatus::Started)
 						{
 							loadOp.Cancel();
+							if (m_log)
+								m_log(
+									"CM socket: read timeout requested=" + std::to_string(size) +
+									" timeoutMs=" + std::to_string(timeoutMs));
 							return 0; // timeout
 						}
 						// loadOp completed; get the result
@@ -93,14 +112,25 @@ namespace NS::Steam
 						bytesLoaded = reader.LoadAsync(static_cast<std::uint32_t>(size)).get();
 					}
 					if (bytesLoaded == 0)
+					{
+						if (m_log)
+							m_log("CM socket: read closed requested=" + std::to_string(size));
 						return 0;
+					}
 					winrt::array_view<std::uint8_t> dataView(buffer, bytesLoaded);
 					reader.ReadBytes(dataView);
 					reader.DetachStream();
 					return static_cast<std::size_t>(bytesLoaded);
 				}
+				catch (const winrt::hresult_error& e)
+				{
+					LogHResult(m_log, "read failed", e);
+					return 0;
+				}
 				catch (...)
 				{
+					if (m_log)
+						m_log("CM socket: read failed hresult=unavailable");
 					return 0;
 				}
 			}
@@ -121,8 +151,15 @@ namespace NS::Steam
 					writer.DetachStream();
 					return true;
 				}
+				catch (const winrt::hresult_error& e)
+				{
+					LogHResult(m_log, "write failed", e);
+					return false;
+				}
 				catch (...)
 				{
+					if (m_log)
+						m_log("CM socket: write failed hresult=unavailable");
 					return false;
 				}
 			}
@@ -157,6 +194,7 @@ namespace NS::Steam
 				}
 				catch (const winrt::hresult_error& e)
 				{
+					LogHResult(m_log, "connect failed", e);
 					if (error)
 						*error = "Failed to connect to the Steam CM: " + winrt::to_string(e.message());
 					return false;
@@ -170,6 +208,7 @@ namespace NS::Steam
 			}
 
 			winrt::Windows::Networking::Sockets::StreamSocket m_socket {nullptr};
+			CmLogCallback m_log;
 		};
 
 		static std::int64_t ConnectWithSEH(WinRtByteStream* stream, const std::string& host, std::uint16_t port, std::string* error)
@@ -293,14 +332,16 @@ namespace NS::Steam
 #endif
 	} // namespace
 
-	std::unique_ptr<IByteStream> CreatePlatformByteStream(const std::string& host, std::uint16_t port, std::string* error)
+	std::unique_ptr<IByteStream> CreatePlatformByteStream(
+		const std::string& host, std::uint16_t port, std::string* error, CmLogCallback log)
 	{
 #if defined(_WIN32)
-		auto stream = std::make_unique<WinRtByteStream>();
+		auto stream = std::make_unique<WinRtByteStream>(log);
 		if (!stream->Connect(host, port, error))
 			return nullptr;
 		return stream;
 #else
+		(void)log;
 		auto stream = std::make_unique<PosixByteStream>();
 		if (!stream->Connect(host, port, error))
 			return nullptr;

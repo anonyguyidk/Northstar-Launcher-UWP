@@ -2608,6 +2608,7 @@ bool test_test_depottransport_reconnect_preserves_server_error()
 			logonResponse.WriteVarint(1, eresult);
 			logonResponse.WriteVarint(3, 30);
 			logonResponse.WriteVarint(7, 1);
+			logonResponse.WriteVarint(10, 63); // eresult_extended = AccountLogonDenied
 			logonResponse.WriteFixed64(20, 0x0110000101234567ull);
 			return BuildProtobufMessage(EMsg::kClientLogOnResponse, logonResponseBytes);
 		}
@@ -2700,6 +2701,8 @@ bool test_test_depottransport_reconnect_preserves_server_error()
 	};
 
 	DepotTransport transport;
+	std::string diagnosticLogs;
+	transport.SetLogCallback([&diagnosticLogs](const std::string& message) { diagnosticLogs += message + '\n'; });
 	DepotTransportResult result;
 	std::string error;
 
@@ -2708,7 +2711,14 @@ bool test_test_depottransport_reconnect_preserves_server_error()
 
 	ASSERT(!transportOk);
 	ASSERT(error.find("EResult 20") != std::string::npos);
+	ASSERT(error.find("extended 63") != std::string::npos);
 	ASSERT(error.find("Steam logon failed") != std::string::npos);
+	ASSERT(diagnosticLogs.find("CM tx: emsg=") != std::string::npos);
+	ASSERT(diagnosticLogs.find("CM: logon request accountName=present refreshToken=present") != std::string::npos);
+	ASSERT(diagnosticLogs.find("eresult_extended=63") != std::string::npos);
+	ASSERT(diagnosticLogs.find("header_error=") != std::string::npos);
+	ASSERT(diagnosticLogs.find("mock-refresh-token") == std::string::npos);
+	ASSERT(diagnosticLogs.find("tester") == std::string::npos);
 
 	std::filesystem::remove_all(target, ec);
 	END_TEST();
