@@ -135,3 +135,26 @@ docs/                     Xbox setup, diagnostics, and changelog
 ## License
 
 Northstar Launcher is distributed under the [MIT License](LICENSE). Titanfall 2 and Steam are properties of their respective owners; this project is not affiliated with or endorsed by Respawn Entertainment, Electronic Arts, Valve, or Microsoft.
+
+## References & Sources (for future sessions)
+
+All references below were used to research and build this project. Re-read them
+before making changes so you come back prepared.
+
+| Reference | What it provided | Where used |
+|---|---|---|
+| **R2Northstar/NorthstarLauncher** (upstream) | Titanfall 2 mod framework; closed-source D3D11 Win32 binary | Base code being ported to UWP |
+| **Cemu-UWP** (PrismFox67/Cemu-UWP, branch `d3d12-backend`) | Xbox UWP frontend at `src/gui/host/uwp/`, D3D12 renderer, Dev Mode packaging | UWP host pattern reference |
+| **jadyx** (JulianDr14/jadyx, Eden emulator) | Proven LAN HTTP portal via Win32 `GetAdaptersAddresses`, `docs/xbox/*` UWP guidance | LAN portal, UWP docs research |
+| **JavaUWP** (veroxsity/JavaUWP) | WinSock/PIN patterns, package identity `Microsoft.MicrosoftEdge.*` | Package identity convention |
+| **Microsoft Learn** (learn.microsoft.com) | Xbox Dev Mode environment rules: capabilities, app container / loopback, `FutureAccessList`, ~5 GB Game Mode budget, suspend/resume, API restrictions | Every UWP constraint section |
+| **Northstar-UWP-INVENTORY.md** (`/home/heaven/.openclaw/workspace/admin/projects/`) | 168 Win32 API call sites audited for AppContainer: 44 BLOCKED, 58 REWORK, 49 OK, 17 VERIFY | BLOCKED/REWORK/OK/VERIFY framework |
+| **RecompRevengeance** (`/home/heaven/.openclaw/workspace/admin/projects/RecompRevengeance`) | Operator's active UWP Xbox Dev Mode port (MGR static recompile): `CoreWindow` + D3D12 FL 11_0, `/APPCONTAINER` + `wWinMainCRTStartup`, flip model + vsync | D3D12-on-UWP patterns |
+| **P3R-UE4-XboxTranslationLayer** (`/home/heaven/.openclaw/workspace/admin/projects/P3R-UE4-XboxTranslationLayer`) | UE4.27 D3D12/D3D11 translation layer core | Reusable graphics+IO translation patterns |
+
+### Reference locations
+
+- Local spec docs: `/home/heaven/.openclaw/workspace/admin/projects/NORTHSTAR_UWP_*_SPEC.md`, `Northstar-UWP-INVENTORY.md`
+- Local projects: `/home/heaven/.openclaw/workspace/admin/projects/{RecompRevengeance,Cemu-UWP,JavaUWP,Eden-UWP,jadyx,P3R-UE4-XboxTranslationLayer}`
+- NorthStar UWP repo: `/home/heaven/workspaces/NorthstarLauncher` (branch `uwp-devmode-experiment`)
+- Web: Microsoft Learn Xbox Dev Mode docs
