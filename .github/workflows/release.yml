@@ -71,7 +71,7 @@ jobs:
           cd launcher-debug-files
           zip --recurse-paths --quiet ../launcher-debug-files.zip *
       - name: Upload files to release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v3
         with:
           body: ":warning: These are development files! If you want to download Northstar, [go here instead](https://github.com/R2Northstar/Northstar/releases) :warning:"
           draft: false
